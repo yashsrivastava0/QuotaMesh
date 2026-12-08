@@ -23,6 +23,7 @@ flowchart LR
 - `routes/gateway.py` authenticates model requests, applies the single-target Phase 1 checks, proxies raw Chat Completions fields, and handles upstream SSE commitment.
 - `security.py` owns local host/origin and authorization checks.
 - `store.py` owns SQLite schema creation/migrations and data access. Attempt rows contain metadata and never request or response bodies.
+- Phase 1 does not persist client-supplied labeling headers in attempt rows; they are untrusted text that may contain prompt or secret material.
 - `config.py` and `registry/providers.toml` own local data paths, URL/environment-name validation, and provider endpoint metadata.
 - `ui/` contains server-rendered HTML and CSS; it does not call third-party APIs directly.
 
@@ -31,6 +32,7 @@ flowchart LR
 - The server listens on `127.0.0.1`. The browser's first-run link is single-use; the resulting cookie is HttpOnly and SameSite Strict. Model routes require the generated local bearer key.
 - Remote custom endpoints require HTTPS. Redirects are not followed. The API key is passed only to the configured endpoint.
 - PAID and UNKNOWN plans require explicit opt-in. Phase 1 has no dollar cap, automatic fallback, or quota guarantee.
+- Streaming ignores SSE comments before commitment. The first data event must be a JSON object; a first-event error, malformed payload, or premature `[DONE]` fails before a successful response is sent.
 - Supported traffic is `/v1/chat/completions` and `/v1/models`. Responses API, Anthropic Messages, provider-specific normalization, and direct provider traffic visibility are outside this phase.
 - SQLite secrets are protected by local file permissions where supported, but are not encrypted. Environment references are available when a secret should not be written to the database.
 

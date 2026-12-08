@@ -59,7 +59,10 @@ async def test_bootstrap_setup_and_nonstream_passthrough(tmp_path):
         ][0]["id"] == "qm/default"
         response = await client.post(
             "/v1/chat/completions",
-            headers={"Authorization": f"Bearer {key}"},
+            headers={
+                "Authorization": f"Bearer {key}",
+                "X-QuotaMesh-Client": "sensitive prompt provider-secret-123",
+            },
             json={
                 "model": "qm/default",
                 "messages": [{"role": "user", "content": "sensitive prompt"}],
@@ -80,9 +83,9 @@ async def test_bootstrap_setup_and_nonstream_passthrough(tmp_path):
         assert "model-from-upstream" in status
     with sqlite3.connect(tmp_path / "quotamesh.db") as conn:
         attempts = conn.execute(
-            "SELECT outcome,input_tokens,output_tokens FROM attempts"
+            "SELECT outcome,input_tokens,output_tokens,client_label FROM attempts"
         ).fetchall()
-        assert attempts == [("OK", 2, 3)]
+        assert attempts == [("OK", 2, 3, None)]
         assert "sensitive prompt" not in " ".join(
             row[0] or "" for row in conn.execute("SELECT sql FROM sqlite_master")
         )
@@ -172,6 +175,72 @@ async def test_stream_commit_and_first_event_error(tmp_path):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("first_bytes", "expected_status"),
+    [
+        (b": heartbeat\n\ndata: {\"error\":{\"message\":\"bad\"}}\n\n", 502),
+        (b"data: not-json\n\n", 502),
+        (b"data: []\n\n", 502),
+        (b"data: [DONE]\n\n", 502),
+        (b": heartbeat\n\ndata: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\n\n", 200),
+    ],
+)
+async def test_stream_validates_first_data_event(tmp_path, first_bytes, expected_status):
+    class EventStream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield first_bytes
+
+    app, key, configuration = configured_app(
+        tmp_path,
+        lambda request: httpx.Response(
+            200, stream=EventStream(), headers={"content-type": "text/event-stream"}
+        ),
+    )
+    auth = {"Authorization": f"Bearer {key}"}
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+    ) as client:
+        await client.post("/api/connection", json=configuration, headers=auth)
+        response = await client.post(
+            "/v1/chat/completions", json={"model": "qm/default", "stream": True}, headers=auth
+        )
+        assert response.status_code == expected_status
+        if expected_status == 200:
+            assert response.content == first_bytes
+        else:
+            assert app.state.store.recent_attempts()[0]["outcome"] == "PRECOMMIT_ERROR"
+
+
+@pytest.mark.asyncio
+async def test_stream_waits_for_complete_crlf_event_across_chunks(tmp_path):
+    event = b'data: {"choices":[{"delta":{"role":"assistant"}}]}\r\n\r\n'
+
+    class SplitEventStream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b": heartbeat\r"
+            yield b"\n\r"
+            yield b"\n" + event[:-1]
+            yield event[-1:] + b"data: [DONE]\r\n\r\n"
+
+    app, key, configuration = configured_app(
+        tmp_path,
+        lambda request: httpx.Response(
+            200, stream=SplitEventStream(), headers={"content-type": "text/event-stream"}
+        ),
+    )
+    auth = {"Authorization": f"Bearer {key}"}
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+    ) as client:
+        await client.post("/api/connection", json=configuration, headers=auth)
+        response = await client.post(
+            "/v1/chat/completions", json={"model": "qm/default", "stream": True}, headers=auth
+        )
+        assert response.status_code == 200
+        assert response.content == b": heartbeat\r\n\r\n" + event + b"data: [DONE]\r\n\r\n"
+
+
+@pytest.mark.asyncio
 async def test_host_origin_auth_and_redirect_defenses(tmp_path):
     sent = []
 
@@ -239,7 +308,7 @@ async def test_large_body_stops_before_upstream(tmp_path, monkeypatch):
         return httpx.Response(200)
 
     app, key, configuration = configured_app(tmp_path, upstream)
-    monkeypatch.setattr("quotamesh.app.MAX_BODY_BYTES", 32)
+    monkeypatch.setattr("quotamesh.routes.gateway.MAX_BODY_BYTES", 32)
     auth = {"Authorization": f"Bearer {key}"}
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://testserver"

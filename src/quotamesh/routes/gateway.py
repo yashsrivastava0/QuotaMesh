@@ -26,40 +26,74 @@ MAX_FIRST_EVENT_BYTES = 64 * 1024
 
 
 def _sse_end(buffer: bytes) -> int:
-    points = [pos for marker in (b"\n\n", b"\r\n\r\n") if (pos := buffer.find(marker)) >= 0]
-    if not points:
-        return -1
-    pos = min(points)
-    return pos + (4 if buffer[pos : pos + 4] == b"\r\n\r\n" else 2)
+    """Find a blank SSE line, including streams that use CR or mixed line endings."""
+    line_start = 0
+    position = 0
+    while position < len(buffer):
+        if buffer[position] not in (10, 13):
+            position += 1
+            continue
+        if buffer[position] == 13 and position + 1 == len(buffer):
+            # A following chunk may start with LF, completing a single CRLF.
+            return -1
+        line_end = position
+        position += 2 if buffer[position : position + 2] == b"\r\n" else 1
+        if line_end == line_start:
+            return position
+        line_start = position
+    return -1
 
 
-async def first_sse_event(chunks: AsyncIterator[bytes], timeout_s: float) -> tuple[bytes, bytes]:
-    """Read one bounded SSE event before committing the downstream response."""
+def _first_event_kind(event: bytes) -> str:
+    """Ignore SSE comments and require a JSON Chat Completions event."""
+    event_type = b""
+    data_lines = []
+    for line in event.splitlines():
+        if not line or line.startswith(b":"):
+            continue
+        field, _, value = line.partition(b":")
+        if value.startswith(b" "):
+            value = value[1:]
+        if field == b"event":
+            event_type = value
+        elif field == b"data":
+            data_lines.append(value)
+    if event_type == b"error":
+        return "error"
+    if not data_lines:
+        return "skip"
+    data = b"\n".join(data_lines)
+    if data == b"[DONE]":
+        raise ValueError("Upstream ended before a Chat Completions event")
+    try:
+        payload = json.loads(data)
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise ValueError("First upstream SSE event is not JSON") from exc
+    if not isinstance(payload, dict):
+        raise TypeError("First upstream SSE event is not a JSON object")
+    return "error" if "error" in payload else "valid"
+
+
+async def first_sse_event(
+    chunks: AsyncIterator[bytes], timeout_s: float
+) -> tuple[bytes, bytes, bool]:
+    """Read through SSE comments and validate the first data event before commitment."""
     buffer = b""
+    prefix = bytearray()
     async with asyncio.timeout(timeout_s):
         async for chunk in chunks:
             buffer += chunk
-            end = _sse_end(buffer)
-            if end >= 0:
-                if end > MAX_FIRST_EVENT_BYTES:
+            while (end := _sse_end(buffer)) >= 0:
+                if len(prefix) + end > MAX_FIRST_EVENT_BYTES:
                     raise ValueError("First streaming event is too large")
-                return buffer[:end], buffer[end:]
-            if len(buffer) > MAX_FIRST_EVENT_BYTES:
+                event, buffer = buffer[:end], buffer[end:]
+                prefix.extend(event)
+                kind = _first_event_kind(event)
+                if kind != "skip":
+                    return bytes(prefix), buffer, kind == "error"
+            if len(prefix) + len(buffer) > MAX_FIRST_EVENT_BYTES:
                 raise ValueError("First streaming event is too large")
     raise ValueError("Upstream ended before the first streaming event")
-
-
-def first_event_is_error(event: bytes) -> bool:
-    if any(line.strip().lower() == b"event: error" for line in event.splitlines()):
-        return True
-    for line in event.splitlines():
-        if line.startswith(b"data:"):
-            try:
-                payload = json.loads(line[5:].strip())
-            except (ValueError, UnicodeDecodeError):
-                return False
-            return isinstance(payload, dict) and "error" in payload
-    return False
 
 
 def _usage(body: bytes) -> tuple[int | None, int | None]:
@@ -119,7 +153,6 @@ async def chat_completions(request: Request) -> Response:
         "ts": utc_now(),
         "request_id": request_id,
         "profile_id": connection["profile_id"],
-        "client_label": request.headers.get("x-quotamesh-client", "")[:100],
         "attempt_idx": 1,
         "provider_id": connection["provider_id"],
         "model": connection["model"],
@@ -223,8 +256,8 @@ async def chat_completions(request: Request) -> Response:
 
     chunks = upstream.aiter_bytes()
     try:
-        first, remainder = await first_sse_event(chunks, 30)
-    except (TimeoutError, httpx.HTTPError, ValueError):
+        first, remainder, is_error = await first_sse_event(chunks, 30)
+    except (TimeoutError, httpx.HTTPError, ValueError, TypeError):
         await upstream.aclose()
         _record_attempt(
             request,
@@ -235,7 +268,7 @@ async def chat_completions(request: Request) -> Response:
             latency_ms=int((time.monotonic() - started) * 1000),
         )
         return api_error(502, "Upstream stream failed before its first event", "upstream_stream")
-    if first_event_is_error(first):
+    if is_error:
         await upstream.aclose()
         _record_attempt(
             request,

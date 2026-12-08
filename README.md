@@ -121,7 +121,7 @@ In the QuotaMesh dashboard choose **Custom**, enter `http://127.0.0.1:8799/v1`, 
 
 An OpenAI-compatible client calls QuotaMesh on `127.0.0.1` with the local bearer key. QuotaMesh checks the request and configured plan policy, swaps `qm/default` for the upstream model, and forwards the Chat Completions payload to the one configured target. It returns the provider's JSON or stream with QuotaMesh request headers and writes attempt metadata to SQLite.
 
-There is no candidate selection or automatic retry in Phase 1. Streaming checks the first non-error SSE event before committing; after that, provider failure is reported in the stream rather than switching providers mid-response.
+There is no candidate selection or automatic retry in Phase 1. Streaming waits past SSE comments and requires a valid JSON data event before committing; after that, provider failure is reported in the stream rather than switching providers mid-response.
 
 ### API surface
 
