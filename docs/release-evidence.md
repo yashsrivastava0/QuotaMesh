@@ -1,5 +1,7 @@
 # QuotaMesh 0.1.0 release evidence
 
+> **History.** This describes version 0.2, the AI gateway, which 0.3.0 replaced. See the [README](../README.md).
+
 Validated on 2026-10-07. This report distinguishes repeatable local acceptance,
 GitHub platform checks, public publication, and live-provider claims.
 

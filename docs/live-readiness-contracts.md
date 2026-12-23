@@ -1,5 +1,7 @@
 # Live-readiness API contracts
 
+> **History.** This describes version 0.2, the AI gateway, which 0.3.0 replaced. See the [README](../README.md).
+
 Frozen interfaces shared by the engine, platform, frontend and live-test work on
 `feat/live-provider-readiness`. Management endpoints accept the dashboard session cookie or the
 local bearer key unless stated otherwise, return OpenAI-shaped errors

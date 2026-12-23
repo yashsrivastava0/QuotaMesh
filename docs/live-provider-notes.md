@@ -1,5 +1,17 @@
 # Live provider notes
 
+## 2026-12-23: connected projects, Gemini's own API
+
+The live suite ran through `/px/gemini` with a real key (macOS). Google refused a made-up key on
+the native endpoint with `400`, QuotaMesh read that as a rejected key and switched, and a plain
+(`:generateContent`) and a streamed (`:streamGenerateContent?alt=sse`) reply came back with usage.
+OpenAI was not run that day, for lack of a key.
+
+## 2026-10-16: the OpenAI-compatible endpoints
+
+Written for version 0.2. The registry flags `token_param` (D4) and `model_list_prefix` (D5) were
+removed in 0.3.0 together with the Doctor and Playground pages that used them.
+
 Evidence from `scripts/live_probe.py` on 2026-10-16 (Windows 11, httpx 0.28.1). Calls went
 directly to each provider with token-capped prompts; QuotaMesh was not involved. Sanitized
 responses are in `tests/fixtures/providers/<provider>/` (ids, output text, thought signatures and
@@ -10,7 +22,7 @@ account identifiers redacted; no key material). Generation calls used: 11 (OpenA
 | OpenAI | `https://api.openai.com/v1` | `gpt-4.1-nano` (133 models listed) | project key (`sk-…`) |
 | Gemini | `https://generativelanguage.googleapis.com/v1beta/openai` | `gemini-3.5-flash-lite` (63 models listed) | AI Studio key in the new `AQ.` format |
 
-## Decisions
+### Decisions
 
 **D1 — Stream end.** Both providers end streams with `data: [DONE]` using LF framing. QuotaMesh
 keeps `[DONE]` as the normal end marker and also accepts a clean EOF after a `finish_reason` was
@@ -54,7 +66,7 @@ OpenAI-compatible endpoint answers `404 "Requested entity was not found."` when 
 `401 ACCESS_TOKEN_TYPE_UNSUPPORTED` for `AQ.` keys; that is classified as an invalid credential with
 an explanation.
 
-## Other observations
+### Other observations
 
 - **Latency.** Gemini non-stream calls took 15–28 s for a one-word reply, streams 3–7 s, and one
   call returned `503 UNAVAILABLE` (high demand). OpenAI calls took 0.8–1.3 s. New profiles default to

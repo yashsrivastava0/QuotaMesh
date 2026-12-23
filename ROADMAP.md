@@ -1,5 +1,33 @@
 # QuotaMesh product roadmap
 
+## Now: the key manager (0.3.0)
+
+QuotaMesh changed from an AI gateway into a local key manager. The approved plan is
+[docs/key-manager-plan.md](docs/key-manager-plan.md). Done:
+
+1. Encrypted vault, recovery file and the database upgrade.
+2. Recognising about 55 services, folder scanning, `scan` and `list`.
+3. A dashboard with four pages: Home, Keys, Projects, Settings.
+4. Checks, balances, recharge detection and credit tracking.
+5. Connected projects: switching between keys of one owner, Undo, Use another key, start with Windows.
+6. The old flow removed; new demo, tests, examples and documents.
+
+The 0.2 endpoint `/v1/chat/completions` with `qm/<name>` keeps working for apps that use it.
+
+## Open ideas, not planned
+
+- Access from other devices on your network.
+- Vercel or cloud sync.
+- Browser password autofill.
+- Running apps on a Claude subscription.
+- AI identification of unknown keys.
+- A verified check for services that have none yet, such as Serper.
+- A start-at-sign-in switch for macOS and Linux.
+
+## History: the AI gateway (0.1 and 0.2)
+
+The rest of this page describes the product as it was before 0.3.0.
+
 Source: `QuotaMesh_MVP_Architecture_Product_Spec_v0.3.pdf` (all 65 pages reviewed). The spec's six implementation stages are consolidated into five deliverable phases. Each phase depends on the preceding one; no later phase is needed to run the Phase 1 gateway.
 
 | Phase | Deliverable | Depends on | Exit criterion |
@@ -10,11 +38,11 @@ Source: `QuotaMesh_MVP_Architecture_Product_Spec_v0.3.pdf` (all 65 pages reviewe
 | **4. Explain and connect** | Available Now/Explain Route from the same candidate function; integration snippets; on-demand Doctor; scripted demo; small dated Access Catalog. | Phase 3 profile UI; Phase 2 selector. | A user can inspect policy, understand skips, and connect a project in minutes. |
 | **5. Final MVP release** | Complete packaging/release QA, cross-platform uvx smoke, final onboarding/observations, frontend polish, docs/media, and MIT/PyPI release. | MVP acceptance from Phases 1–4. | The complete MVP checklist and Windows/macOS/Linux release checks pass; public distribution is verified after authorized PyPI setup. |
 
-## Why Phase 1 comes first
+### Why Phase 1 comes first
 
 The gateway is the product's trust boundary. Auth, secret handling, raw request preservation, streaming commitment, and metadata-only persistence must work before the selector or wallet can safely depend on them. A thin setup UI makes this a usable vertical slice rather than an engine without a user path. The fake upstream allows verification without consuming provider quota.
 
-## Phase 1 original assumptions and boundaries
+### Phase 1 original assumptions and boundaries
 
 These describe the first milestone; phase two supersedes the single-target/fallback/cap limitations below.
 
@@ -26,7 +54,7 @@ These describe the first milestone; phase two supersedes the single-target/fallb
 - A first response event is the streaming commitment point. Phase 1 returns pre-commit upstream errors to the client and does not retry another target because target selection is Phase 2.
 
 
-## Phase two delivered (historical milestone)
+### Phase two delivered (historical milestone)
 
 The deterministic engine supports one default policy with ordered targets, provider pools
 and pinned keys, persisted quota-group/model state, body-aware classification, expiry,
@@ -39,7 +67,7 @@ Named profiles and wallet statistics were subsequently delivered in phase three.
 Model discovery/Doctor, integration generators and the Access Catalog remain phase four. Synthetic tests and a running browser
 demo are verified; live-provider smoke checks require authorized keys and models.
 
-## Phase three delivered
+### Phase three delivered
 
 FREE/TRIAL/PAID wallet sources group provider/quota ownership once even with multiple
 keys, with manual starting credit/expiry, observed per-model state and usage, and explicit
@@ -51,7 +79,7 @@ schema upgrades. Expandable request traces contain metadata only. The isolated d
 real-browser checks cover the mixed wallet and named profiles alongside phase-two failures.
 See [the implementation plan](docs/phase-three-plan.md).
 
-## Phase four delivered
+### Phase four delivered
 
 Available Now and Explain Route share the live candidate snapshot and show saved order,
 skips, paid-cap evidence, unallocated sources and known recovery times. Connect generates
@@ -69,7 +97,7 @@ walkthrough. See [Phase 4 implementation and evidence](docs/phase-four-plan.md).
 
 **Phase five is the final MVP delivery.** See [the testing guide](docs/final-testing-guide.md) and [release evidence](docs/release-evidence.md). Deferred protocols, secret-storage extensions, and broader inference endpoints are outside this completed product scope; no Phase 6 is planned.
 
-## Live-provider readiness (post-MVP hardening)
+### Live-provider readiness (post-MVP hardening)
 
 Verified on 2026-10-16 against real OpenAI (`gpt-4.1-nano`) and Gemini
 (`gemini-3.5-flash-lite`, new `AQ.` key format) with a budgeted probe and an opt-in live suite.

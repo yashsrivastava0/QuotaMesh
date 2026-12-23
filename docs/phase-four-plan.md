@@ -1,5 +1,7 @@
 # Phase four: Explain and connect
 
+> **History.** This describes version 0.2, the AI gateway, which 0.3.0 replaced. See the [README](../README.md).
+
 Task: phase-four. All 65 pages of the v0.3 PDF were reviewed before implementation.
 The repository roadmap places Access Catalog in Phase 4 and reserves publishing,
 clean-machine/cross-platform release acceptance and post-MVP protocols for Phase 5.

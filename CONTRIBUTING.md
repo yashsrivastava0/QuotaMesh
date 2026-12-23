@@ -40,13 +40,13 @@ python3.11 -m venv .venv
 .venv/bin/python -m build
 ```
 
-Use `QUOTAMESH_DATA_DIR` to isolate local test or development data. Use `quotamesh demo` or `quotamesh fake-upstream` for a provider-free manual smoke check.
+Use `QUOTAMESH_DATA_DIR` to isolate local test or development data, with `QUOTAMESH_KEYCHAIN=off` so a throwaway vault stays out of your credential store. Use `quotamesh demo` for a manual check that contacts no service.
 
 Never put a real provider key in tests, fixtures, examples or commits. Ordinary tests cannot reach real providers: `tests/conftest.py` blocks every non-loopback connection. Real-provider checks are opt-in and budgeted: keys come only from the git-ignored `.env`, tests run with `pytest -m live`, and new fixtures from `scripts/live_probe.py` are sanitized before they are written. See [`docs/live-testing.md`](docs/live-testing.md).
 
 ## Change expectations
 
-- Keep each change within the active roadmap phase. Document a required cross-phase prerequisite in the pull request.
-- Preserve the PDF's privacy and local-first requirements. Never store request or response bodies in attempt history.
+- Keep the user's path simple: key, project and owner. Discuss larger changes of scope first.
+- Keep it local and private. Never store request or response bodies, and never log secrets.
 - Update the README or `docs/` when behavior, setup, architecture, or limitations change.
 - Add or update focused tests when behavior changes and record only checks that actually ran.

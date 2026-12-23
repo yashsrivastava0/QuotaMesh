@@ -1,94 +1,87 @@
-# Live provider testing
+# Testing against the real services
 
-Ordinary tests never reach a real provider: `tests/conftest.py` refuses every non-loopback DNS
-lookup and connection (including the asyncio paths that bypass `socket.connect`). Real-provider
-checks are separate, opt-in and budgeted. Run them when you change provider handling, streaming,
-accounting or setup, or when a provider changes its API.
+Ordinary tests never reach a real service: `tests/conftest.py` refuses every non-loopback name
+lookup and connection. The checks below do reach them. They are opt-in and capped. Run them when
+you change how keys are checked, forwarded or counted, or when a service changes its API.
 
 ## Before you start
 
-1. Put your keys in the git-ignored `.env` at the repository root (see `.env.example`):
-   `OPENAI_API_KEY=…`, `GEMINI_API_KEY=…`. Check it is ignored: `git check-ignore -v .env`.
-2. Install the extras once (the OpenAI SDK is only needed for the examples and SDK checks):
-   - PowerShell: `uv pip install --python .venv\Scripts\python.exe -e ".[dev,examples]"`
-   - bash: `uv pip install --python .venv/bin/python -e '.[dev,examples]'`
-3. Use a paid OpenAI key only if you accept a few cents of spend at most; Gemini free-tier keys cost
-   nothing but are rate limited.
+1. Put your keys in the `.env` at the repository root (see `.env.example`):
+   `GEMINI_API_KEY=…` and, if you have one, `OPENAI_API_KEY=…`. Check that Git ignores it:
+   `git check-ignore -v .env`.
+2. `python -m pip install -e ".[dev]"` is all the live tests need.
 
-## How keys are protected
-
-- Keys are read only through `quotamesh.envfile`, whose `Secret` values never print.
-- The live suite stores **environment references**, not key values, in a temporary database, and
-  uses its own temporary data directory and port — never `%LOCALAPPDATA%\QuotaMesh` or port 8787.
-- The probe checks every output file for key material before writing it and redacts ids, model
-  output, thought signatures and account identifiers.
-- Nothing in the request history contains prompts or replies (metadata only).
-
-## 1. Provider probe (direct calls, no QuotaMesh)
-
-Captures how each provider really behaves and refreshes the fixtures in `tests/fixtures/providers/`.
-
-```powershell
-.venv\Scripts\python.exe scripts\live_probe.py --env-file .env --out tests\fixtures\providers --max-calls 16
-```
-
-Model listings and rejected requests are free; `--max-calls` caps generation calls (about 11 per
-full run, each limited to a few output tokens). Review `git diff tests/fixtures/providers` before
-committing and record any behaviour change in [`live-provider-notes.md`](live-provider-notes.md).
-
-## 2. Live user-story suite
-
-```powershell
-.venv\Scripts\python.exe -m pytest -m live tests\live -q --tb=short -p no:cacheprovider
-```
+## The live tests
 
 ```sh
 .venv/bin/python -m pytest -m live tests/live -q --tb=short -p no:cacheprovider
 ```
 
-The suite runs QuotaMesh in-process against the real providers and maps each test to a user story
-in [`user-stories.md`](user-stories.md). Settings:
+On Windows use `.venv\Scripts\python.exe -m pytest …`.
+
+They run QuotaMesh in-process, once for Gemini and once for OpenAI. A service without a key in
+`.env` is skipped.
+
+| Test | What it proves | Generation calls |
+| --- | --- | --- |
+| `test_a_real_key_checks_as_working` | A pasted key is recognised and reported as working | Gemini 0, OpenAI 1 (one token) |
+| `test_a_connected_project_moves_to_the_real_key` | Connect, a refused own key, a switch to the saved key, one plain and one streamed reply, usage counted, Undo | 3 each, the first one refused |
+
+### How your key stays out of files
+
+- The temporary project's `.env` holds a **made-up** key. The real service rejects it, and
+  QuotaMesh has to switch to yours.
+- Your key is only pasted into the encrypted vault of a temporary data folder, which is deleted
+  afterwards. It is never written to a project file.
+- The test then asserts that your key is in no reply, log line, data file or project file, and
+  that no prompt was stored.
+- A failure report that would show a key is withheld.
+
+### Limits on spending
+
+- The only calls allowed are free model listings and generations with a small output cap
+  (OpenAI 64 tokens, Gemini 256). Anything else fails the run before it is sent.
+- Gemini generations are spaced at least 5 seconds apart, for free-tier limits.
+- A service that reports no credit or a rate limit is skipped, not failed.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `QM_ENV_FILE` | repository `.env` | Where to read keys from |
-| `QM_LIVE_MAX_OPENAI` / `QM_LIVE_MAX_GEMINI` | 40 / 30 | Hard cap on generation calls per run |
-| `QM_LIVE_OPENAI_MODEL` / `QM_LIVE_GEMINI_MODEL` | discovered | Override the inexpensive model choice |
+| `QM_LIVE_MAX_GEMINI`, `QM_LIVE_MAX_OPENAI` | 10 | Most generation calls per run |
+| `QM_LIVE_GEMINI_MODEL`, `QM_LIVE_OPENAI_MODEL` | picked from the key's model list | Which model to use |
 
-Every chat request must carry a small token limit, Gemini calls are spaced at least 5 s apart for
-free-tier rate limits, and a test is skipped (not failed) when a key is missing or a provider is
-out of quota or overloaded after the classification of that error has been asserted.
+A full run costs well under one US cent on OpenAI, and nothing on Gemini's free tier.
 
-## 3. Examples against a running gateway
+## Recording how a service behaves
 
-Start an isolated gateway, import the keys, then run an example:
+`scripts/live_probe.py` calls OpenAI and Gemini directly (not through QuotaMesh) and refreshes the
+sanitized replies in `tests/fixtures/providers/`.
 
-```powershell
-# terminal 1
-$env:QUOTAMESH_DATA_DIR = "$env:TEMP\qm-live"
-.venv\Scripts\python.exe -m quotamesh start --port 8797 --no-browser
-# terminal 2 (the same QUOTAMESH_DATA_DIR, so the CLI uses the same local key)
-$env:QUOTAMESH_DATA_DIR = "$env:TEMP\qm-live"
-.venv\Scripts\python.exe -m quotamesh import-env --file .env --port 8797
-$env:QUOTAMESH_BASE_URL = "http://127.0.0.1:8797/v1"
-$env:QUOTAMESH_API_KEY = (.venv\Scripts\python.exe -m quotamesh key --data-dir $env:QUOTAMESH_DATA_DIR)
-.venv\Scripts\python.exe examples\chat_cli.py --once "Say hello in five words."
+```sh
+.venv/bin/python scripts/live_probe.py --env-file .env --out tests/fixtures/providers --max-calls 16
 ```
 
-Delete the temporary data directory afterwards: it holds the imported keys in plaintext.
+Listings and rejected requests are free; `--max-calls` caps generation calls. Keys are never
+printed, and every file is checked for key material before it is written. Review
+`git diff tests/fixtures/providers` before committing, and note any change in
+[live-provider-notes.md](live-provider-notes.md).
 
-## Expected cost
+## Checking a key of your own
 
-A full probe plus a full live-suite run makes roughly 30 OpenAI and 20 Gemini generation calls with
-replies of a few tokens. At `gpt-4.1-nano` pricing that is well under one US cent; Gemini free-tier
-calls cost nothing. The hard caps above stop a run before it can exceed its budget.
+```sh
+export QUOTAMESH_DATA_DIR="$(mktemp -d)"
+.venv/bin/quotamesh scan .
+.venv/bin/quotamesh start
+```
+
+Open the dashboard and press **Check** on the key. Delete the temporary folder afterwards. For
+a whole app going through QuotaMesh, follow the [examples](../examples/README.md).
 
 ## Reading results
 
-- **Gemini 503 "high demand" or slow replies (15–30 s)** are provider-side; QuotaMesh classifies them
-  as a short provider failure and falls back when a backup target exists.
-- **Gemini `429 RESOURCE_EXHAUSTED`** with a per-day quota id blocks that model until Pacific midnight;
-  per-minute limits cool down for the provider's `retryDelay`.
-- **OpenAI `insufficient_quota`** marks the key unusable until you add credit and reset it.
-- **A new error shape** means the provider changed: rerun the probe, add the sanitized fixture and a
-  classifier expectation in `tests/test_classifier_providers.py`.
+- **Gemini 503 "high demand", or replies taking 15 to 30 seconds**, are on Google's side.
+- **Gemini `429 RESOURCE_EXHAUSTED`** with a daily quota blocks that model until midnight Pacific
+  time. Per-minute limits last as long as the service says.
+- **OpenAI `insufficient_quota`** shows the key as "No credit" until a check sees credit again.
+- **A new error shape** means the service changed: run the probe, add the sanitized reply and an
+  expectation in `tests/test_classifier_providers.py`.

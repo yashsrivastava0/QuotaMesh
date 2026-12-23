@@ -1,10 +1,18 @@
 # QuotaMesh agent guide
 
-> **Read [`HANDOFF.md`](HANDOFF.md) first (23 December 2026).** QuotaMesh is being rebuilt from an AI gateway into a local key manager. The approved plan is in [`docs/key-manager-plan.md`](docs/key-manager-plan.md). The project map and several rules below still describe the old product; section 7 of the handoff lists the rules that changed.
-
 ## Project context
 
-QuotaMesh is a local AI API capacity gateway. The product reference is [`QuotaMesh_MVP_Architecture_Product_Spec_v0.3.pdf`](QuotaMesh_MVP_Architecture_Product_Spec_v0.3.pdf); the implementation sequence and boundaries are in [`ROADMAP.md`](ROADMAP.md). The current implementation includes Phase 1 secure pass-through, Phase 2 deterministic routing, ordered pools, scoped cooldowns, expiry, and local paid caps, Phase 3 Capacity Wallet, named profiles, credential lifecycle and durable usage/history, and Phase 4 Explain/Connect, manual Doctor, integration snippets, environment references, local activity and a dated Access Catalog. Phase 5 finalizes the MVP release, setup, passive observations, packaging and platform QA. No Phase 6 is planned. Deferred PDF extensions remain outside the finalized MVP unless explicitly requested. Post-MVP live-provider readiness (real OpenAI and Gemini behaviour, recorded in [`docs/live-provider-notes.md`](docs/live-provider-notes.md)) hardens classification, streaming accounting, setup and the dashboard without changing these boundaries.
+QuotaMesh is a local manager for the API keys and other secrets in a developer's projects. It
+finds keys in project folders, stores them encrypted, checks which work, and keeps connected
+projects on a working key of the same owner. There are three ideas: **key** (any secret),
+**project** (a folder) and **owner** (who pays). Keep the user's path simple.
+
+[`README.md`](README.md) describes the behaviour, [`docs/architecture.md`](docs/architecture.md)
+how it is built, and [`docs/key-manager-plan.md`](docs/key-manager-plan.md) the approved plan.
+Version 0.3.0 replaced the earlier AI gateway; the PDF spec and the phase plans are history.
+
+Not in scope unless explicitly requested: access from other devices, cloud or Vercel sync,
+browser password autofill, running apps on a Claude subscription, and AI identification of keys.
 
 ## Start each task
 
@@ -15,36 +23,37 @@ QuotaMesh is a local AI API capacity gateway. The product reference is [`QuotaMe
 
 ## Project map
 
-- `src/quotamesh/engine/`: pure selection, classification, quota transitions, and cost metadata.
-- `src/quotamesh/routing.py` and `policy.py`: runtime snapshots and validated local policy.
-- `src/quotamesh/app.py`: application factory, shared state, process lifecycle, and router wiring.
-- `src/quotamesh/routes/wallet.py`, `wallet.py`, `usage.py`, and `credentials.py`: profile/credential management, grouped capacity and honest durable observations.
-- `src/quotamesh/routes/dashboard.py`: first-run bootstrap, setup UI, status, and connection management.
-- `src/quotamesh/routes/gateway.py`: authenticated Chat Completions proxy and SSE transport.
-- `src/quotamesh/connect.py`, `doctor.py`, `activity.py`, and `routes/connect.py`: shared explanation, safe connection templates, explicit bounded diagnostics, environment import and metadata notifications.
-- `src/quotamesh/security.py`: local host/origin checks and browser/bearer authorization.
-- `src/quotamesh/store.py`: SQLite schema, migrations, credentials, and metadata-only request history.
-- `src/quotamesh/config.py` and `registry/`: local paths, input validation, dated provider endpoints and evidence-backed quirk flags (`stream_usage`, `token_param`, `model_list_prefix`, `reset_rule`).
-- `src/quotamesh/envfile.py`: safe `.env` parsing for key import; values never print.
-- `src/quotamesh/ui/`: Jinja templates and static styles.
-- `src/quotamesh/cli.py` and `demo.py`: user commands and fake upstream for local smoke checks.
-- `tests/`: gateway behavior and security tests; `tests/conftest.py` blocks real network; `tests/live/` is the opt-in real-provider suite; `tests/fixtures/providers/` holds sanitized real responses.
-- `scripts/live_probe.py`, `scripts/bench_gateway.py`: budgeted real-provider evidence capture and the in-process overhead benchmark.
-- `examples/`: small applications that use QuotaMesh the way a user's project would.
-- `docs/`: architecture and development workflow.
+- `src/quotamesh/scan.py`, `recognize.py`, `envfile.py`, `services.py`, `registry/services.toml`: find secret files, read them safely (values never print) and recognise services from data.
+- `src/quotamesh/vault.py`, `recovery.py`: encryption, the master key and the recovery file.
+- `src/quotamesh/store.py`: SQLite schema, migrations, attempts and usage totals.
+- `src/quotamesh/library.py`: keys, projects, owners, folders, credit and events.
+- `src/quotamesh/check.py`, `monitor.py`: one check per service, balances and background timing.
+- `src/quotamesh/routes/proxy.py`, `metering.py`, `registry/prices.toml`: connected projects: choose, switch, forward, count tokens and dollars.
+- `src/quotamesh/wiring.py`, `envwrite.py`, `autostart.py`: Connect, Undo, Use another key, start with Windows.
+- `src/quotamesh/routes/library.py`, `routes/dashboard.py`, `routes/session.py`, `security.py`, `ui/`: dashboard API, page shell, local access checks, plain JavaScript.
+- `src/quotamesh/routes/gateway.py`, `routing.py`, `engine/`, `registry/`: the older `/v1/chat/completions` with `qm/<name>`, kept working. `engine/classify.py` also reads refusals for checks and the proxy.
+- `src/quotamesh/app.py`, `cli.py`, `demo.py`: application factory, commands, and sample projects with made-up keys and stand-in services.
+- `tests/`: behaviour and security tests; `tests/conftest.py` blocks real network; `tests/live/` is the opt-in real-service suite; `tests/fixtures/providers/` holds sanitized real replies.
+- `scripts/`: browser, release and SDK smoke checks, live probe, benchmark, demo video, testing-guide PDF.
+- `examples/`: ordinary SDK apps used to try Connect.
+- `docs/`: architecture, dashboard, user stories, testing.
 
 ## Engineering constraints
 
 - Keep the service bound to loopback and single-process. Do not expose it on a network interface.
-- Never log or persist prompts, completions, provider secrets, or authorization headers. Request history is metadata only.
-- Preserve upstream JSON fields. Do not silently normalize unsupported API shapes.
+- Never log or persist prompts, completions, secrets, or authorization headers. Request history is metadata only.
+- Saved secrets are always encrypted. A secret value reaches a page only through Reveal or Copy.
+- Read files only inside folders the user added. Edit `.env` files only through Connect, Undo and Use another key, showing the lines first.
+- Switch keys only between keys of the same owner, and only before any part of a reply has been passed on. A project without an owner gets no key.
+- Paid keys work without a separate permission, within their owner. Spending limits per project are optional.
+- A key is sent only to its own service. An address read from a scanned file is never used to send it.
+- Background checks run while QuotaMesh is open. The one-token paid check for Claude and OpenAI can be turned off in Settings.
+- Forward requests unchanged apart from the key. The one exception is documented in the README.
 - Keep redirects disabled. Validate custom remote endpoints as HTTPS and allow HTTP only for loopback.
-- Paid and unknown-plan use must remain explicitly disabled by default.
-- For streaming, validate the first SSE event before returning a successful response; report mid-stream failures as SSE errors.
-- Keep provider claims and dates backed by the registry or tests. Treat the PDF as product intent and document any implementation assumption.
+- Keep service facts and prices dated in the registry files or tests.
 - Add third-party dependencies only when needed; update `pyproject.toml` and explain the reason.
-- Ordinary tests must never reach a real provider (the autouse guard in `tests/conftest.py`). Real-provider tests are opt-in (`-m live`), read keys only from the git-ignored `.env`, stay within their call budgets and never print or store key values.
-- New provider quirks need live evidence or provider documentation: capture a sanitized fixture, record it in `docs/live-provider-notes.md`, then add an explicit registry flag.
+- Ordinary tests must never reach a real service (the autouse guard in `tests/conftest.py`). Real-service tests are opt-in (`-m live`), read keys only from the git-ignored `.env`, stay within their call budgets and never print or store key values.
+- New service quirks need live evidence or the service's documentation: capture a sanitized fixture, record it in `docs/live-provider-notes.md`, then add an explicit registry entry.
 
 ## Local commands
 
@@ -52,6 +61,7 @@ QuotaMesh is a local AI API capacity gateway. The product reference is [`QuotaMe
 # Windows (PowerShell)
 .venv\Scripts\python.exe -m ruff check .
 .venv\Scripts\python.exe -m pytest -q
+.venv\Scripts\python.exe scripts\check_javascript.py
 .venv\Scripts\python.exe -m build
 ```
 
@@ -59,16 +69,21 @@ QuotaMesh is a local AI API capacity gateway. The product reference is [`QuotaMe
 # macOS / Linux
 .venv/bin/ruff check .
 .venv/bin/pytest -q
+.venv/bin/python scripts/check_javascript.py
 .venv/bin/python -m build
 ```
 
-Opt-in real-provider checks (cost-bounded; see [`docs/live-testing.md`](docs/live-testing.md)):
+Opt-in real-service checks (cost-bounded; see [`docs/live-testing.md`](docs/live-testing.md)):
 
-```powershell
-.venv\Scripts\python.exe -m pytest -m live tests\live -q --tb=short
-.venv\Scripts\python.exe scripts\live_probe.py --env-file .env --max-calls 16
+```sh
+.venv/bin/python -m pytest -m live tests/live -q --tb=short -p no:cacheprovider
+.venv/bin/python scripts/live_probe.py --env-file .env --max-calls 16
 ```
 
 If the virtual environment has no `pip`, install with `uv pip install --python .venv\Scripts\python.exe -e ".[dev,browser,examples]"`.
 
-Python 3.11 or newer is required. See [`README.md`](README.md) for setup and safe fake-upstream usage. Never commit local data, secrets, virtual environments, build output, `.env` files, `.codex/` or `.claude/` settings, or `.DS_Store` files.
+Scripts that open a vault for testing set `QUOTAMESH_KEYCHAIN=off` and `QUOTAMESH_DATA_DIR`, so
+they leave the computer's credential store and real data alone. Tests must not turn on "Start with
+Windows" for real.
+
+Python 3.11 or newer is required. Never commit local data, secrets, virtual environments, build output, `.env` files, `.codex/` or `.claude/` settings, or `.DS_Store` files.

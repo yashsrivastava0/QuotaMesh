@@ -1,5 +1,7 @@
 # Phase two implementation and acceptance plan
 
+> **History.** This describes version 0.2, the AI gateway, which 0.3.0 replaced. See the [README](../README.md).
+
 Task: `phase-two`. Product source: the complete 65-page v0.3 PDF; the repository's
 five-phase roadmap defines this deliverable. Phase two is the decision engine,
 not the entire product MVP. Named profiles and a full wallet remain phase three.
