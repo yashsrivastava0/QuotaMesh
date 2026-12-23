@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "quotamesh"
-version = "0.2.0"
+version = "0.3.0"
 license = "MIT"
 license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
 authors = [{name = "Yash Srivastava"}]
@@ -19,7 +19,7 @@ classifiers = [
   "Programming Language :: Python :: 3.14",
   "Operating System :: OS Independent",
 ]
-description = "Local AI API capacity gateway"
+description = "Local key manager that finds, checks and switches the API keys in your projects"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
@@ -30,7 +30,6 @@ dependencies = [
   "jinja2>=3.1,<4",
   # Keeps the vault's master key in the operating system's own credential store.
   "keyring>=25,<26",
-  "python-multipart>=0.0.18,<1",
   "typer>=0.15,<1",
   "rich>=13.9,<15",
   "tzdata>=2025.1",

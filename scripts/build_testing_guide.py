@@ -2,6 +2,7 @@
 
 import re
 import textwrap
+import tomllib
 from html import escape
 from pathlib import Path
 
@@ -23,7 +24,9 @@ from reportlab.platypus import (
 
 def main():
     root = Path(__file__).resolve().parents[1]
-    output = root / "output/pdf/QuotaMesh_Final_Testing_Guide_v0.1.0.pdf"
+    project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    version = project["version"]
+    output = root / f"output/pdf/QuotaMesh_Testing_Guide_v{version}.pdf"
     output.parent.mkdir(parents=True, exist_ok=True)
     styles = getSampleStyleSheet()
     styles["Normal"].fontSize = 9
@@ -124,7 +127,7 @@ def main():
                 KeepTogether(
                     [
                         Paragraph(markup(line[2:]), styles["Title"]),
-                        Paragraph("FINAL MVP / ACCEPTANCE & OPERATIONS", styles["Normal"]),
+                        Paragraph("MANUAL TESTING GUIDE", styles["Normal"]),
                         Spacer(1, 8),
                     ]
                 )
@@ -164,9 +167,7 @@ def main():
         canvas.line(19 * mm, 17 * mm, A4[0] - 19 * mm, 17 * mm)
         canvas.setFont("Helvetica", 8)
         canvas.setFillColor(colors.HexColor("#546572"))
-        canvas.drawString(
-            19 * mm, 12 * mm, "QuotaMesh 0.1.0 | Synthetic tests use no real provider quota"
-        )
+        canvas.drawString(19 * mm, 12 * mm, f"QuotaMesh {version}")
         canvas.drawRightString(A4[0] - 19 * mm, 12 * mm, str(document.page))
 
     SimpleDocTemplate(
@@ -176,7 +177,7 @@ def main():
         rightMargin=19 * mm,
         topMargin=19 * mm,
         bottomMargin=23 * mm,
-        title="QuotaMesh 0.1.0 Final Testing Guide",
+        title=f"QuotaMesh {version} Testing Guide",
         author="QuotaMesh",
     ).build(story, onFirstPage=footer, onLaterPages=footer)
     print(output)
