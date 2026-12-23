@@ -55,12 +55,14 @@ STREAM_INTERRUPTED = (
 )
 
 
+# A blank line ends an SSE event; lines may end in LF, CRLF or CR, even mixed. A CR at the end of
+# the buffer is undecided, because the next chunk may start with the LF of a single CRLF.
+SSE_BLANK_LINE = re.compile(rb"(?:\A|\r\n|\n|\r(?!\n))(?:\r\n|\n|\r(?!\n|\Z))")
+
+
 def _sse_end(buffer: bytes) -> int:
-    points = [pos for marker in (b"\n\n", b"\r\n\r\n") if (pos := buffer.find(marker)) >= 0]
-    if not points:
-        return -1
-    pos = min(points)
-    return pos + (4 if buffer[pos : pos + 4] == b"\r\n\r\n" else 2)
+    match = SSE_BLANK_LINE.search(buffer)
+    return match.end() if match else -1
 
 
 async def first_sse_event(chunks: AsyncIterator[bytes], timeout_s: float) -> tuple[bytes, bytes]:

@@ -81,9 +81,10 @@ responses without upstream attempts do not increment routed-request observation 
 ## Streaming and cost
 
 The first valid SSE response event (including role-only) is the commitment point. Comments
-are retained but do not commit; error/malformed-first events can fall back. After commitment,
-raw bytes remain on that provider, interruption is an SSE error, and cancellation closes the
-upstream. Usage inspection is bounded to small events and only stores token/cost metadata.
+are retained but do not commit; error/malformed-first events can fall back. Events may use LF,
+CRLF, CR or mixed line endings, including ones split across chunks. After commitment, raw bytes
+remain on that provider, interruption is an SSE error, and cancellation closes the upstream.
+Usage inspection is bounded to small events and only stores token/cost metadata.
 For providers whose registry row sets `stream_usage = "inject"` (OpenAI and Gemini, verified
 live; see [live-provider-notes.md](live-provider-notes.md)), QuotaMesh adds
 `stream_options.include_usage` when the client did not ask, so streamed spend is known. It then
