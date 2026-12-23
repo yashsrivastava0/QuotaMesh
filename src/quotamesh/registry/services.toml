@@ -58,7 +58,7 @@ kind = "generate"
 url = "https://api.openai.com/v1/models"
 auth = "bearer"
 generate_url = "https://api.openai.com/v1/chat/completions"
-models = ["gpt-4.1-nano", "nano", "gpt-6-luna", "mini"]
+models = ["luna", "nano", "mini"]
 docs = "https://developers.openai.com/api/docs/api-reference/models/list"
 verified = "2026-10-16"
 [services.openai.proxy]

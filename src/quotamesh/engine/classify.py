@@ -48,6 +48,7 @@ FUNDS_CODES = frozenset(
         "organization_spend_limit_exceeded",
         "project_spend_limit_exceeded",
         "organization_usage_limit_exceeded",
+        "enforced_spend_limit_reached",  # Anthropic, in error.details.error_code
     }
 )
 REGION_PHRASES = (
@@ -183,6 +184,8 @@ def extract_error(body):
         facts["google_status"] = _text(error.get("status")).upper()
         message = _text(error.get("message"))
         details = error.get("details")
+        if isinstance(details, dict) and not facts["code"]:
+            facts["code"] = _text(details.get("error_code")).lower()
         for item in details[:MAX_DETAILS] if isinstance(details, list) else ():
             kind = _text(item.get("@type")) if isinstance(item, dict) else ""
             if kind.endswith("ErrorInfo"):

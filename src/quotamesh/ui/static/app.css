@@ -136,6 +136,8 @@ input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); m
 /* Status: always words, colour only helps */
 .status { display: inline-flex; align-items: center; gap: 7px; font-size: .87rem; font-weight: 550; white-space: nowrap; color: var(--muted); }
 .status::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentcolor; flex: none; }
+.status.checking::before { animation: pulse 1s ease-in-out infinite alternate; }
+@keyframes pulse { to { opacity: .25; } }
 .status.working, .stat.working strong { color: var(--good); }
 .status.no_credit, .stat.no_credit strong { color: var(--warn); }
 .status.limited, .stat.limited strong { color: var(--info); }
@@ -206,10 +208,16 @@ dialog.drawer { margin: 0 0 0 auto; height: 100dvh; max-height: none; width: min
 .tab[aria-pressed=true] { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgb(0 0 0 / 12%); }
 .key-head { display: flex; align-items: center; gap: 12px; }
 .key-head > div { display: grid; }
+.key-head > .check { display: flex; align-items: center; gap: 10px; margin-left: auto; }
+.option { display: flex; gap: 12px; margin-top: 16px; cursor: pointer; }
+.option > span { display: grid; max-width: 68ch; }
 .secret-row { display: flex; align-items: center; gap: 8px; padding: 10px 10px 10px 14px; border-radius: 10px; background: var(--raised); }
 .secret { flex: 1; min-width: 0; white-space: pre-wrap; max-height: 160px; overflow: auto; }
 .big { font-size: 1.33rem; font-weight: 650; display: block; }
-progress { width: 100%; height: 6px; margin: 6px 0; border: 0; border-radius: 3px; background: var(--raised); accent-color: var(--accent); }
+progress { appearance: none; display: block; width: 100%; height: 6px; margin: 8px 0; border: 0; border-radius: 3px; background: var(--raised); overflow: hidden; }
+progress::-webkit-progress-bar { background: var(--raised); }
+progress::-webkit-progress-value { background: var(--accent); }
+progress::-moz-progress-bar { background: var(--accent); }
 .places { display: grid; gap: 10px; }
 .places li { display: grid; font-size: .93rem; }
 .places li > span, .places li > code { color: var(--muted); overflow-wrap: anywhere; }

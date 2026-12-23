@@ -1,7 +1,8 @@
 """Keeps the library current while QuotaMesh runs.
 
 Known files are compared by modification time every few seconds, which costs one ``stat`` each.
-Whole folders are walked less often, to notice new projects.
+Whole folders are walked less often, to notice new projects. Keys are checked when their time
+comes: see :mod:`quotamesh.check` for how often that is.
 """
 
 from __future__ import annotations
@@ -13,8 +14,11 @@ import time
 
 from starlette.concurrency import run_in_threadpool
 
+from quotamesh.check import run_all
+
 FILES_EVERY = 10
 FOLDERS_EVERY = 600
+CHECKS_EVERY = 5
 logger = logging.getLogger("quotamesh")
 
 
@@ -70,7 +74,25 @@ class FileWatch:
         return changed
 
 
-async def run(app) -> None:
+async def check_due(app) -> int:
+    library = app.state.library
+    if not await run_in_threadpool(library.checks_on):
+        return 0
+    due = await run_in_threadpool(library.due_checks)
+    await run_all(app, due)
+    return len(due)
+
+
+async def watch_checks(app) -> None:
+    while True:
+        try:
+            await check_due(app)
+        except Exception as exc:  # noqa: BLE001 - one bad round must not end the checks
+            logger.warning("Key check failed: %s", type(exc).__name__)
+        await asyncio.sleep(CHECKS_EVERY)
+
+
+async def watch_folders(app) -> None:
     """Background loop. One failure is logged by type and never stops the next round."""
     watch = FileWatch(app.state.library)
     scanned = None
@@ -84,3 +106,7 @@ async def run(app) -> None:
         except Exception as exc:  # noqa: BLE001 - one bad round must not end the watcher
             logger.warning("Folder check failed: %s", type(exc).__name__)
         await asyncio.sleep(FILES_EVERY)
+
+
+async def run(app) -> None:
+    await asyncio.gather(watch_folders(app), watch_checks(app))

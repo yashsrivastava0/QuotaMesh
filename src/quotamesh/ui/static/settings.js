@@ -57,8 +57,18 @@
       : 'Keys are encrypted. The master key is a file that only your user account can read.'));
   }
 
+  function checks() {
+    const {settings} = QM.state;
+    const option = (name, title, text) => h('label', {class: 'option'},
+      h('input', {type: 'checkbox', name, checked: settings[name], onchange: event => QM.act(event.target, () => QM.api('/api/settings', {[name]: event.target.checked}), 'Saved')}),
+      h('span', null, h('strong', null, title), h('span', {class: 'muted'}, text)));
+    return h('section', {class: 'card'}, h('h2', null, 'Checking keys'),
+      option('checks_enabled', 'Check keys automatically', 'New keys at once, empty ones every 30 minutes, the rest about once a day. Each key is sent only to its own service.'),
+      option('paid_checks', 'Test credit on Claude and OpenAI', 'These two show an empty balance only when asked to write something. QuotaMesh asks for one token when it finds a key, when it retries an empty one and when you press Check. That costs a tiny fraction of a cent.'));
+  }
+
   // Sections other parts of the app add, in display order.
-  QM.settingsSections = [folders, recovery];
+  QM.settingsSections = [folders, checks, recovery];
 
   QM.views['/settings'] = {
     title: 'Settings',

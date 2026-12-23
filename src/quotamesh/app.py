@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import logging
 import secrets
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
@@ -60,6 +61,8 @@ def create_app(
 
     ``background`` starts the folder watcher with the server; tests and tools leave it off.
     """
+    # httpx logs full addresses at INFO, and a few services take the key in the address.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     store = Store(data_dir or data_directory())
     store.prune_history(datetime.now(UTC))
     client = httpx.AsyncClient(
@@ -113,6 +116,8 @@ def create_app(
     app.state.activity = ActivityFeed()
     app.state.library = Library(store)
     app.state.scan = None  # progress of a running folder scan
+    app.state.checking = set()  # ids of keys being checked right now
+    app.state.check_slots = asyncio.Semaphore(4)
     app.state.doctor_running = set()
     app.middleware("http")(local_host_guard(allow_test_host=allow_test_host))
     app.mount("/static", StaticFiles(directory=str(UI / "static")), name="static")

@@ -139,7 +139,14 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
 
   QM.button = (label, onclick, kind = '', props = {}) => h('button', {type: 'button', class: ('button ' + kind).trim(), onclick, ...props}, label);
   // Passwords and similar have nothing to test, so they show no status at all.
-  QM.status = key => key.state !== 'stored' && h('span', {class: 'status ' + key.state, title: key.reason || undefined}, key.state_name);
+  QM.status = key => {
+    if (QM.state.checking.includes(key.id)) return h('span', {class: 'status checking'}, 'Checking…');
+    return key.state !== 'stored' && h('span', {class: 'status ' + key.state, title: key.reason || undefined}, key.state_name);
+  };
+  QM.check = (key, control) => QM.act(control, () => QM.api(`/api/keys/${key.id}/check`, {}), result => ({
+    working: `${key.label} works`, no_credit: `${key.label} has no credit`, rejected: `${key.label} was rejected`,
+    blocked: `${key.label} does not work from your location`, limited: `${key.label} is rate limited right now`,
+  }[result.state] || 'The service did not give a clear answer. Nothing was changed.'));
   QM.tile = key => h('span', {class: 'tile ' + key.kind, 'aria-hidden': 'true'}, (key.service_name || '?')[0].toUpperCase());
   QM.current = key => key.places.filter(place => !place.gone);
   QM.usedIn = key => [...new Set(QM.current(key).map(place => place.project))];

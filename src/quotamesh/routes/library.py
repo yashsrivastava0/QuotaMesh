@@ -13,8 +13,10 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.concurrency import run_in_threadpool
 
 from quotamesh import monitor
+from quotamesh.check import run_all, run_check
 from quotamesh.envfile import MAX_BYTES
 from quotamesh.library import LibraryError
 from quotamesh.recovery import export
@@ -79,10 +81,13 @@ def snapshot(app) -> dict:
         ),
         "kinds": CATEGORIES,
         "scan": app.state.scan,
+        "checking": sorted(app.state.checking),
         "settings": {
             "recovery_saved_at": store.setting("recovery_saved_at"),
             "vault": store.setting("vault_location"),
             "min_passphrase": MIN_PASSPHRASE,
+            "checks_enabled": library.checks_on(),
+            "paid_checks": store.setting("paid_checks", "1") == "1",
         },
         "demo": getattr(app.state, "demo_mode", False),
     }
@@ -223,6 +228,40 @@ def reveal_key(request: Request, identifier: int):
     """Return one value after an explicit click. The browser session is required."""
     value = request.app.state.library.reveal(identifier)
     return JSONResponse({"value": value}, headers=NO_STORE)
+
+
+# --- Checks --------------------------------------------------------------------------------
+
+
+@router.post("/api/keys/{identifier}/check")
+async def check_key(request: Request, identifier: int):
+    """Check one key now. The dashboard shows the result from the refreshed state."""
+    await run_in_threadpool(request.app.state.library.key, identifier)
+    result = await run_check(request.app, identifier, manual=True)
+    if result is None:
+        raise LibraryError("This key cannot be checked, or a check is already running.")
+    return {"state": result.state, "reason": result.reason}
+
+
+@router.post("/api/check")
+async def check_all(request: Request):
+    """Check every key that can be checked. Results arrive in the dashboard one by one."""
+    keys = await run_in_threadpool(request.app.state.library.checkable)
+    await run_all(request.app, keys, manual=True)
+    return {"checked": len(keys)}
+
+
+class Preferences(Body):
+    checks_enabled: bool | None = None
+    paid_checks: bool | None = None
+
+
+@router.post("/api/settings")
+def save_settings(request: Request, body: Preferences):
+    for name, value in body.model_dump(exclude_none=True).items():
+        request.app.state.store.set_setting(name, str(int(value)))
+    request.app.state.activity.changed()
+    return {"saved": True}
 
 
 # --- Projects ------------------------------------------------------------------------------

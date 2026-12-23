@@ -529,6 +529,102 @@ class Library:
             raise NotFound("Key not found")
         return value
 
+    # --- Checks -------------------------------------------------------------------------------
+
+    def checks_on(self) -> bool:
+        return self.store.setting("checks_enabled", "1") == "1"
+
+    def due_checks(self, now: datetime | None = None) -> list[int]:
+        """Keys whose next check has come, oldest first."""
+        now = now or datetime.now(UTC)
+        with self.store.connection() as conn:
+            return [
+                row[0]
+                for row in conn.execute(
+                    "SELECT id FROM credentials WHERE deleted_at IS NULL AND enabled=1 "
+                    "AND next_check_at IS NOT NULL AND next_check_at<=? ORDER BY next_check_at",
+                    (now.isoformat(),),
+                )
+            ]
+
+    def checkable(self) -> list[int]:
+        """Every key that is turned on and whose service has a check."""
+        known = [s.id for s in services().values() if s.check]
+        with self.store.connection() as conn:
+            return [
+                row[0]
+                for row in conn.execute(
+                    "SELECT id FROM credentials WHERE deleted_at IS NULL AND enabled=1 "
+                    f"AND provider_id IN ({','.join('?' * len(known))})",
+                    known,
+                )
+            ]
+
+    def prepare_check(self, identifier: int, manual: bool = False):
+        """(service, secret, username, may generate, revision) or None when it cannot be checked."""
+        try:
+            key = self.key(identifier)
+        except NotFound:
+            return None
+        known, legacy = service(key["provider_id"]), registry().get(key["provider_id"])
+        # A key saved for another address, such as a local stand-in, never goes to the real one.
+        elsewhere = key["base_url"] and legacy and key["base_url"] != legacy.base_url
+        secret = self.store.reveal(identifier) or os.environ.get(key["env_name"] or "")
+        if known.check is None or elsewhere or not secret:
+            with self.store.connection() as conn:
+                conn.execute("UPDATE credentials SET next_check_at=NULL WHERE id=?", (identifier,))
+            return None
+        # The paid one-token request is for new and empty keys, or a click on Check. The daily
+        # look at a working key is free.
+        generate = self.store.setting("paid_checks", "1") == "1" and (
+            manual or not key["checked_at"] or key["status"] != "ACTIVE"
+        )
+        return known, secret, key["username"], generate, key["digest"]
+
+    def record_check(self, identifier: int, revision: str, result) -> None:
+        now = datetime.now(UTC)
+        with self.store.connection() as conn:
+            conn.execute(
+                "UPDATE credentials SET next_check_at=? WHERE id=? AND digest=?",
+                (result.next_check(now), identifier, revision),
+            )
+            if result.state == "unknown":
+                return
+            conn.execute(
+                "UPDATE credentials SET checked_at=?,balance_json=COALESCE(?,balance_json) "
+                "WHERE id=? AND digest=?",
+                (
+                    now.isoformat(),
+                    json.dumps(result.balance) if result.balance else None,
+                    identifier,
+                    revision,
+                ),
+            )
+        if result.state != "limited":  # A listing limit says nothing about using the key.
+            self.set_state(identifier, revision, result.state, result.reason)
+
+    def set_state(self, identifier: int, revision: str, state: str, reason: str | None) -> bool:
+        """Record working, no_credit, rejected or blocked. True when that is news."""
+        status = {"working": "ACTIVE", "rejected": "INVALID"}.get(state, "UNUSABLE")
+        with self.store.connection() as conn:
+            self.store._begin_immediate(conn)
+            row = conn.execute(
+                "SELECT status,status_reason,checked_at,last_used_at FROM credentials "
+                "WHERE id=? AND digest=? AND deleted_at IS NULL",
+                (identifier, revision),
+            ).fetchone()
+            if not row or (row["status"] == status and row["status_reason"] == reason):
+                return False
+            conn.execute(
+                "UPDATE credentials SET status=?,status_reason=?,updated_at=? WHERE id=?",
+                (status, reason, utc_now(), identifier),
+            )
+            event = {"no_credit": "empty", "rejected": "rejected", "blocked": "blocked"}.get(state)
+            if state == "working":
+                event = "recharged" if row["status"] == "UNUSABLE" else "working"
+            self._event(conn, event, identifier)
+        return True
+
     # --- Events -------------------------------------------------------------------------------
 
     def _event(self, conn, kind, credential_id=None, project_id=None, detail="") -> None:

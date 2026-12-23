@@ -25,7 +25,9 @@ from quotamesh.services import Check, Service
 
 MAX_REPLY = 4 * 1024 * 1024
 TIMEOUT = 20
-NOT_CHAT = re.compile(r"embed|tts|image|audio|realtime|transcribe|moderation|search|codex", re.I)
+NOT_CHAT = re.compile(
+    r"embed|tts|image|audio|realtime|transcribe|moderation|search|codex", re.IGNORECASE
+)
 
 # When to look again. An empty key is retried often because a recharge should be noticed soon.
 AGAIN = {
@@ -58,6 +60,8 @@ STATES = {"INVALID": "rejected", "UNUSABLE": "no_credit"}
 
 def judge(service: str, status: int, headers: Mapping[str, str], body: bytes, now) -> Result:
     """Turn one reply into a state. Anything unclear stays ``unknown``."""
+    if not 200 <= status < 300 and status < 400:
+        return Result("unknown", "redirect")  # Redirects are never followed with a key.
     outcome = classify(service, status, headers, body, now)
     if outcome.kind == "ok":
         return Result("working")
@@ -275,7 +279,7 @@ async def check_key(
 # --- Running checks ------------------------------------------------------------------------
 
 
-async def run_check(app, identifier: int) -> Result | None:
+async def run_check(app, identifier: int, *, manual: bool = False) -> Result | None:
     """Check one saved key and record what was learned. None when there is nothing to check."""
     library, running = app.state.library, app.state.checking
     if identifier in running:
@@ -284,13 +288,11 @@ async def run_check(app, identifier: int) -> Result | None:
     app.state.activity.changed()
     try:
         async with app.state.check_slots:
-            found = await asyncio.to_thread(library.prepare_check, identifier)
+            found = await asyncio.to_thread(library.prepare_check, identifier, manual)
             if found is None:
                 return None
             service, secret, username, generate, revision = found
-            result = await check_key(
-                app.state.client, service, secret, username, generate=generate
-            )
+            result = await check_key(app.state.client, service, secret, username, generate=generate)
             await asyncio.to_thread(library.record_check, identifier, revision, result)
             return result
     finally:
@@ -298,5 +300,6 @@ async def run_check(app, identifier: int) -> Result | None:
         app.state.activity.changed()
 
 
-async def run_all(app, identifiers: list[int]) -> None:
-    await asyncio.gather(*(run_check(app, i) for i in identifiers), return_exceptions=True)
+async def run_all(app, identifiers: list[int], *, manual: bool = False) -> None:
+    checks = (run_check(app, i, manual=manual) for i in identifiers)
+    await asyncio.gather(*checks, return_exceptions=True)

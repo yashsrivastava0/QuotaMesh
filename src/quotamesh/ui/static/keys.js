@@ -102,13 +102,14 @@
       QM.state.services.filter(item => item.id !== 'private_key').map(item => h('option', {value: item.id, selected: item.id === key.service}, item.name)));
 
     QM.fill(open.body,
-      h('div', {class: 'key-head'}, tile(key), h('div', null, h('span', {class: 'muted'}, key.service_name), status(key))),
+      h('div', {class: 'key-head'}, tile(key), h('div', null, h('span', {class: 'muted'}, key.service_name), status(key)),
+        key.checkable && h('div', {class: 'check'}, h('span', {class: 'muted small'}, key.checked_at ? ['Checked ', QM.time(key.checked_at)] : 'Not checked yet'), button('Check now', event => QM.check(key, event.currentTarget)))),
       key.reason && h('p', {class: 'notice bad'}, key.reason),
       key.limited.length ? h('p', {class: 'notice'}, 'Rate limited: ', key.limited.map((limit, index) => [index ? ', ' : '', limit.model === '*' ? 'all models' : limit.model, ' until ', new Date(limit.until).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'})])) : '',
       h('div', {class: 'secret-row'}, value, reveal, button('Copy', event => QM.copyKey(key, event.currentTarget), 'primary')),
       key.service === 'unknown' && h('p', {class: 'notice'}, 'QuotaMesh could not tell which service this belongs to. Choose it below.'),
-      h('section', null, h('h3', null, 'Credit'), QM.creditBlock(key),
-        h('form', {class: 'inline', onsubmit: event => { event.preventDefault(); if (amount.value !== '') { amount.blur(); save({credit_usd: Number(amount.value)}); } }},
+      key.state !== 'stored' && h('section', null, h('h3', null, 'Credit'), QM.creditBlock(key),
+        key.credit?.source !== 'service' && h('form', {class: 'inline', onsubmit: event => { event.preventDefault(); if (amount.value !== '') { amount.blur(); save({credit_usd: Number(amount.value)}); } }},
           h('span', {class: 'prefix'}, '$'), amount, h('button', {class: 'button'}, key.credit?.source === 'entered' ? 'Update' : 'Set credit'),
           key.credit?.source === 'entered' && button('Clear', () => save({credit_usd: null}))),
         key.manage_url && h('p', null, h('a', {href: key.manage_url, target: '_blank', rel: 'noreferrer'}, `Open your ${key.service_name} account`))),
@@ -217,7 +218,9 @@
       count = h('p', {class: 'muted', role: 'status'});
       controls = h('div', {class: 'filters'});
       list = h('div');
-      root.append(h('div', {class: 'page-head'}, h('div', null, h('h1', null, 'Keys'), count), button('Add key', QM.addKey, 'primary')),
+      root.append(h('div', {class: 'page-head'}, h('div', null, h('h1', null, 'Keys'), count), h('div', {class: 'actions'},
+        button('Check all', event => QM.act(event.currentTarget, () => QM.api('/api/check', {}), result => `Checked ${QM.count(result.checked, 'key')}`)),
+        button('Add key', QM.addKey, 'primary'))),
         h('div', {class: 'toolbar'}, search, controls), list);
     },
     update() { drawControls(); draw(); },
