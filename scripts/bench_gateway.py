@@ -1,8 +1,8 @@
-"""Measure QuotaMesh gateway overhead against an instant in-process fake upstream.
+"""Measure what QuotaMesh adds to a connected project's calls, with an instant stand-in service.
 
 No network or provider quota is used. The app runs in-process through ASGITransport and
-its upstream is an httpx.MockTransport, so the numbers isolate routing, accounting and
-SQLite work. Compare runs on the same machine only.
+its upstream is an httpx.MockTransport, so the numbers isolate choosing a key, counting
+usage and SQLite work. Compare runs on the same machine only.
 
     python scripts/bench_gateway.py --requests 500 --concurrency 20 --json output/bench/before.json
 """
@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import statistics
 import sys
 import tempfile
@@ -21,7 +22,11 @@ from pathlib import Path
 
 import httpx
 
+# Measure without the credential store, which is read once at the start.
+os.environ["QUOTAMESH_KEYCHAIN"] = "off"
+
 from quotamesh.app import create_app
+from quotamesh.demo import made_up
 
 COMPLETION = json.dumps(
     {
@@ -69,8 +74,8 @@ def prefill(app, rows: int) -> None:
             f"{index:032x}",
             1,
             1,
-            "custom",
-            "bench-model",
+            "openai",
+            "gpt-4o-mini",
             1,
             "OK",
             200,
@@ -90,37 +95,23 @@ def prefill(app, rows: int) -> None:
         )
 
 
-async def configure(app) -> dict[str, str]:
-    auth = {"Authorization": "Bearer " + app.state.local_key}
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://testserver"
-    ) as client:
-        created = await client.post(
-            "/api/credentials",
-            headers=auth,
-            json={
-                "provider_id": "custom",
-                "label": "Bench key",
-                "plan_type": "FREE",
-                "secret_value": "fake-bench",
-                "base_url": "http://127.0.0.1:8799/v1",
-            },
-        )
-        created.raise_for_status()
-        policy = await client.post(
-            "/api/policy",
-            headers=auth,
-            json={"targets": [{"provider_id": "custom", "model": "bench-model"}]},
-        )
-        policy.raise_for_status()
-    return auth
+def connected_project(app, folder: Path) -> dict[str, str]:
+    """A project with one key; returns the header its app would send."""
+    key = made_up("sk-" + "proj-", 100)
+    (folder / "app").mkdir(parents=True)
+    (folder / "app/.env").write_text(f"OPENAI_API_KEY={key}\n", encoding="utf-8")
+    library = app.state.library
+    library.scan_folder(library.add_folder(str(folder))["id"])
+    project = library.projects()[0]["id"]
+    library.update_project(project, {"owner": "Mine"})
+    return {"Authorization": "Bearer " + library.project_token(project)}
 
 
 async def run(app, auth, *, stream: bool, requests: int, concurrency: int, warmup: int):
     gate = asyncio.Semaphore(concurrency)
     latencies: list[float] = []
     failures = 0
-    body = {"model": "qm/default", "messages": [{"role": "user", "content": "hi"}]}
+    body = {"model": "gpt-4o-mini", "messages": [{"role": "user", "content": "hi"}]}
     if stream:
         body["stream"] = True
 
@@ -133,7 +124,7 @@ async def run(app, auth, *, stream: bool, requests: int, concurrency: int, warmu
             async with gate:
                 started = time.perf_counter()
                 async with client.stream(
-                    "POST", "/v1/chat/completions", headers=auth, json=body
+                    "POST", "/px/openai/v1/chat/completions", headers=auth, json=body
                 ) as response:
                     await response.aread()
                 elapsed = time.perf_counter() - started
@@ -176,10 +167,11 @@ async def main() -> int:
 
     results = []
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as data:
+        root = Path(data).resolve()
         app = create_app(
-            Path(data), httpx.MockTransport(upstream(args.events)), allow_test_host=True
+            root / "data", httpx.MockTransport(upstream(args.events)), allow_test_host=True
         )
-        auth = await configure(app)
+        auth = connected_project(app, root / "projects")
         prefill(app, args.prefill)
         for stream in (False, True):
             results.append(

@@ -1,5 +1,7 @@
 # QuotaMesh agent guide
 
+> **Read [`HANDOFF.md`](HANDOFF.md) first (23 December 2026).** QuotaMesh is being rebuilt from an AI gateway into a local key manager. The approved plan is in [`docs/key-manager-plan.md`](docs/key-manager-plan.md). The project map and several rules below still describe the old product; section 7 of the handoff lists the rules that changed.
+
 ## Project context
 
 QuotaMesh is a local AI API capacity gateway. The product reference is [`QuotaMesh_MVP_Architecture_Product_Spec_v0.3.pdf`](QuotaMesh_MVP_Architecture_Product_Spec_v0.3.pdf); the implementation sequence and boundaries are in [`ROADMAP.md`](ROADMAP.md). The current implementation includes Phase 1 secure pass-through, Phase 2 deterministic routing, ordered pools, scoped cooldowns, expiry, and local paid caps, Phase 3 Capacity Wallet, named profiles, credential lifecycle and durable usage/history, and Phase 4 Explain/Connect, manual Doctor, integration snippets, environment references, local activity and a dated Access Catalog. Phase 5 finalizes the MVP release, setup, passive observations, packaging and platform QA. No Phase 6 is planned. Deferred PDF extensions remain outside the finalized MVP unless explicitly requested. Post-MVP live-provider readiness (real OpenAI and Gemini behaviour, recorded in [`docs/live-provider-notes.md`](docs/live-provider-notes.md)) hardens classification, streaming accounting, setup and the dashboard without changing these boundaries.

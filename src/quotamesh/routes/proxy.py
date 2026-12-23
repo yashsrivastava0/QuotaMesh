@@ -287,7 +287,9 @@ def note_switch(app, project, service: Service, options: list[Choice], used: Cho
     library, place = app.state.library, (project["id"], service.id)
     before = app.state.in_use.get(place) or library.key_in_use(*place)
     app.state.in_use[place] = used.key["id"]
-    if before in (None, used.key["id"]):
+    if before is None:
+        before = options[0].key["id"]  # the project's own key, which it used until it was connected
+    if before == used.key["id"]:
         return
     left = next((c for c in options if c.key["id"] == before), None)
     lasting = left is None or (left.blocked and (left.blocked != "limited" or left.daily))

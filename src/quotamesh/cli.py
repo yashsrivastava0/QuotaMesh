@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import os
+import signal
 import socket
 import sqlite3
+import sys
 import threading
 import time
 import webbrowser
@@ -274,6 +276,10 @@ def restore(file: Path) -> None:
     console.print(f"Added {result['added']} of {result['total']} keys from the file.", markup=False)
 
 
+def _count(number: int, word: str) -> str:
+    return f"{number} {word}" + ("" if number == 1 else "s")
+
+
 def _relative_time(value: str | None) -> str:
     if not value:
         return "-"
@@ -305,9 +311,10 @@ def scan(
     for row in chosen:
         result = library.scan_folder(row["id"])
         console.print(
-            f"{row['path']}: {result['keys']} keys in {result['files']} files, "
+            f"{row['path']}: {_count(result['keys'], 'key')} in {_count(result['files'], 'file')}, "
             f"{result['new']} new ({result['ms']} ms)",
             markup=False,
+            soft_wrap=True,
         )
 
 
@@ -361,6 +368,10 @@ def demo(port: int = typer.Option(8788, min=1, max=65535), browser: bool = True)
     require_port(port)
     # The demo's vault key must not end up in this computer's credential store.
     os.environ["QUOTAMESH_KEYCHAIN"] = "off"
+    # Uvicorn repeats the signal that stopped it. Leave normally then, so the folder is deleted.
+    for name in ("SIGTERM", "SIGBREAK"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), lambda *_: sys.exit(0))
     with TemporaryDirectory(prefix="quotamesh-demo-", ignore_cleanup_errors=True) as directory:
         server = create_demo(Path(directory).resolve(), port)
         console.print("QuotaMesh demo: sample projects and made-up keys, deleted when you stop it.")
