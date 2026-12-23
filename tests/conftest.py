@@ -10,8 +10,15 @@ from asyncio.selector_events import BaseSelectorEventLoop
 
 import pytest
 
+from quotamesh import vault
+
 # Tests keep the vault key beside their temporary database, never in the real OS keychain.
 os.environ["QUOTAMESH_KEYCHAIN"] = "off"
+
+# Turning a passphrase into a key deliberately takes 128 MB. One test in test_vault.py checks the
+# real cost; everywhere else a cheap one proves the same behaviour.
+REAL_SCRYPT = dict(vault.SCRYPT)
+vault.SCRYPT["n"] = 2**12
 
 LOCAL_NAMES = {"", "localhost", "testserver"}
 

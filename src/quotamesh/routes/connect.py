@@ -384,7 +384,7 @@ async def events(request: Request):
     if error := denied(request):
         return error
     feed = request.app.state.activity
-    queue = feed.subscribe()
+    queue = feed.subscribe(asyncio.get_running_loop())
     if queue is None:
         return api_error(503, "Too many activity subscribers", "subscriber_limit")
 

@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from conftest import REAL_SCRYPT
 
 from quotamesh import vault as vault_module
 from quotamesh.recovery import export, restore
@@ -137,7 +138,9 @@ def test_wrong_key_file_is_rejected_before_any_use(tmp_path):
         Store(tmp_path)
 
 
-def test_recovery_file_needs_its_passphrase():
+def test_recovery_file_needs_its_passphrase(monkeypatch):
+    assert REAL_SCRYPT == {"n": 2**17, "r": 8, "p": 1}
+    monkeypatch.setitem(vault_module.SCRYPT, "n", REAL_SCRYPT["n"])
     content = write_recovery({"keys": ["fake-recovery-value"]}, "correct horse")
     assert b"fake-recovery-value" not in content
     assert read_recovery(content, "correct horse") == {"keys": ["fake-recovery-value"]}

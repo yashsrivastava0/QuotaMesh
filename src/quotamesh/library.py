@@ -11,8 +11,10 @@ import json
 import os
 import re
 import secrets
+import threading
 import time
 from collections import defaultdict
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -20,7 +22,7 @@ from typing import Any
 from quotamesh.config import registry
 from quotamesh.engine.select import quota_key
 from quotamesh.envfile import suggested_plan
-from quotamesh.recognize import TOKEN_PREFIX
+from quotamesh.recognize import TOKEN_PREFIX, in_browser
 from quotamesh.scan import FileScan, Found, project_root, read_file, walk
 from quotamesh.services import CATEGORIES, service, services
 from quotamesh.store import Store, utc_now
@@ -35,6 +37,7 @@ STATES = {
     "blocked": "Blocked",
     "unchecked": "Not checked",
     "off": "Turned off",
+    "stored": "Saved",
 }
 REASONS = {
     "funds_or_account": "The service says this account has no credit or needs billing attention.",
@@ -47,6 +50,12 @@ REASONS = {
 class LibraryError(ValueError):
     """A request that cannot be done; the message is safe to show."""
 
+    status = 400
+
+
+class NotFound(LibraryError):
+    status = 404
+
 
 def clean(text: str | None, limit: int = 100) -> str | None:
     """Trimmed printable text, or None when nothing is left."""
@@ -57,6 +66,7 @@ def clean(text: str | None, limit: int = 100) -> str | None:
 class Library:
     def __init__(self, store: Store):
         self.store = store
+        self.scan_lock = threading.Lock()  # one scan at a time, from any caller
 
     # --- Folders and scanning -------------------------------------------------------------
 
@@ -84,7 +94,7 @@ class Library:
         with self.store.connection() as conn:
             row = conn.execute("SELECT path FROM folders WHERE id=?", (identifier,)).fetchone()
             if not row:
-                raise LookupError("Folder not found")
+                raise NotFound("Folder not found")
             inside = [
                 p
                 for p in conn.execute("SELECT * FROM project_profiles WHERE path IS NOT NULL")
@@ -116,12 +126,14 @@ class Library:
                 for row in conn.execute("SELECT * FROM folders ORDER BY path")
             ]
 
-    def scan_folder(self, identifier: int) -> dict[str, int]:
+    def scan_folder(
+        self, identifier: int, progress: Callable[[int, int], None] | None = None
+    ) -> dict[str, int]:
         """Read every secret file in one folder and record the result."""
         with self.store.connection() as conn:
             row = conn.execute("SELECT * FROM folders WHERE id=?", (identifier,)).fetchone()
         if not row:
-            raise LookupError("Folder not found")
+            raise NotFound("Folder not found")
         folder, first = Path(row["path"]), row["scanned_at"] is None
         started = time.monotonic()
         if not folder.is_dir():
@@ -138,6 +150,8 @@ class Library:
             files.append(str(file))
             keys.update(found)
             new.extend(created)
+            if progress:
+                progress(len(files), len(keys))
         with self.store.connection() as conn:
             known = [
                 r["file"]
@@ -265,6 +279,12 @@ class Library:
                 )
             return row["id"], False
         known, now = service(found.match.service), utc_now()
+        label, number = found.label, 1
+        while conn.execute(
+            "SELECT 1 FROM credentials WHERE label=? AND deleted_at IS NULL", (label,)
+        ).fetchone():
+            number += 1
+            label = f"{found.label} ({number})"
         legacy = registry().get(known.id)
         plan = suggested_plan(known.id)
         cursor = conn.execute(
@@ -273,7 +293,7 @@ class Library:
             VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (
                 known.id,
-                found.label,
+                label,
                 "FREE" if known.free_tier else plan,
                 legacy.base_url if legacy else "",
                 digest[:12],
@@ -327,7 +347,7 @@ class Library:
                 (identifier,),
             ).fetchone()
         if not row:
-            raise LookupError("Project not found")
+            raise NotFound("Project not found")
         return dict(row)
 
     def update_project(self, identifier: int, changes: dict[str, Any]) -> None:
@@ -435,7 +455,7 @@ class Library:
                 (identifier,),
             ).fetchone()
         if not row:
-            raise LookupError("Key not found")
+            raise NotFound("Key not found")
         return dict(row)
 
     def update_key(self, identifier: int, changes: dict[str, Any]) -> None:
@@ -506,7 +526,7 @@ class Library:
     def reveal(self, identifier: int) -> str:
         value = self.store.reveal(identifier)
         if value is None:
-            raise LookupError("Key not found")
+            raise NotFound("Key not found")
         return value
 
     # --- Events -------------------------------------------------------------------------------
@@ -562,6 +582,7 @@ class Library:
                         "name": r["name"],
                         "commented": bool(r["commented"]),
                         "gone": bool(r["gone_at"]),
+                        "browser": in_browser(r["name"]),
                     }
                 )
             limits = defaultdict(list)
@@ -602,6 +623,8 @@ class Library:
             state = "limited"
         elif row["checked_at"] or row["last_used_at"]:
             state = "working"
+        elif row["kind"] in {"password", "app", "database"} or known.id == "private_key":
+            state = "stored"  # Nothing to test, so "not checked" would only raise questions.
         else:
             state = "unchecked"
         if balance:

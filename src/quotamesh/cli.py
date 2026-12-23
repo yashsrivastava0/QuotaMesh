@@ -178,7 +178,7 @@ def start(
         )
         raise typer.Exit(1) from None
     try:
-        server = create_app()
+        server = create_app(background=True)
     except VaultError as exc:
         console.print(str(exc), markup=False)
         raise typer.Exit(1) from None

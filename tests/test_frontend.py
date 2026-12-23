@@ -13,60 +13,60 @@ from quotamesh.routes.dashboard import PAGES
 from quotamesh.wallet import snapshot
 
 
-async def test_task_pages_are_authenticated_local_and_versioned(tmp_path):
+def client_for(app):
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver")
+
+
+async def test_pages_are_private_versioned_and_safe_under_a_strict_policy(tmp_path):
+    """Only external scripts and one JSON data block; nothing inline, nothing from elsewhere."""
     app = create_app(
         tmp_path,
         httpx.MockTransport(lambda r: pytest.fail("Pages must not probe providers")),
         allow_test_host=True,
     )
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://testserver"
-    ) as client:
+    app.state.library.add_secret(
+        name="</script><b>x", value="Tr0ub4dor&3", username=None, note=None, owner=None
+    )
+    async with client_for(app) as client:
         for path in PAGES:
             assert (await client.get(path)).status_code == 401
         await client.get("/bootstrap", params={"token": app.state.bootstrap_token})
-        for path, (page, _, _) in PAGES.items():
+        for path in PAGES:
             response = await client.get(path)
-            assert response.status_code == 200
-            assert f'data-page="{page}"' in response.text
-            assert response.text.count('aria-current="page"') == 1
-            for asset in re.findall(r'(?:src|href)="(/static/[^\"]+)"', response.text):
+            html = response.text
+            assert response.status_code == 200 and html.count('aria-current="page"') == 1
+            assert response.headers["cache-control"] == "no-store"
+            policy = response.headers["content-security-policy"]
+            assert "script-src 'self';" in policy and "unsafe" not in policy
+            for tag in re.findall(r"<script\b[^>]*>", html, re.IGNORECASE):
+                assert re.search(r'\bsrc="/static/', tag) or 'type="application/json"' in tag, tag
+            assert not re.search(r"<[^>]*\sstyle\s*=|<[^>]*\son[a-z]+\s*=", html, re.IGNORECASE)
+            assert "<style" not in html and "javascript:" not in html
+            assert "</script><b>" not in html and "Tr0ub4dor" not in html
+            for asset in re.findall(r'(?:src|href)="(/static/[^\"]+)"', html):
                 assert re.search(r"\?v=[a-f0-9]{12}$", asset)
                 assert (await client.get(asset)).status_code == 200
-        assert 'id="credential-form"' not in (await client.get("/connect")).text
-        assert 'id="test-form"' not in (await client.get("/access")).text
-        assert (await client.get("/profiles?profile=missing")).status_code == 404
 
 
-@pytest.mark.parametrize("demo", [False, True])
-async def test_rendered_pages_are_compatible_with_a_strict_csp(tmp_path, demo):
-    """script-src 'self' / style-src 'self': only external scripts and JSON data blocks."""
-    app = create_app(tmp_path, allow_test_host=True)
-    if demo:
-        app.state.demo_mode = True
-        app.state.demo_base_url = "http://127.0.0.1:8799/v1"
-        configure_demo(app, app.state.demo_base_url, "wallet")
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://testserver"
-    ) as client:
-        await client.get("/bootstrap", params={"token": app.state.bootstrap_token})
-        for path in PAGES:
-            html = (await client.get(path)).text
-            for tag in re.findall(r"<script\b[^>]*>", html, re.IGNORECASE):
-                assert re.search(r'\bsrc="/static/', tag) or 'type="application/json"' in tag, (
-                    path,
-                    tag,
-                )
-            assert not re.search(r"<[^>]*\sstyle\s*=", html, re.IGNORECASE), path
-            assert not re.search(r"<[^>]*\son[a-z]+\s*=", html, re.IGNORECASE), path
-            assert "<style" not in html.lower(), path
-            assert "javascript:" not in html.lower(), path
+async def test_the_browser_stays_signed_in_after_a_restart(tmp_path):
+    first = create_app(tmp_path, allow_test_host=True)
+    async with client_for(first) as client:
+        response = await client.get("/bootstrap", params={"token": first.state.bootstrap_token})
+        assert "max-age=" in response.headers["set-cookie"].lower()
+        cookies = client.cookies
+    token = first.state.session_token
+    first.state.store.close()
+    assert token.encode() not in b"".join(p.read_bytes() for p in tmp_path.glob("*.db*"))
+    second = create_app(tmp_path, allow_test_host=True)
+    async with client_for(second) as client:
+        client.cookies = cookies
+        assert (await client.get("/")).status_code == 200
 
 
 def test_bundled_scripts_avoid_html_injection_inline_styles_and_storage():
     static = Path(__file__).parents[1] / "src" / "quotamesh" / "ui" / "static"
     scripts = sorted(static.rglob("*.js"))
-    assert any(path.name == "playground.js" for path in scripts)
+    assert {"core.js", "app.js", "home.js", "keys.js"} <= {path.name for path in scripts}
     for path in scripts:
         text = path.read_text(encoding="utf-8")
         for forbidden in (

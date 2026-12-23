@@ -121,6 +121,7 @@ def test_changed_and_removed_files_are_followed(projects, library):
     write(env, f"SERPER_API_KEY={newer}\n")
     _, created = library.scan_file(str(env))
     assert len(created) == 1 and library.events()[0]["kind"] == "found"
+    assert {k["label"] for k in library.all_keys()} >= {"Serper", "Serper (2)"}
     old, new = [k for k in library.all_keys() if k["service"] == "serper"]
     assert old["places"][0]["gone"] and not new["places"][0]["gone"]
     env.unlink()
@@ -183,6 +184,7 @@ def test_passwords_credit_and_unknown_keys_can_be_managed(library):
     )
     key = library.all_keys()[0]
     assert (key["kind"], key["username"], key["hint"]) == ("password", "yash", "••••••")
+    assert key["state"] == "stored"
     assert library.reveal(password) == "Tr0ub4dor&3"
     with pytest.raises(LibraryError, match="already saved"):
         library.add_secret(name="Again", value="Tr0ub4dor&3", username=None, note=None, owner=None)

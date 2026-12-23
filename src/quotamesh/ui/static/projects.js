@@ -1,0 +1,61 @@
+'use strict';
+{
+  const {h, button, status, tile} = QM;
+  let list, count, text = '';
+
+  function fileGroups(project) {
+    const files = new Map();
+    for (const entry of project.keys) {
+      for (const place of entry.places) {
+        if (!files.has(place.file)) files.set(place.file, []);
+        files.get(place.file).push({place, key: QM.key(entry.id)});
+      }
+    }
+    return [...files.entries()].sort(([a], [b]) => a.localeCompare(b));
+  }
+
+  function usage(project) {
+    if (!project.usage?.requests) return '';
+    const {requests, cost_usd: cost, unknown_cost: unknown} = project.usage;
+    return h('p', {class: 'muted small'}, `${QM.count(requests, 'request')} and ${QM.dollars(cost || 0)} in 30 days`, unknown ? ` (${QM.count(unknown, 'request')} without a known price)` : '');
+  }
+
+  function card(project) {
+    const change = owner => QM.act(null, () => QM.api(`/api/projects/${project.id}`, {owner}, 'PATCH'), 'Saved');
+    return h('section', {class: 'card project'},
+      h('div', {class: 'card-head'},
+        h('div', {class: 'key-name'}, h('h2', null, project.name), h('span', {class: 'muted small path'}, project.path)),
+        h('div', {class: 'actions'}, QM.ownerSelect(project.owner, change, `Who pays for ${project.name}`))),
+      usage(project),
+      fileGroups(project).map(([file, rows]) => h('div', {class: 'file'}, h('h3', null, file),
+        h('ul', {class: 'rows'}, rows.sort((a, b) => a.place.line - b.place.line).map(({place, key}) => key && h('li', {class: 'key-row'},
+          h('button', {type: 'button', class: 'key-main', onclick: () => QM.openKey(key.id)}, tile(key),
+            h('span', {class: 'key-name'}, h('strong', null, key.label), h('code', {class: 'muted'}, place.name, place.commented && ' (commented out)')),
+            h('span', {class: 'cell'}, status(key)), h('span', {class: 'cell credit'}, QM.creditText(key.credit)))))))));
+  }
+
+  function draw() {
+    const {projects} = QM.state;
+    const words = text.toLowerCase().split(/\s+/).filter(Boolean);
+    const shown = projects.filter(project => {
+      const content = [project.name, project.path, project.owner, ...project.keys.map(entry => QM.key(entry.id)?.label)].join(' ').toLowerCase();
+      return words.every(word => content.includes(word));
+    });
+    count.textContent = shown.length === projects.length ? QM.count(projects.length, 'project') : `${shown.length} of ${QM.count(projects.length, 'project')}`;
+    QM.fill(list, shown.length ? shown.map(card) : h('div', {class: 'empty'},
+      h('h2', null, projects.length ? 'Nothing matches' : 'No projects yet'),
+      !projects.length && h('p', null, 'A project shows up here once one of your folders contains a file with keys.'),
+      !projects.length && h('div', {class: 'actions center'}, button('Choose a folder', () => QM.pickFolder(path => QM.addFolders([path])), 'primary'))));
+  }
+
+  QM.views['/projects'] = {
+    title: 'Projects',
+    mount(root) {
+      const search = h('input', {type: 'search', value: text, placeholder: 'Search projects…', 'aria-label': 'Search projects', id: 'search', oninput: () => { text = search.value; draw(); }});
+      count = h('p', {class: 'muted', role: 'status'});
+      list = h('div', {class: 'stack'});
+      root.append(h('div', {class: 'page-head'}, h('div', null, h('h1', null, 'Projects'), count)), h('div', {class: 'toolbar'}, search), list);
+    },
+    update() { if (!QM.busy(list)) draw(); },
+  };
+}

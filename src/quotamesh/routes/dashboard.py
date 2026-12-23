@@ -17,6 +17,7 @@ from quotamesh.config import registry, validate_base_url, validate_env_name
 from quotamesh.credentials import CredentialCreate
 from quotamesh.engine.classify import valid_price
 from quotamesh.policy import CredentialAction, Money, Policy, expiry
+from quotamesh.routes.library import snapshot
 from quotamesh.routing import decision_snapshot
 from quotamesh.security import (
     api_error,
@@ -33,48 +34,8 @@ router = APIRouter()
 UI = Path(__file__).parents[1] / "ui"
 templates = Jinja2Templates(directory=str(UI / "templates"))
 
-# Navigation order; the title is also the navigation label.
-PAGES = {
-    "/": ("overview", "Overview", "Your API keys, today's usage, and what to do next."),
-    "/start": (
-        "start",
-        "Get started",
-        "Add an API key, check it, create qm/default, and send a first message.",
-    ),
-    "/access": ("access", "API keys", "Save provider API keys or environment references."),
-    "/profiles": (
-        "profiles",
-        "Profiles",
-        "Choose exact models, target order, and spending rules for each app.",
-    ),
-    "/playground": (
-        "playground",
-        "Playground",
-        "Chat with a saved profile and see which provider answered, with tokens, timing and cost.",
-    ),
-    "/route": (
-        "route",
-        "Route preview",
-        "See which target answers next and why others are skipped, without calling a provider.",
-    ),
-    "/connect": ("connect", "Connect", "Use one local endpoint with your app’s saved profile."),
-    "/activity": (
-        "activity",
-        "Activity",
-        "Follow requests and fallback attempts. Only metadata is retained.",
-    ),
-    "/help/doctor": (
-        "doctor",
-        "Diagnostics",
-        "List a key's models or explicitly test one saved target.",
-    ),
-    "/help/catalog": (
-        "catalog",
-        "Providers",
-        "Official documentation and access links from the dated registry.",
-    ),
-    "/help": ("help", "Help", "How QuotaMesh works, what the numbers mean, and the words used."),
-}
+PAGES = {"/": "Home", "/keys": "Keys", "/projects": "Projects", "/settings": "Settings"}
+SESSION_SECONDS = 180 * 86400
 
 
 @functools.lru_cache(maxsize=64)
@@ -87,46 +48,6 @@ def _asset_digest(name: str, mtime_ns: int, size: int) -> str:
 def asset_url(name: str) -> str:
     info = (UI / "static" / name).stat()
     return f"/static/{name}?v={_asset_digest(name, info.st_mtime_ns, info.st_size)}"
-
-
-def _dashboard_context(request: Request, *, error: str | None = None) -> dict[str, Any]:
-    store = request.app.state.store
-    slug = request.query_params.get("profile", "default")
-    page, title, description = PAGES.get(request.url.path, PAGES["/"])
-    profiles = store.profiles()
-    routing = store.safe_routing(datetime.now(UTC), slug)
-    return {
-        "page": page,
-        "page_title": title,
-        "page_description": description,
-        "page_nav": [(path, values[1]) for path, values in PAGES.items()],
-        # "Get started" stays prominent until a profile can route (named profiles need targets).
-        "configured": bool(routing["targets"]) or any(p["slug"] != "default" for p in profiles),
-        "selected_profile": slug,
-        "profiles": profiles,
-        "asset_url": asset_url,
-        "demo_scenarios": [(key, values[0]) for key, values in _demo_scenarios().items()],
-        "demo_scenario": getattr(request.app.state, "demo_scenario", "wallet"),
-        "demo_guides": _demo_guides(),
-        "providers": registry(),
-        "gateway_base": str(request.base_url).rstrip("/") + "/v1",
-        "demo_mode": getattr(request.app.state, "demo_mode", False),
-        "error": error,
-        "routing": routing,
-        "decisions": decision_snapshot(request.app, slug)[0] if page == "overview" else [],
-    }
-
-
-def _demo_scenarios():
-    from quotamesh.demo import SCENARIOS
-
-    return SCENARIOS
-
-
-def _demo_guides():
-    from quotamesh.demo import GUIDES
-
-    return GUIDES
 
 
 def validate_connection(payload: dict[str, Any]) -> dict[str, Any]:
@@ -210,8 +131,12 @@ LINK_USED = (
     "Run <code>quotamesh open</code> to get a new one."
 )
 DASHBOARD_LOCKED = (
-    "This browser is not signed in to the local dashboard, or its session ended when "
-    "QuotaMesh restarted. Run <code>quotamesh open</code> to get a new login link."
+    "This browser is not signed in to your QuotaMesh. "
+    "Run <code>quotamesh open</code> once and it stays signed in."
+)
+CONTENT_POLICY = (
+    "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
+    "connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
 )
 
 
@@ -235,7 +160,9 @@ def bootstrap(request: Request, token: str = "") -> Response:
     if not consume_bootstrap_token(request.app, token):
         return login_page(403, LINK_USED)
     response = RedirectResponse(
-        "/", status_code=303, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
+        "/",
+        status_code=303,
+        headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
     )
     response.set_cookie(
         session_cookie_name(request),
@@ -243,48 +170,30 @@ def bootstrap(request: Request, token: str = "") -> Response:
         httponly=True,
         samesite="strict",
         path="/",
+        max_age=SESSION_SECONDS,
     )
     return response
 
 
 @router.get("/", response_class=HTMLResponse)
-@router.get("/start", response_class=HTMLResponse)
-@router.get("/access", response_class=HTMLResponse)
-@router.get("/profiles", response_class=HTMLResponse)
-@router.get("/playground", response_class=HTMLResponse)
-@router.get("/route", response_class=HTMLResponse)
-@router.get("/connect", response_class=HTMLResponse)
-@router.get("/activity", response_class=HTMLResponse)
-@router.get("/help", response_class=HTMLResponse)
-@router.get("/help/doctor", response_class=HTMLResponse)
-@router.get("/help/catalog", response_class=HTMLResponse)
+@router.get("/keys", response_class=HTMLResponse)
+@router.get("/projects", response_class=HTMLResponse)
+@router.get("/settings", response_class=HTMLResponse)
 def home(request: Request) -> Response:
+    """One shell for every page; its first data is embedded, so nothing has to load twice."""
     if not browser_authorized(request):
         return login_page(401, DASHBOARD_LOCKED)
-    slug = request.query_params.get("profile", "default")
-    if slug != "default" and not any(p["slug"] == slug for p in request.app.state.store.profiles()):
-        return HTMLResponse(
-            'Profile not found. <a href="/profiles">Choose a saved profile</a>.', status_code=404
-        )
-    return templates.TemplateResponse(request, "index.html", _dashboard_context(request))
-
-
-@router.post("/connection")
-async def save_connection_form(request: Request) -> Response:
-    if not browser_authorized(request):
-        return api_error(401, "Dashboard session required", "unauthorized")
-    form = await request.form()
-    try:
-        values = validate_connection(dict(form))
-        request.app.state.store.save_connection(**values)
-    except ValueError as exc:
-        return templates.TemplateResponse(
-            request,
-            "index.html",
-            _dashboard_context(request, error=str(exc)),
-            status_code=400,
-        )
-    return RedirectResponse("/", status_code=303)
+    return templates.TemplateResponse(
+        request,
+        "app.html",
+        {
+            "pages": PAGES,
+            "title": PAGES[request.url.path],
+            "asset_url": asset_url,
+            "state": snapshot(request.app),
+        },
+        headers={"Cache-Control": "no-store", "Content-Security-Policy": CONTENT_POLICY},
+    )
 
 
 @router.get("/api/status")
@@ -362,7 +271,9 @@ async def initial_setup(request: Request):
         if any(ord(c) < 32 or ord(c) == 127 for c in values.model):
             raise TypeError("Invalid model")
         request.app.state.store.setup_default(
-            values.credential_id, values.model, **values.model_dump(exclude={"credential_id", "model"})
+            values.credential_id,
+            values.model,
+            **values.model_dump(exclude={"credential_id", "model"}),
         )
     except LookupError:
         return api_error(404, "Credential not found", "credential_not_found")
