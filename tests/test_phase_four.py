@@ -193,7 +193,7 @@ async def test_diagnostic_storage_failure_keeps_sanitized_result(tmp_path, monke
 
 
 async def test_disconnect_cancels_diagnostic_operation():
-    from quotamesh.doctor import until_disconnected
+    from quotamesh.lifecycle import until_disconnected
 
     started, disconnected, closed = asyncio.Event(), asyncio.Event(), asyncio.Event()
 

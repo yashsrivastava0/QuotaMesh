@@ -73,13 +73,18 @@
   // --- Attention ------------------------------------------------------------------------------------
 
   function keyIssue(key) {
-    const working = QM.state.keys.filter(other => other.id !== key.id && other.enabled && other.service === key.service && other.owner === key.owner && other.state === 'working');
+    const working = QM.siblings(key).filter(other => other.state === 'working');
+    const project = QM.canConnectKey(key);
+    const direct = QM.current(key).some(place => !place.commented && !place.connected);
     const text = {rejected: 'was rejected by the service', no_credit: 'has no credit', blocked: 'does not work from your location'}[key.state];
     return h('li', {class: 'issue'}, tile(key),
       h('div', {class: 'key-name'}, h('strong', null, `${key.label} ${text}`),
         h('span', {class: 'muted'}, `Used in ${QM.usedIn(key).join(', ')}. `,
           working.length ? `${QM.count(working.length, 'other key')} for the same owner still ${working.length === 1 ? 'works' : 'work'}.` : 'No other key for the same owner works.')),
-      h('div', {class: 'actions'}, key.manage_url && h('a', {class: 'button', href: key.manage_url, target: '_blank', rel: 'noreferrer'}, key.state === 'no_credit' ? 'Add credit' : 'Replace it'),
+      h('div', {class: 'actions'},
+        working.length > 0 && project && button(`Connect ${project.name}`, () => QM.connect(project), 'primary'),
+        working.length > 0 && direct && button('Use another key', () => QM.replaceKey(key)),
+        key.manage_url && h('a', {class: 'button', href: key.manage_url, target: '_blank', rel: 'noreferrer'}, key.state === 'no_credit' ? 'Add credit' : 'Replace it'),
         button('Details', () => QM.openKey(key.id))));
   }
 

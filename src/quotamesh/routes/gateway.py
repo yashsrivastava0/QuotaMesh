@@ -653,9 +653,7 @@ def models(request: Request) -> Response:
     return JSONResponse(
         {
             "object": "list",
-            "data": [
-                model_item(p["slug"]) for p in request.app.state.store.profiles() if p["enabled"]
-            ],
+            "data": [model_item(slug) for slug in request.app.state.store.aliases()],
         }
     )
 
@@ -664,9 +662,9 @@ def models(request: Request) -> Response:
 def model(request: Request, model_id: str) -> Response:
     if not bearer_authorized(request):
         return api_error(401, "Invalid local gateway key", "unauthorized")
-    for p in request.app.state.store.profiles():
-        if p["enabled"] and "qm/" + p["slug"] == model_id:
-            return JSONResponse(model_item(p["slug"]))
+    for slug in request.app.state.store.aliases():
+        if "qm/" + slug == model_id:
+            return JSONResponse(model_item(slug))
     return api_error(
         404, "Model not found; GET /v1/models lists the callable qm/ aliases", "model_not_found"
     )

@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
-from quotamesh import monitor
+from quotamesh import autostart, monitor, wiring
 from quotamesh.check import run_all, run_check
 from quotamesh.envfile import MAX_BYTES
 from quotamesh.library import LibraryError
@@ -76,7 +76,10 @@ def snapshot(app) -> dict:
         "events": library.events(),
         "owners": library.owners(),
         "services": sorted(
-            ({"id": s.id, "name": s.name, "kind": s.category} for s in services().values()),
+            (
+                {"id": s.id, "name": s.name, "kind": s.category, "switches": s.proxy is not None}
+                for s in services().values()
+            ),
             key=lambda s: s["name"].lower(),
         ),
         "kinds": CATEGORIES,
@@ -88,6 +91,7 @@ def snapshot(app) -> dict:
             "min_passphrase": MIN_PASSPHRASE,
             "checks_enabled": library.checks_on(),
             "paid_checks": store.setting("paid_checks", "1") == "1",
+            "autostart": autostart.enabled() if autostart.supported() else None,
         },
         "demo": getattr(app.state, "demo_mode", False),
     }
@@ -254,11 +258,20 @@ async def check_all(request: Request):
 class Preferences(Body):
     checks_enabled: bool | None = None
     paid_checks: bool | None = None
+    autostart: bool | None = None
 
 
 @router.post("/api/settings")
 def save_settings(request: Request, body: Preferences):
-    for name, value in body.model_dump(exclude_none=True).items():
+    values = body.model_dump(exclude_none=True)
+    if "autostart" in values:
+        if not autostart.supported():
+            raise LibraryError("This is available on Windows only.")
+        try:
+            autostart.switch(values.pop("autostart"), request.url.port or 8787)
+        except OSError:
+            raise LibraryError("Windows did not allow this change.") from None
+    for name, value in values.items():
         request.app.state.store.set_setting(name, str(int(value)))
     request.app.state.activity.changed()
     return {"saved": True}
@@ -293,6 +306,56 @@ def set_owner(request: Request, body: Owners):
         request.app.state.library.update_project(identifier, {"owner": body.owner})
     request.app.state.activity.changed()
     return {"saved": True}
+
+
+def _site(request: Request) -> str:
+    """The address this dashboard was opened at, always written as 127.0.0.1."""
+    return f"http://127.0.0.1:{request.url.port or 80}"
+
+
+class Version(Body):
+    version: str = Field(max_length=64)
+
+
+class Replacement(Version):
+    key: int = Field(ge=1)
+
+
+@router.get("/api/projects/{identifier}/connect")
+def preview_connect(request: Request, identifier: int):
+    """The exact lines Connect would change. Keys are shortened."""
+    library = request.app.state.library
+    plan = wiring.plan_connect(library, identifier, _site(request))
+    view = plan.view(library, library.project(identifier)["path"])
+    return view | {"needs_recovery": wiring.needs_recovery(library, plan.keys)}
+
+
+@router.post("/api/projects/{identifier}/connect")
+def connect_project(request: Request, identifier: int, body: Version):
+    result = wiring.connect(request.app.state.library, identifier, _site(request), body.version)
+    request.app.state.activity.changed()
+    return result
+
+
+@router.post("/api/projects/{identifier}/disconnect")
+def disconnect_project(request: Request, identifier: int):
+    result = wiring.disconnect(request.app.state.library, identifier)
+    request.app.state.activity.changed()
+    return result
+
+
+@router.get("/api/keys/{identifier}/replace")
+def preview_replace(request: Request, identifier: int, key: int):
+    """The exact lines that would hold another key instead."""
+    library = request.app.state.library
+    return wiring.plan_replace(library, identifier, key).view(library)
+
+
+@router.post("/api/keys/{identifier}/replace")
+def replace_key(request: Request, identifier: int, body: Replacement):
+    result = wiring.replace(request.app.state.library, identifier, body.key, body.version)
+    request.app.state.activity.changed()
+    return result
 
 
 # --- Recovery ------------------------------------------------------------------------------

@@ -67,8 +67,16 @@
       option('paid_checks', 'Test credit on Claude and OpenAI', 'These two show an empty balance only when asked to write something. QuotaMesh asks for one token when it finds a key, when it retries an empty one and when you press Check. That costs a tiny fraction of a cent.'));
   }
 
-  // Sections other parts of the app add, in display order.
-  QM.settingsSections = [folders, checks, recovery];
+  function startup() {
+    const {autostart} = QM.state.settings;
+    if (autostart === null) return '';
+    return h('section', {class: 'card'}, h('h2', null, 'Start with Windows'), h('label', {class: 'option'},
+      h('input', {type: 'checkbox', name: 'autostart', checked: autostart, onchange: event => QM.act(event.target, () => QM.api('/api/settings', {autostart: event.target.checked}), 'Saved')}),
+      h('span', null, h('strong', null, 'Start QuotaMesh when I sign in'), h('span', {class: 'muted'}, 'Connected projects need it. It runs in the background, without a window. Open it with `quotamesh open` or your bookmark.'))));
+  }
+
+  // In display order.
+  QM.settingsSections = [folders, checks, recovery, startup];
 
   QM.views['/settings'] = {
     title: 'Settings',

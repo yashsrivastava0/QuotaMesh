@@ -91,9 +91,10 @@
     const gone = key.places.filter(place => place.gone);
     const place = item => h('li', {class: item.gone ? 'gone' : ''},
       h('strong', null, item.project),
-      h('span', null, `${item.file}${item.gone ? '' : ':' + item.line}`),
+      h('span', null, `${item.file}${item.gone || item.connected ? '' : ':' + item.line}`),
       h('code', null, item.name),
       item.commented && h('em', null, 'commented out'),
+      item.connected && h('em', {class: 'good'}, 'connected, so QuotaMesh chooses the key'),
       item.gone && h('em', null, 'no longer there'),
       !item.gone && item.browser && h('em', {class: 'warn'}, 'sent to every visitor’s browser'));
 
@@ -114,7 +115,8 @@
           key.credit?.source === 'entered' && button('Clear', () => save({credit_usd: null}))),
         key.manage_url && h('p', null, h('a', {href: key.manage_url, target: '_blank', rel: 'noreferrer'}, `Open your ${key.service_name} account`))),
       h('section', null, h('h3', null, places.length ? 'Used in' : 'Not used in any project'),
-        h('ul', {class: 'places'}, places.map(place), gone.map(place))),
+        h('ul', {class: 'places'}, places.map(place), gone.map(place)),
+        places.some(item => !item.connected && !item.commented) && QM.siblings(key).length > 0 && h('div', {class: 'actions'}, button('Use another key there', () => QM.replaceKey(key)))),
       h('section', {class: 'stack'}, h('h3', null, 'Details'),
         text('Name', 'label', {maxlength: 100, required: true}),
         h('div', {class: 'field'}, h('span', null, 'Who pays'), QM.ownerSelect(key.owner, owner => save({owner}))),

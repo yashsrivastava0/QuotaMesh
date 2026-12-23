@@ -405,7 +405,8 @@ class Store:
                 credential_id INTEGER NOT NULL REFERENCES credentials(id) ON DELETE CASCADE,
                 project_id INTEGER NOT NULL REFERENCES project_profiles(id) ON DELETE CASCADE,
                 file TEXT NOT NULL, line INTEGER NOT NULL, name TEXT NOT NULL,
-                commented INTEGER NOT NULL DEFAULT 0, seen_at TEXT NOT NULL, gone_at TEXT,
+                commented INTEGER NOT NULL DEFAULT 0, linked INTEGER NOT NULL DEFAULT 0,
+                seen_at TEXT NOT NULL, gone_at TEXT,
                 UNIQUE(credential_id, file, name)
             )""",
             "CREATE INDEX sightings_project ON sightings(project_id)",
@@ -1005,6 +1006,18 @@ class Store:
                 (identifier,),
             )
             conn.execute("DELETE FROM quota_state WHERE quota_group=?", (quota_key(dict(row)),))
+
+    def aliases(self):
+        """Slugs callable as ``qm/<slug>``: profiles with a target. Scanned projects have none."""
+        with self.connection() as conn:
+            return [
+                row[0]
+                for row in conn.execute(
+                    "SELECT slug FROM project_profiles p WHERE deleted_at IS NULL AND enabled=1 "
+                    "AND EXISTS(SELECT 1 FROM profile_targets t WHERE t.profile_id=p.id) "
+                    "ORDER BY id"
+                )
+            ]
 
     def profiles(self, include_archived=False):
         with self.connection() as conn:

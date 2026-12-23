@@ -228,7 +228,7 @@ class Library:
                     (credential_id,project_id,file,line,name,commented,seen_at)
                     VALUES(?,?,?,?,?,?,?) ON CONFLICT(credential_id,file,name) DO UPDATE SET
                     project_id=excluded.project_id,line=excluded.line,commented=excluded.commented,
-                    seen_at=excluded.seen_at,gone_at=NULL""",
+                    linked=0,seen_at=excluded.seen_at,gone_at=NULL""",
                     (
                         identifier,
                         project["id"],
@@ -247,11 +247,14 @@ class Library:
                 # Connected variables hold a token now; the key behind them is still in use here.
                 names = {name for name, _ in scan.tokens}
                 for row in conn.execute(
-                    "SELECT credential_id,name FROM sightings WHERE file=? AND gone_at IS NULL",
+                    "SELECT id,credential_id,name FROM sightings "
+                    "WHERE file=? AND gone_at IS NULL AND commented=0",
                     (str(file),),
-                ):
-                    if row["name"] in names:
-                        keep.add((row["credential_id"], row["name"]))
+                ).fetchall():
+                    place = (row["credential_id"], row["name"])
+                    if row["name"] in names and place not in keep:
+                        keep.add(place)
+                        conn.execute("UPDATE sightings SET linked=1 WHERE id=?", (row["id"],))
             self._mark_gone(conn, str(file), keep)
         return keys, created
 
@@ -407,7 +410,46 @@ class Library:
             ).fetchone()
         return dict(row) if row else None
 
+    def project_files(self, identifier: int) -> list[str]:
+        """Files of a project that hold keys now."""
+        with self.store.connection() as conn:
+            return [
+                row[0]
+                for row in conn.execute(
+                    "SELECT DISTINCT file FROM sightings WHERE project_id=? AND gone_at IS NULL "
+                    "ORDER BY file",
+                    (identifier,),
+                )
+            ]
+
+    def project_of_file(self, file: str) -> int | None:
+        with self.store.connection() as conn:
+            row = conn.execute(
+                "SELECT project_id FROM sightings WHERE file=? AND gone_at IS NULL LIMIT 1", (file,)
+            ).fetchone()
+        return row[0] if row else None
+
     # --- Keys ---------------------------------------------------------------------------------
+
+    def key_for_value(self, value: str) -> dict[str, Any] | None:
+        with self.store.connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM credentials WHERE digest=? AND deleted_at IS NULL",
+                (self.store.vault.digest(value),),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def key_files(self, identifier: int) -> list[str]:
+        """Files that use a key right now, not counting comments."""
+        with self.store.connection() as conn:
+            return [
+                row[0]
+                for row in conn.execute(
+                    "SELECT DISTINCT file FROM sightings WHERE credential_id=? AND gone_at IS NULL "
+                    "AND commented=0 ORDER BY file",
+                    (identifier,),
+                )
+            ]
 
     def add_pasted(self, scan: FileScan, owner: str | None = None) -> dict[str, Any]:
         if scan.problem:
@@ -625,6 +667,84 @@ class Library:
             self._event(conn, event, identifier)
         return True
 
+    # --- Use by connected projects --------------------------------------------------------------
+
+    def keys_for(self, project: dict[str, Any], service_id: str) -> list[dict[str, Any]]:
+        """Keys a project may use: its own first, then others of the same owner. Never anyone else's."""
+        if not project["owner"]:
+            return []
+        now = datetime.now(UTC)
+        with self.store.connection() as conn:
+            rows = [
+                dict(row)
+                for row in conn.execute(
+                    """SELECT c.*,s.env_name FROM credentials c
+                    JOIN secrets s ON s.credential_id=c.id
+                    WHERE c.deleted_at IS NULL AND c.enabled=1 AND c.provider_id=? AND c.owner=?
+                    ORDER BY EXISTS(SELECT 1 FROM sightings g WHERE g.credential_id=c.id
+                    AND g.project_id=? AND g.gone_at IS NULL AND g.commented=0) DESC,
+                    c.priority,c.id""",
+                    (service_id, project["owner"], project["id"]),
+                )
+            ]
+        legacy = registry().get(service_id)
+        return [
+            row
+            for row in rows
+            if not (row["base_url"] and legacy and row["base_url"] != legacy.base_url)
+            and not (
+                row["trial_expires_at"] and datetime.fromisoformat(row["trial_expires_at"]) <= now
+            )
+        ]
+
+    def limits(self, groups: list[str], model: str, now: datetime) -> dict[str, dict[str, Any]]:
+        """Rate limits that still apply to this model, by quota group."""
+        if not groups:
+            return {}
+        with self.store.connection() as conn:
+            rows = conn.execute(
+                "SELECT * FROM quota_state WHERE model=? AND status IN ('COOLDOWN','EXHAUSTED') "
+                f"AND quota_group IN ({','.join('?' * len(groups))})",
+                (model, *groups),
+            ).fetchall()
+        return {
+            row["quota_group"]: dict(row)
+            for row in rows
+            if row["until"] and datetime.fromisoformat(row["until"]) > now
+        }
+
+    def clear_limit(self, group: str, model: str) -> None:
+        """A key answered although a limit was expected to last longer."""
+        with self.store.connection() as conn:
+            conn.execute("DELETE FROM quota_state WHERE quota_group=? AND model=?", (group, model))
+
+    def touch_project(self, identifier: int) -> None:
+        with self.store.connection() as conn:
+            conn.execute(
+                "UPDATE project_profiles SET last_request_at=? WHERE id=?", (utc_now(), identifier)
+            )
+
+    def spent(self, identifier: int) -> dict[str, float]:
+        """Known dollars a project spent on paid keys today and this month (UTC)."""
+        day = datetime.now(UTC).date().isoformat()
+        with self.store.connection() as conn:
+            row = conn.execute(
+                "SELECT sum(cost_usd),sum(CASE WHEN day=? THEN cost_usd ELSE 0 END) "
+                "FROM daily_usage WHERE profile_id=? AND day LIKE ?",
+                (day, identifier, day[:7] + "%"),
+            ).fetchone()
+        return {"monthly": row[0] or 0, "daily": row[1] or 0}
+
+    def key_in_use(self, project_id: int, service_id: str) -> int | None:
+        """The key that last answered this project."""
+        with self.store.connection() as conn:
+            row = conn.execute(
+                "SELECT credential_id FROM attempts WHERE profile_id=? AND provider_id=? "
+                "AND outcome='OK' ORDER BY id DESC LIMIT 1",
+                (project_id, service_id),
+            ).fetchone()
+        return row[0] if row else None
+
     # --- Events -------------------------------------------------------------------------------
 
     def _event(self, conn, kind, credential_id=None, project_id=None, detail="") -> None:
@@ -679,6 +799,7 @@ class Library:
                         "commented": bool(r["commented"]),
                         "gone": bool(r["gone_at"]),
                         "browser": in_browser(r["name"]),
+                        "connected": bool(r["linked"]) and not r["gone_at"],
                     }
                 )
             limits = defaultdict(list)
@@ -799,6 +920,13 @@ class Library:
             linked = defaultdict(list)
             for r in conn.execute("SELECT project_id,service,file FROM connections ORDER BY id"):
                 linked[r["project_id"]].append({"service": r["service"], "file": r["file"]})
+            in_use = {
+                (r["profile_id"], r["provider_id"]): r["credential_id"]
+                for r in conn.execute(
+                    "SELECT profile_id,provider_id,credential_id,max(id) FROM attempts "
+                    "WHERE outcome='OK' GROUP BY profile_id,provider_id"
+                )
+            }
         by_project = defaultdict(dict)
         for key in keys:
             for place in key["places"]:
@@ -819,6 +947,7 @@ class Library:
                         "service": c["service"],
                         "service_name": service(c["service"]).name,
                         "file": os.path.relpath(c["file"], row["path"]).replace("\\", "/"),
+                        "using": in_use.get((row["id"], c["service"])),
                     }
                     for c in linked[row["id"]]
                 ],

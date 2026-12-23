@@ -7,7 +7,6 @@ import re
 import sqlite3
 import time
 import uuid
-from contextlib import suppress
 from datetime import UTC, datetime
 
 import httpx
@@ -133,35 +132,6 @@ class DoctorInput(BaseModel):
     profile: str = Field(default="default", pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length=60)
     position: int | None = Field(default=None, ge=1, le=30)
     consent: bool = False
-
-
-async def until_disconnected(request, operation):
-    """Cancel provider work when a browser stops its diagnostic request."""
-    stopping = asyncio.Event()
-
-    async def disconnected():
-        while not stopping.is_set():
-            if await request.is_disconnected():
-                return
-            if stopping.is_set():
-                return
-            await asyncio.sleep(0.1)
-
-    task = asyncio.create_task(operation)
-    watcher = asyncio.create_task(disconnected())
-    try:
-        done, _ = await asyncio.wait((task, watcher), return_when=asyncio.FIRST_COMPLETED)
-        if task in done:
-            return await task
-        return None
-    finally:
-        stopping.set()
-        task.cancel()
-        watcher.cancel()
-        with suppress(asyncio.CancelledError):
-            await task
-        with suppress(asyncio.CancelledError):
-            await watcher
 
 
 async def run_doctor(request, values):

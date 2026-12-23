@@ -21,6 +21,7 @@ from quotamesh.vault import (
     write_recovery,
 )
 
+PROJECT_FIELDS = ("name", "slug", "path", "owner", "connected_at")
 FIELDS = (
     "provider_id",
     "label",
@@ -49,6 +50,7 @@ def export(store: Store, passphrase: str) -> bytes:
             keys.append(row | {"value": value})
     content = write_recovery(
         {
+            "projects": _connected_projects(store),
             "vault_id": store.setting("vault_id"),
             "master": base64.b64encode(store.vault.master_key()).decode("ascii"),
             "created_at": utc_now(),
@@ -58,6 +60,70 @@ def export(store: Store, passphrase: str) -> bytes:
     )
     store.set_setting("recovery_saved_at", utc_now())
     return content
+
+
+def _connected_projects(store: Store) -> list[dict]:
+    """Connected folders with their tokens and original lines, so they work again after a loss."""
+    projects = []
+    with store.connection() as conn:
+        for row in conn.execute(
+            f"SELECT id,token,{','.join(PROJECT_FIELDS)} FROM project_profiles "
+            "WHERE connected_at IS NOT NULL AND token IS NOT NULL AND deleted_at IS NULL"
+        ).fetchall():
+            project = {name: row[name] for name in PROJECT_FIELDS}
+            project["token"] = store.vault.open(row["token"], f"project:{row['id']}")
+            project["connections"] = [
+                {
+                    "service": c["service"],
+                    "file": c["file"],
+                    "created_at": c["created_at"],
+                    "edits": store.vault.open(c["edits"], f"connection:{row['id']}"),
+                }
+                for c in conn.execute(
+                    "SELECT * FROM connections WHERE project_id=? ORDER BY id", (row["id"],)
+                )
+            ]
+            projects.append(project)
+    return projects
+
+
+def _restore_projects(store: Store, projects: list[dict]) -> None:
+    with store.connection() as conn:
+        for project in projects:
+            if conn.execute(
+                "SELECT 1 FROM project_profiles WHERE path=? OR slug=?",
+                (project["path"], project["slug"]),
+            ).fetchone():
+                continue
+            conn.execute(
+                "INSERT OR IGNORE INTO project_profiles(id,name,slug,max_attempts) "
+                "VALUES(1,'Default','default',5)"
+            )
+            identifier = conn.execute(
+                f"INSERT INTO project_profiles({','.join(PROJECT_FIELDS)},allow_paid,max_attempts) "
+                f"VALUES({','.join('?' for _ in PROJECT_FIELDS)},1,5)",
+                [project[name] for name in PROJECT_FIELDS],
+            ).lastrowid
+            conn.execute(
+                "UPDATE project_profiles SET token=?,token_digest=? WHERE id=?",
+                (
+                    store.vault.seal(project["token"], f"project:{identifier}"),
+                    store.vault.digest(project["token"]),
+                    identifier,
+                ),
+            )
+            for c in project["connections"]:
+                conn.execute(
+                    "INSERT INTO connections(project_id,service,file,edits,created_at) "
+                    "VALUES(?,?,?,?,?)",
+                    (
+                        identifier,
+                        c["service"],
+                        c["file"],
+                        store.vault.seal(c["edits"], f"connection:{identifier}"),
+                        c["created_at"],
+                    ),
+                )
 
 
 def _unlock(data_dir: Path, payload: dict) -> bool:
@@ -98,6 +164,7 @@ def restore(data_dir: Path, content: bytes, passphrase: str) -> dict[str, int | 
                 added += 1
             except DuplicateCredential:
                 continue
+        _restore_projects(store, payload.get("projects", []))
     except (KeyError, TypeError):
         raise VaultError("The recovery file is damaged.") from None
     store.close()

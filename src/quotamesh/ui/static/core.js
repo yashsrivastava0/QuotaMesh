@@ -233,7 +233,9 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
     const items = [];
     const used = key => QM.current(key).some(place => !place.commented);
     for (const folder of state.folders.filter(f => !f.exists)) items.push({kind: 'folder', folder});
-    for (const key of state.keys.filter(k => k.enabled && used(k))) {
+    // A connected project has already moved on to another key, so there is nothing to do.
+    const covered = key => QM.current(key).every(place => place.connected || place.commented) && QM.siblings(key).length > 0;
+    for (const key of state.keys.filter(k => k.enabled && used(k) && !covered(k))) {
       if (['rejected', 'no_credit', 'blocked'].includes(key.state)) items.push({kind: 'key', key});
     }
     const unknown = state.keys.filter(key => key.service === 'unknown');

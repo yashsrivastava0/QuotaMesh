@@ -20,18 +20,34 @@
     return h('p', {class: 'muted small'}, `${QM.count(requests, 'request')} and ${QM.dollars(cost || 0)} in 30 days`, unknown ? ` (${QM.count(unknown, 'request')} without a known price)` : '');
   }
 
+  function connection(project) {
+    if (!project.connected_at) return '';
+    const services = new Map(project.connections.map(item => [item.service, item]));
+    return h('div', {class: 'linked'},
+      h('p', null, h('strong', null, 'Connected. '), project.last_request_at
+        ? ['Last request ', QM.time(project.last_request_at), '.']
+        : 'No request yet: restart the app and use it once. If it stays like this, the app sets its own address in code.'),
+      h('ul', null, [...services.values()].map(item => {
+        const key = item.using && QM.key(item.using);
+        return key && h('li', null, `${item.service_name}: using `, h('button', {type: 'button', class: 'link', onclick: () => QM.openKey(key.id)}, key.label));
+      })));
+  }
+
   function card(project) {
     const change = owner => QM.act(null, () => QM.api(`/api/projects/${project.id}`, {owner}, 'PATCH'), 'Saved');
     return h('section', {class: 'card project'},
       h('div', {class: 'card-head'},
         h('div', {class: 'key-name'}, h('h2', null, project.name), h('span', {class: 'muted small path'}, project.path)),
-        h('div', {class: 'actions'}, QM.ownerSelect(project.owner, change, `Who pays for ${project.name}`))),
-      usage(project),
+        h('div', {class: 'actions'}, QM.ownerSelect(project.owner, change, `Who pays for ${project.name}`),
+          project.connected_at && button('Limit', () => QM.limitDialog(project), '', {'aria-label': `Spending limit for ${project.name}`}),
+          project.connected_at && button('Undo Connect', event => QM.disconnect(project, event.currentTarget), '', {'aria-label': `Undo Connect for ${project.name}`}),
+          QM.canConnect(project) && button('Connect', () => QM.connect(project), 'primary', {'aria-label': `Connect ${project.name}`}))),
+      connection(project), usage(project),
       fileGroups(project).map(([file, rows]) => h('div', {class: 'file'}, h('h3', null, file),
         h('ul', {class: 'rows'}, rows.sort((a, b) => a.place.line - b.place.line).map(({place, key}) => key && h('li', {class: 'key-row'},
           h('button', {type: 'button', class: 'key-main', onclick: () => QM.openKey(key.id)}, tile(key),
             h('span', {class: 'key-name'}, h('strong', null, key.label), h('code', {class: 'muted'}, place.name, place.commented && ' (commented out)')),
-            h('span', {class: 'cell'}, status(key)), h('span', {class: 'cell credit'}, QM.creditText(key.credit)))))))));
+            h('span', {class: 'cell'}, place.connected ? h('span', {class: 'status working'}, 'Connected') : status(key)), h('span', {class: 'cell credit'}, QM.creditText(key.credit)))))))));
   }
 
   function draw() {

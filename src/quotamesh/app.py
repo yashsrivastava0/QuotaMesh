@@ -24,6 +24,7 @@ from quotamesh.routes.connect import router as connect_router
 from quotamesh.routes.dashboard import router as dashboard_router
 from quotamesh.routes.gateway import router as gateway_router
 from quotamesh.routes.library import router as library_router
+from quotamesh.routes.proxy import router as proxy_router
 from quotamesh.routes.session import router as session_router
 from quotamesh.routes.wallet import router as wallet_router
 from quotamesh.security import api_error, local_host_guard
@@ -118,6 +119,10 @@ def create_app(
     app.state.scan = None  # progress of a running folder scan
     app.state.checking = set()  # ids of keys being checked right now
     app.state.check_slots = asyncio.Semaphore(4)
+    # What the proxy remembers between requests, by (key id, model) or (project id, service).
+    app.state.probed = {}
+    app.state.refused = {}
+    app.state.in_use = {}
     app.state.doctor_running = set()
     app.middleware("http")(local_host_guard(allow_test_host=allow_test_host))
     app.mount("/static", StaticFiles(directory=str(UI / "static")), name="static")
@@ -127,6 +132,7 @@ def create_app(
     app.include_router(connect_router)
     app.include_router(session_router)
     app.include_router(library_router)
+    app.include_router(proxy_router)
 
     @app.exception_handler(LibraryError)
     async def refused(request: Request, exc: LibraryError):

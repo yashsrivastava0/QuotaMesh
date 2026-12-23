@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from quotamesh.config import registry
 from quotamesh.connect import explain, integration_snippets
 from quotamesh.credentials import CredentialCreate
-from quotamesh.doctor import DoctorInput, run_doctor, until_disconnected
+from quotamesh.doctor import DoctorInput, run_doctor
 from quotamesh.envfile import (
     MAX_BYTES,
     EnvFileError,
@@ -27,6 +27,7 @@ from quotamesh.envfile import (
     provider_for,
     suggested_plan,
 )
+from quotamesh.lifecycle import until_disconnected
 from quotamesh.security import api_error, configuration_error, management_authorized
 from quotamesh.store import DuplicateCredential
 
