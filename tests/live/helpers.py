@@ -1,7 +1,8 @@
 """Budget, privacy and protocol helpers for the opt-in live suite.
 
-Nothing here logs or returns request bodies, response bodies, headers or key material.
-Failure messages carry only statuses, error codes and short descriptions.
+Nothing here logs or prints request bodies, response bodies, headers or key material.
+Failure messages carry only statuses, error codes and short descriptions. Real keys travel as
+``Secret`` objects, so a traceback that shows arguments shows no value.
 """
 
 from __future__ import annotations
@@ -12,7 +13,6 @@ import json
 import os
 import re
 import shutil
-import socket
 import tempfile
 import threading
 import time
@@ -25,59 +25,33 @@ from typing import Any
 
 import httpx
 import pytest
-import uvicorn
 
-OPENAI_BASE = "https://api.openai.com/v1"
-GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/openai"
+from quotamesh.envfile import Secret
+
 PROVIDER_HOSTS = {"api.openai.com": "openai", "generativelanguage.googleapis.com": "gemini"}
-# Largest token cap the suite may send; every chat request must carry one.
+# The only requests that may spend: everything else must be a free model listing.
+GENERATION_PATHS = {
+    "openai": re.compile(r"/v1/chat/completions$"),
+    "gemini": re.compile(r"/v1beta/models/[^/:]+:(generateContent|streamGenerateContent)$"),
+}
+# Largest output-token cap the suite may send; every generation must carry one.
 TOKEN_LIMITS = {"openai": 64, "gemini": 256}
 GEMINI_SPACING_S = 5.0
-REQUEST_ID = re.compile(r"[0-9a-f]{32}")
-# Error codes QuotaMesh itself returns; they are never provider capacity evidence.
-LOCAL_CODES = {
-    "unauthorized",
-    "invalid_model",
-    "profile_not_found",
-    "not_configured",
-    "paid_blocked",
-    "no_candidates",
-    "deadline_exceeded",
-    "request_too_large",
-}
 PROMPT_TEXT = "Reply with the single word OK."
-PROMPT = [{"role": "user", "content": PROMPT_TEXT}]
-TOOLS = [
-    {
-        "type": "function",
-        "function": {
-            "name": "lookup_order",
-            "description": "Look up an Acme order by its id.",
-            "parameters": {
-                "type": "object",
-                "properties": {"order_id": {"type": "string"}},
-                "required": ["order_id"],
-            },
-        },
-    }
-]
-
-
-def lookup_order(order_id: str) -> dict[str, str]:
-    """The local function the model may call."""
-    return {"order_id": str(order_id), "status": "shipped", "carrier": "Acme Express"}
+# The provider answered, but has nothing left to give right now.
+NO_CAPACITY = {402, 429, 503, 529}
 
 
 class BudgetExceeded(RuntimeError):
     """The suite tried to exceed its call budget or send an uncapped generation request.
 
-    Deliberately not an OSError or httpx error, so gateway code can never mistake it for a
-    retryable network failure and fall back to another real provider.
+    Deliberately not an OSError or httpx error, so QuotaMesh can never mistake it for a
+    network failure and carry on with another request.
     """
 
 
 class LiveBudget:
-    """Session-wide chat-call budget shared by every app the suite creates."""
+    """Session-wide generation budget shared by every app the suite creates."""
 
     def __init__(self, limits: dict[str, int]):
         self.limits = dict(limits)
@@ -88,11 +62,11 @@ class LiveBudget:
         self._lock = threading.Lock()
 
     def reserve(self, provider: str) -> float:
-        """Count one chat POST and return how long to wait before sending it."""
+        """Count one generation and return how long to wait before sending it."""
         with self._lock:
             if self.posts[provider] >= self.limits[provider]:
                 raise BudgetExceeded(
-                    f"{provider} live budget of {self.limits[provider]} chat calls is spent"
+                    f"{provider} live budget of {self.limits[provider]} generations is spent"
                 )
             self.posts[provider] += 1
             if provider != "gemini":
@@ -110,10 +84,6 @@ class LiveBudget:
         with self._lock:
             self.listings[provider] += 1
 
-    def count(self, provider: str) -> int:
-        with self._lock:
-            return self.posts[provider]
-
     def summary(self) -> str:
         with self._lock:
             parts = []
@@ -122,26 +92,29 @@ class LiveBudget:
                     f"{status}x{count}" for status, count in sorted(self.statuses[provider].items())
                 )
                 parts.append(
-                    f"{provider}: {self.posts[provider]}/{limit} chat calls"
+                    f"{provider}: {self.posts[provider]}/{limit} generations"
                     f" [{statuses or 'none'}], {self.listings[provider]} model listings"
                 )
             return "; ".join(parts)
 
 
 def check_token_cap(provider: str, body: bytes) -> None:
-    """Refuse a chat request that does not cap its output tokens."""
+    """Refuse a generation request that does not cap its output tokens."""
     try:
         payload = json.loads(body)
     except (ValueError, UnicodeDecodeError):
-        raise BudgetExceeded("chat request body is not JSON") from None
+        raise BudgetExceeded("generation request body is not JSON") from None
+    if provider == "gemini":
+        config = payload.get("generationConfig") or {}
+        caps = [config["maxOutputTokens"]] if "maxOutputTokens" in config else []
+    else:
+        names = ("max_completion_tokens", "max_tokens")
+        caps = [payload[name] for name in names if name in payload]
     limit = TOKEN_LIMITS[provider]
-    caps = [payload[name] for name in ("max_completion_tokens", "max_tokens") if name in payload]
     if not caps or not all(
         isinstance(cap, int) and not isinstance(cap, bool) and 0 < cap <= limit for cap in caps
     ):
-        raise BudgetExceeded(
-            f"{provider} chat requests must set max_completion_tokens or max_tokens <= {limit}"
-        )
+        raise BudgetExceeded(f"{provider} generations must cap their output at {limit} tokens")
 
 
 class CountingTransport(httpx.AsyncBaseTransport):
@@ -150,24 +123,26 @@ class CountingTransport(httpx.AsyncBaseTransport):
     def __init__(self, inner: httpx.AsyncBaseTransport, budget: LiveBudget):
         self.inner = inner
         self.budget = budget
-        self.posts = 0  # chat calls made by this app, for zero-upstream-call assertions
+        self.posts = 0  # generations sent by this app
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         provider = PROVIDER_HOSTS.get(request.url.host or "")
         if provider is None:
             raise BudgetExceeded("the live suite only contacts OpenAI and Gemini")
-        if request.method == "POST" and request.url.path.endswith("/chat/completions"):
-            check_token_cap(provider, request.content)
-            wait = self.budget.reserve(provider)
-            self.posts += 1
-            if wait > 0:
-                await asyncio.sleep(wait)
-            response = await self.inner.handle_async_request(request)
-            self.budget.record(provider, response.status_code)
-            return response
-        if request.method == "GET" and request.url.path.endswith("/models"):
+        path = request.url.path
+        if request.method == "GET" and path.endswith("/models"):
             self.budget.listing(provider)
-        return await self.inner.handle_async_request(request)
+            return await self.inner.handle_async_request(request)
+        if request.method != "POST" or not GENERATION_PATHS[provider].search(path):
+            raise BudgetExceeded("the live suite sends only model listings and capped generations")
+        check_token_cap(provider, request.content)
+        wait = self.budget.reserve(provider)
+        self.posts += 1
+        if wait > 0:
+            await asyncio.sleep(wait)
+        response = await self.inner.handle_async_request(request)
+        self.budget.record(provider, response.status_code)
+        return response
 
     async def aclose(self) -> None:
         await self.inner.aclose()
@@ -189,7 +164,10 @@ class ProviderHealth:
 
 
 class Checks:
-    """Soft assertions: one expensive live run reports every unmet expectation at once."""
+    """Soft assertions: one expensive live run reports every unmet expectation at once.
+
+    Conditions are evaluated before the call, so a failure never prints what was compared.
+    """
 
     def __init__(self) -> None:
         self.failed: list[str] = []
@@ -211,6 +189,7 @@ class ServerSentEvents:
 
     @property
     def text(self) -> str:
+        """The reply text of an OpenAI chat stream."""
         return "".join(
             (choice.get("delta") or {}).get("content") or ""
             for chunk in self.chunks
@@ -244,7 +223,7 @@ def parse_sse(text: str) -> ServerSentEvents:
 
 
 def error_code(response: httpx.Response) -> str | None:
-    """Return an error code from an OpenAI-shaped object or Gemini's root-array body."""
+    """Return an error code from an OpenAI or Gemini error body."""
     try:
         body = response.json()
     except ValueError:
@@ -315,14 +294,22 @@ def choose_gemini_model(ids: list[str]) -> str | None:
     return None
 
 
-def list_models(base_url: str, secret: str, provider: str) -> list[str]:
-    """One free GET /models directly to the provider, for model discovery."""
+def list_models(provider: str, secret: Secret) -> list[str]:
+    """One free model listing directly from the provider, to pick an inexpensive model."""
+    if provider == "gemini":
+        url = "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000"
+        headers = {"x-goog-api-key": secret.reveal().strip()}
+    else:
+        url = "https://api.openai.com/v1/models"
+        headers = {"Authorization": "Bearer " + secret.reveal().strip()}
     with httpx.Client(timeout=20, follow_redirects=False, trust_env=False) as client:
-        response = client.get(base_url + "/models", headers={"Authorization": "Bearer " + secret})
+        response = client.get(url, headers=headers)
     if response.status_code != 200:
         pytest.skip(f"{provider} model listing failed with HTTP {response.status_code}")
-    data = response.json().get("data") or []
-    return [m["id"] for m in data if isinstance(m, dict) and isinstance(m.get("id"), str)]
+    body = response.json()
+    rows = body.get("models" if provider == "gemini" else "data") or []
+    key = "name" if provider == "gemini" else "id"
+    return [row[key] for row in rows if isinstance(row, dict) and isinstance(row.get(key), str)]
 
 
 def is_quotamesh_checkout(directory: Path) -> bool:
@@ -368,17 +355,6 @@ def find_env_file(start: Path) -> Path | None:
     return None
 
 
-def close_store(app) -> None:
-    """Release the app's SQLite handles.
-
-    Stores that reuse connections close them in the app lifespan, which httpx.ASGITransport
-    never runs; on Windows open database files cannot be deleted.
-    """
-    close = getattr(app.state.store, "close", None)
-    if callable(close):
-        close()
-
-
 def remove_data_dir(path: Path) -> None:
     """Delete a temporary data directory, retrying while Windows releases file handles."""
     for _ in range(25):
@@ -400,29 +376,6 @@ def live_data_dir() -> Iterator[Path]:
         remove_data_dir(path)
 
 
-@contextmanager
-def serve(app) -> Iterator[str]:
-    """Run an app on a free loopback port in a background Uvicorn thread."""
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
-    server = uvicorn.Server(
-        uvicorn.Config(app, host="127.0.0.1", port=port, access_log=False, log_level="warning")
-    )
-    thread = threading.Thread(target=server.run, daemon=True)
-    thread.start()
-    try:
-        for _ in range(200):
-            if server.started:
-                break
-            time.sleep(0.05)
-        assert server.started, "the local QuotaMesh server did not start"
-        yield f"http://127.0.0.1:{port}"
-    finally:
-        server.should_exit = True
-        thread.join(timeout=15)
-
-
 class LiveGateway:
     """An in-process QuotaMesh driven through httpx.ASGITransport."""
 
@@ -430,133 +383,55 @@ class LiveGateway:
         self.app = app
         self.client = client
         self.transport = transport
-        self.budget = transport.budget
         self.data_dir = Path(data_dir)
         self.auth = {"Authorization": "Bearer " + app.state.local_key}
+        self.replies: list[str] = []  # everything QuotaMesh sent back, for the leak check
 
-    async def api(self, method: str, path: str, *, json=None, expected=(200, 201)) -> Any:
-        response = await self.client.request(method, path, json=json, headers=self.auth)
-        assert response.status_code in expected, (
+    def _keep(self, response: httpx.Response) -> httpx.Response:
+        self.replies.append(str(response.headers.multi_items()) + response.text)
+        return response
+
+    async def api(self, method: str, path: str, *, json=None) -> Any:
+        """A dashboard request, signed with the local key."""
+        response = self._keep(
+            await self.client.request(method, path, json=json, headers=self.auth)
+        )
+        assert response.status_code in (200, 201), (
             f"{method} {path} returned HTTP {response.status_code} ({error_code(response)})"
         )
         return response.json()
 
-    async def add_reference(
-        self, provider_id: str, env_name: str, plan_type: str, **fields: Any
-    ) -> int:
-        """Save a credential as an environment reference; the key value is never stored."""
-        body = {"provider_id": provider_id, "plan_type": plan_type, "env_name": env_name}
-        body["label"] = fields.pop("label", f"{provider_id} live key")
-        body.update(fields)
-        return (await self.api("POST", "/api/credentials", json=body, expected=(201,)))[
-            "credential_id"
-        ]
+    async def state(self) -> dict[str, Any]:
+        return await self.api("GET", "/api/state")
 
-    @staticmethod
-    def profile_body(slug: str, targets: list[dict[str, Any]], **policy: Any) -> dict[str, Any]:
-        return {
-            "slug": slug,
-            "name": policy.pop("name", slug.replace("-", " ").title()),
-            "targets": targets,
-            "allow_paid": False,
-            "allow_trial": True,
-            "allow_unknown_price": False,
-            "enabled": True,
-            "max_attempts": 5,
-            "nonstream_deadline_s": 90,
-            "first_event_timeout_s": 45,
-            "paid_daily_cap_usd": None,
-            "paid_monthly_cap_usd": None,
-            **policy,
-        }
-
-    async def create_profile(self, slug: str, targets: list[dict[str, Any]], **policy) -> None:
-        body = self.profile_body(slug, targets, **policy)
-        await self.api("POST", "/api/profiles", json=body, expected=(201,))
-
-    async def update_profile(self, slug: str, targets: list[dict[str, Any]], **policy) -> None:
-        body = self.profile_body(slug, targets, **policy)
-        await self.api("PUT", f"/api/profiles/{slug}", json=body, expected=(200,))
-
-    async def setup_default(self, credential_id: int, model: str) -> None:
-        body = {"credential_id": credential_id, "model": model}
-        await self.api("POST", "/api/setup", json=body, expected=(201,))
-
-    async def chat(self, payload: dict[str, Any]) -> httpx.Response:
-        return await self.client.post("/v1/chat/completions", json=payload, headers=self.auth)
-
-    async def trace(self, response: httpx.Response, checks: Checks) -> dict[str, Any]:
-        """GET /api/requests/{id} for a gateway response; {} (and a soft failure) if absent."""
-        request_id = response.headers.get("x-quotamesh-request-id", "")
-        found = await self.client.get(f"/api/requests/{request_id}", headers=self.auth)
-        if not checks(found.status_code == 200, "GET /api/requests/{id} returns the trace"):
-            return {}
-        return found.json()
-
-    async def ensure_served(
-        self, response: httpx.Response, provider: str, health: ProviderHealth
-    ) -> None:
-        """Pass on success; skip the provider on capacity exhaustion; fail otherwise."""
-        if response.status_code < 400:
-            return
-        code = error_code(response)
-        error_class = None
-        request_id = response.headers.get("x-quotamesh-request-id")
-        if request_id:
-            found = await self.client.get(f"/api/requests/{request_id}", headers=self.auth)
-            if found.status_code == 200:
-                error_class = ((found.json().get("attempts") or [{}])[-1]).get("error_class")
-        status = response.status_code
-        if provider == "openai" and code == "insufficient_quota":
-            assert error_class in (None, "funds_or_account"), (
-                f"insufficient_quota was classified as {error_class}"
+    async def paste(self, variable: str, secret: Secret, owner: str) -> int:
+        """Save a real key the way a user pastes it. It is stored only in the encrypted vault."""
+        response = self._keep(
+            await self.client.post(
+                "/api/keys",
+                json={"text": f"{variable}={secret.reveal().strip()}", "owner": owner},
+                headers=self.auth,
             )
-            health.disable(
-                "openai",
-                "OpenAI reported insufficient_quota (billing or credit); "
-                "remaining OpenAI generation tests are skipped",
-            )
-        if provider == "gemini" and status in (429, 503) and code not in LOCAL_CODES:
-            expected = {"rate_limit", "daily_quota"} if status == 429 else {"provider_failure"}
-            assert error_class is None or error_class in expected, (
-                f"Gemini HTTP {status} was classified as {error_class}"
-            )
-            health.disable(
-                "gemini",
-                f"Gemini returned HTTP {status} (rate limit or high demand); "
-                "remaining Gemini generation tests are skipped",
-            )
-        pytest.fail(f"{provider} request was not served: HTTP {status}, code {code}")
+        )
+        assert response.status_code == 201, f"pasting a key returned HTTP {response.status_code}"
+        added = response.json()["added"]
+        assert len(added) == 1, "the pasted line was not saved as one new key"
+        return added[0]
+
+    async def call(self, path: str, headers: dict[str, str], body: dict) -> httpx.Response:
+        """A request from a connected app."""
+        return self._keep(await self.client.post(path, json=body, headers=headers))
 
 
-def check_route_headers(
-    checks: Checks,
-    response: httpx.Response,
-    *,
-    profile: str,
-    provider: str,
-    attempts: int,
-    model: str | None = None,
-) -> None:
-    headers = response.headers
-    checks(headers.get("x-quotamesh-profile") == profile, f"X-QuotaMesh-Profile is {profile}")
-    checks(headers.get("x-quotamesh-provider") == provider, f"X-QuotaMesh-Provider is {provider}")
-    if model is not None:
-        checks(headers.get("x-quotamesh-model") == model, f"X-QuotaMesh-Model is {model}")
-    checks(
-        headers.get("x-quotamesh-attempts") == str(attempts), f"X-QuotaMesh-Attempts is {attempts}"
-    )
-    fallback = "true" if attempts > 1 else "false"
-    checks(headers.get("x-quotamesh-fallback") == fallback, f"X-QuotaMesh-Fallback is {fallback}")
-    checks(
-        REQUEST_ID.fullmatch(headers.get("x-quotamesh-request-id", "")),
-        "X-QuotaMesh-Request-Id is 32 lowercase hex",
-    )
-
-
-def expected_cost(usage: dict[str, Any], input_price: float, output_price: float) -> float:
-    """Local estimate in USD; output is max(completion, total - prompt) per the usage rules."""
-    prompt = usage.get("prompt_tokens") or 0
-    completion = usage.get("completion_tokens") or 0
-    output = max(completion, (usage.get("total_tokens") or 0) - prompt)
-    return (prompt * input_price + output * output_price) / 1e6
+def require_answer(response: httpx.Response, provider: str, health: ProviderHealth) -> None:
+    """Pass on success; skip the provider when it has no capacity; fail otherwise."""
+    if response.status_code < 400:
+        return
+    code = error_code(response)
+    if response.status_code in NO_CAPACITY:
+        health.disable(
+            provider,
+            f"{provider} has no capacity now (HTTP {response.status_code}, {code}); "
+            "its remaining tests are skipped",
+        )
+    pytest.fail(f"{provider} call was not answered: HTTP {response.status_code} ({code})")

@@ -1,14 +1,11 @@
-"""Opt-in live suite: real OpenAI and Gemini behind an in-process QuotaMesh.
+"""Opt-in live suite: real Gemini and OpenAI behind an in-process QuotaMesh.
 
     python -m pytest -m live tests/live -q --tb=short -p no:cacheprovider
 
-Keys come from the checkout's ``.env`` (``QM_ENV_FILE`` overrides; a linked git worktree
-also finds its main checkout's file) through ``quotamesh.envfile``. They are placed in
-this process's environment as ``QM_LIVE_OPENAI_KEY`` / ``QM_LIVE_GEMINI_KEY`` for the
-session and saved in QuotaMesh only as environment references, so the temporary
-databases never contain key values. Budgets, model overrides and safety rules are
-described in docs/live-testing.md. Nothing in this suite prints key values, prompts or
-completions.
+Keys come from the checkout's ``.env`` (``QM_ENV_FILE`` overrides; a linked git worktree also
+finds its main checkout's file). A real key is only ever pasted into the encrypted vault of a
+temporary data folder, never written to a file. Budgets, model choice and safety rules are
+described in docs/live-testing.md. Nothing in this suite prints keys, prompts or replies.
 """
 
 from __future__ import annotations
@@ -31,22 +28,21 @@ from quotamesh.envfile import (
 )
 
 from .helpers import (
-    GEMINI_BASE,
-    OPENAI_BASE,
     CountingTransport,
     LiveBudget,
     LiveGateway,
     ProviderHealth,
     choose_gemini_model,
     choose_openai_model,
-    close_store,
+    contains_any,
     find_env_file,
     list_models,
     live_data_dir,
 )
 
-ENV_NAMES = {"openai": "QM_LIVE_OPENAI_KEY", "gemini": "QM_LIVE_GEMINI_KEY"}
+PROVIDERS = ("gemini", "openai")
 _BUDGET: LiveBudget | None = None
+_SECRETS: list[Secret] = []
 
 
 @dataclass
@@ -65,10 +61,6 @@ class LiveEnvironment:
             return entry.value.reveal().strip()
         return default
 
-    def values(self) -> list[str]:
-        """Key values, for leak checks only. Never print or assert on these directly."""
-        return [secret.reveal().strip() for secret in self.secrets.values()]
-
 
 @pytest.fixture(scope="session")
 def live_environment():
@@ -86,35 +78,27 @@ def live_environment():
     for entry in sorted(environment.entries.values(), key=lambda entry: entry.line):
         provider = provider_for(entry.name)
         if (
-            provider in ENV_NAMES
+            provider in PROVIDERS
             and provider not in environment.secrets
             and not is_placeholder(entry.value.reveal())
         ):
             environment.secrets[provider] = entry.value
-    with pytest.MonkeyPatch.context() as patch:
-        for provider, secret in environment.secrets.items():
-            patch.setenv(ENV_NAMES[provider], secret.reveal().strip())
-        yield environment
+    _SECRETS[:] = environment.secrets.values()
+    return environment
 
 
-def _key_reference(environment: LiveEnvironment, provider: str) -> str:
-    if environment.problem:
-        pytest.skip(f"live keys unavailable: {environment.problem}")
-    if provider not in environment.secrets:
-        pytest.skip(f"no usable {provider} key in {environment.path.name} (missing or placeholder)")
-    return ENV_NAMES[provider]
+@pytest.fixture(params=PROVIDERS)
+def provider(request) -> str:
+    return request.param
 
 
-@pytest.fixture(scope="session")
-def openai_key(live_environment) -> str:
-    """The environment variable name that holds the OpenAI key (never the value)."""
-    return _key_reference(live_environment, "openai")
-
-
-@pytest.fixture(scope="session")
-def gemini_key(live_environment) -> str:
-    """The environment variable name that holds the Gemini key (never the value)."""
-    return _key_reference(live_environment, "gemini")
+@pytest.fixture
+def real_key(provider, live_environment) -> Secret:
+    if live_environment.problem:
+        pytest.skip(f"live keys unavailable: {live_environment.problem}")
+    if provider not in live_environment.secrets:
+        pytest.skip(f"no usable {provider} key in {live_environment.path.name}")
+    return live_environment.secrets[provider]
 
 
 @pytest.fixture(scope="session")
@@ -122,8 +106,8 @@ def live_budget(live_environment) -> LiveBudget:
     global _BUDGET
     _BUDGET = LiveBudget(
         {
-            "openai": int(live_environment.setting("QM_LIVE_MAX_OPENAI", "40")),
-            "gemini": int(live_environment.setting("QM_LIVE_MAX_GEMINI", "30")),
+            name: int(live_environment.setting(f"QM_LIVE_MAX_{name.upper()}", "10"))
+            for name in PROVIDERS
         }
     )
     return _BUDGET
@@ -134,26 +118,16 @@ def provider_health() -> ProviderHealth:
     return ProviderHealth()
 
 
-@pytest.fixture(scope="session")
-def openai_model(live_environment, openai_key) -> str:
-    """QM_LIVE_OPENAI_MODEL, else gpt-4.1-nano, gpt-4o-mini or gpt-5-nano from a free listing."""
-    if override := live_environment.setting("QM_LIVE_OPENAI_MODEL"):
-        return override
-    model = choose_openai_model(list_models(OPENAI_BASE, os.environ[openai_key], "OpenAI"))
-    if model is None:
-        pytest.skip("no inexpensive OpenAI chat model (gpt-4.1-nano, gpt-4o-mini, gpt-5-nano)")
-    return model
-
-
-@pytest.fixture(scope="session")
-def gemini_model(live_environment, gemini_key) -> str:
-    """QM_LIVE_GEMINI_MODEL, else the newest non-preview flash-lite (then flash) listed."""
-    if override := live_environment.setting("QM_LIVE_GEMINI_MODEL"):
+@pytest.fixture
+def model(provider, real_key, live_environment) -> str:
+    """QM_LIVE_<PROVIDER>_MODEL, else an inexpensive model from a free listing."""
+    if override := live_environment.setting(f"QM_LIVE_{provider.upper()}_MODEL"):
         return override.removeprefix("models/")
-    model = choose_gemini_model(list_models(GEMINI_BASE, os.environ[gemini_key], "Gemini"))
-    if model is None:
-        pytest.skip("no Gemini flash-lite or flash model is listed for this key")
-    return model
+    choose = choose_gemini_model if provider == "gemini" else choose_openai_model
+    chosen = choose(list_models(provider, real_key))
+    if chosen is None:
+        pytest.skip(f"no inexpensive {provider} model is listed for this key")
+    return chosen
 
 
 @pytest.fixture
@@ -170,7 +144,19 @@ async def gateway(live_budget):
         finally:
             await client.aclose()
             await app.state.client.aclose()
-            close_store(app)
+            app.state.store.close()  # the lifespan would do this; ASGITransport never runs it
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    """Last line of defence: a failure report that would show a key is withheld."""
+    outcome = yield
+    report = outcome.get_result()
+    values = [secret.reveal().strip() for secret in _SECRETS]
+    shown = str(report.longrepr) + "".join(text for _, text in report.sections)
+    if values and contains_any(shown, values):
+        report.longrepr = "report withheld: it contained a key"
+        report.sections = []
 
 
 def pytest_terminal_summary(terminalreporter):
