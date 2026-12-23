@@ -7,6 +7,7 @@ import threading
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from qm_routes import rows
 
 from quotamesh.app import create_app
 from quotamesh.store import Store
@@ -119,7 +120,7 @@ def test_nested_level_without_open_transaction_commits_like_a_separate_connectio
             env_name=None,
         )
         raise RuntimeError("outer failure undoes the joined insert")
-    labels = [c["label"] for c in store.safe_routing(datetime.now(UTC))["credentials"]]
+    labels = [row["label"] for row in rows(store, "credentials")]
     assert labels == ["Nested"] and "outer" not in settings(store)
     store.close()
 
@@ -170,7 +171,7 @@ def test_prune_failure_never_unrecords_the_attempt(tmp_path, monkeypatch):
     monkeypatch.setattr(store, "prune_history", broken)
     attempt(store, datetime.now(UTC), "kept")
     assert request_ids(store) == ["kept"]
-    assert store.usage_rows()[0]["attempts"] == 1
+    assert rows(store, "usage_rollups")[0]["attempts"] == 1
     store.close()
 
 
@@ -222,7 +223,7 @@ async def test_lifespan_shutdown_closes_the_store(tmp_path):
     directory = tmp_path / "app"
     app = create_app(directory)
     async with app.router.lifespan_context(app):
-        assert app.state.store.profiles() == []
+        assert app.state.store.aliases() == []
     assert not app.state.store._registry
     assert app.state.client.is_closed
     shutil.rmtree(directory)

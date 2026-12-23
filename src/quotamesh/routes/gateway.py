@@ -21,7 +21,6 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from quotamesh.config import registry
-from quotamesh.connect import REASONS, recovery_action
 from quotamesh.engine.classify import (
     Outcome,
     classify,
@@ -29,8 +28,7 @@ from quotamesh.engine.classify import (
     sse_payload,
     usage_metadata,
 )
-from quotamesh.observations import rate_observations
-from quotamesh.routing import decision_snapshot
+from quotamesh.routing import decision_snapshot, explained
 from quotamesh.security import api_error, bearer_authorized
 from quotamesh.store import utc_now
 
@@ -279,19 +277,10 @@ def blocked_response(decisions, code="no_candidates", slug="default", request_id
     headers["X-QuotaMesh-Profile"] = slug
     if request_id:
         headers["X-QuotaMesh-Request-Id"] = request_id
-    # The same explanation and recovery wording as Explain, so clients can say what to fix.
-    candidates = [
-        {
-            **d,
-            "explanation": REASONS.get(d["skip_reason"], "Eligible under the saved policy."),
-            "recovery_action": None if d["eligible"] else recovery_action(d, slug),
-        }
-        for d in decisions
-    ]
     return JSONResponse(
         {
             "error": {"message": f"No eligible capacity for qm/{slug}", "type": code, "code": code},
-            "quotamesh": {"candidates": candidates},
+            "quotamesh": {"candidates": [explained(d) for d in decisions]},
         },
         status_code=status,
         headers=headers,
@@ -322,10 +311,7 @@ def safe_header(value):
 
 @router.post("/v1/chat/completions")
 async def chat_completions(request: Request) -> Response:
-    return await execute_chat(request)
-
-
-async def execute_chat(request: Request, *, candidate=None, request_id=None) -> Response:
+    """Serve apps that use a ``qm/<name>`` route from version 0.2 or earlier."""
     if not bearer_authorized(request):
         return api_error(401, "Invalid local gateway key", "unauthorized")
     raw_buffer = bytearray()
@@ -355,14 +341,10 @@ async def execute_chat(request: Request, *, candidate=None, request_id=None) -> 
             "not_configured" if slug == "default" else "profile_not_found",
         )
     profile_id, max_attempts = profile["id"], profile["max_attempts"]
-    if candidate is not None:
-        # Internal Doctor constraint, never accepted from public request JSON.
-        max_attempts = 1
-        decisions = [d for d in decisions if (d["position"], d["credential_id"]) == candidate]
     # Preserve the Phase 1 explicit paid-disabled error for a single paid connection.
     if decisions and all(d["skip_reason"] == "paid_blocked" for d in decisions):
         return api_error(403, "Paid or unknown-plan use is disabled", "paid_blocked")
-    request_id = request_id or uuid.uuid4().hex
+    request_id = uuid.uuid4().hex
     streamed = payload.get("stream", False)
     deadline = time.monotonic() + (
         profile["first_event_timeout_s"] if streamed else profile["nonstream_deadline_s"]
@@ -390,7 +372,6 @@ async def execute_chat(request: Request, *, candidate=None, request_id=None) -> 
                 d
                 for d in decisions
                 if d["eligible"]
-                and (candidate is None or (d["position"], d["credential_id"]) == candidate)
                 and (d["credential_id"], d["model"]) not in attempted
                 and d["position"] not in context_skip
             ),
@@ -403,7 +384,6 @@ async def execute_chat(request: Request, *, candidate=None, request_id=None) -> 
             return deadline_response(count, *last_attempt)
         connection = credentials[selected["credential_id"]]
         selected["credential_revision"] = connection["fingerprint"]
-        selected["credential_base_url"] = connection["base_url"]
         secret = connection["secret_value"] or os.environ.get(connection["env_name"] or "", "")
         identity = (
             connection["base_url"],
@@ -477,16 +457,6 @@ async def execute_chat(request: Request, *, candidate=None, request_id=None) -> 
                 )
                 upstream = await client.send(upstream_request, stream=True)
                 details["ttfb_ms"] = int((time.monotonic() - started) * 1000)
-                try:
-                    request.app.state.store.save_rates(
-                        selected,
-                        rate_observations(
-                            selected["provider_id"], upstream.headers, datetime.now(UTC)
-                        ),
-                    )
-                except sqlite3.Error:
-                    request.app.state.diagnostic_write_failures += 1
-                    LOG.warning("Could not persist passive rate observations")
                 status = upstream.status_code
                 media_type = upstream.headers.get("content-type", "application/json").split(";")[0]
                 if 300 <= status < 400:

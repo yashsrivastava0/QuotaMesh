@@ -6,12 +6,14 @@ signed-in browser alone and is never cached.
 
 from __future__ import annotations
 
+import asyncio
+import json
 import os
 from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
@@ -21,7 +23,7 @@ from quotamesh.envfile import MAX_BYTES
 from quotamesh.library import LibraryError
 from quotamesh.recovery import export
 from quotamesh.scan import SKIPPED, read_pasted
-from quotamesh.security import browser_authorized, management_authorized
+from quotamesh.security import api_error, browser_authorized, management_authorized
 from quotamesh.services import CATEGORIES, services
 from quotamesh.vault import MIN_PASSPHRASE
 
@@ -69,6 +71,7 @@ def snapshot(app) -> dict:
     library = app.state.library
     keys = library.all_keys()
     store = library.store
+    demo = app.state.demo_folder is not None
     return {
         "keys": keys,
         "projects": library.projects(keys),
@@ -91,15 +94,42 @@ def snapshot(app) -> dict:
             "min_passphrase": MIN_PASSPHRASE,
             "checks_enabled": library.checks_on(),
             "paid_checks": store.setting("paid_checks", "1") == "1",
-            "autostart": autostart.enabled() if autostart.supported() else None,
+            "autostart": autostart.enabled() if autostart.supported() and not demo else None,
         },
-        "demo": getattr(app.state, "demo_mode", False),
+        "demo": demo,
     }
 
 
 @router.get("/api/state")
 def state(request: Request):
     return JSONResponse(snapshot(request.app), headers=NO_STORE)
+
+
+@router.get("/events")
+async def events(request: Request):
+    """Tell an open dashboard that something changed. Events carry no saved data."""
+    feed = request.app.state.activity
+    queue = feed.subscribe(asyncio.get_running_loop())
+    if queue is None:
+        return api_error(503, "Too many open dashboards", "subscriber_limit")
+
+    async def stream():
+        try:
+            yield 'event: refresh\ndata: {"refresh":true}\n\n'
+            while not await request.is_disconnected():
+                try:
+                    event = await asyncio.wait_for(queue.get(), timeout=15)
+                    yield f"id: {event['id']}\nevent: activity\ndata: {json.dumps(event)}\n\n"
+                except TimeoutError:
+                    yield ": keepalive\n\n"
+        finally:
+            feed.subscribers.discard(queue)
+
+    return StreamingResponse(
+        stream(),
+        media_type="text/event-stream",
+        headers=NO_STORE | {"X-Accel-Buffering": "no"},
+    )
 
 
 # --- Folders -------------------------------------------------------------------------------
@@ -112,7 +142,10 @@ class FolderPaths(Body):
 @router.post("/api/folders", status_code=201)
 def add_folders(request: Request, body: FolderPaths):
     """Add folders and scan them. The dashboard follows progress while this runs."""
-    library = request.app.state.library
+    library, demo = request.app.state.library, request.app.state.demo_folder
+    if demo and not all(Path(path).resolve().is_relative_to(demo) for path in body.paths):
+        # Connect would write a token into real files that stops working when the demo ends.
+        raise LibraryError("The demo uses its own sample folder. Run `quotamesh start` for yours.")
     added = [library.add_folder(path)["id"] for path in body.paths]
     return monitor.scan(request.app, added)
 
@@ -265,8 +298,8 @@ class Preferences(Body):
 def save_settings(request: Request, body: Preferences):
     values = body.model_dump(exclude_none=True)
     if "autostart" in values:
-        if not autostart.supported():
-            raise LibraryError("This is available on Windows only.")
+        if request.app.state.demo_folder or not autostart.supported():
+            raise LibraryError("This is available on Windows only, and not in the demo.")
         try:
             autostart.switch(values.pop("autostart"), request.url.port or 8787)
         except OSError:

@@ -5,11 +5,11 @@ from __future__ import annotations
 import sqlite3
 import sys
 import types
-from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 from conftest import REAL_SCRYPT
+from qm_routes import rotate, rows
 
 from quotamesh import vault as vault_module
 from quotamesh.recovery import export, restore
@@ -67,12 +67,10 @@ def test_v5_upgrade_encrypts_every_key_and_leaves_no_plain_text(tmp_path):
     assert store.reveal(1) == GEMINI and store.reveal(2) == CLAUDE
     with store.connection() as conn:
         assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
-        rows = conn.execute("SELECT * FROM credentials ORDER BY id").fetchall()
-        assert [r["hint"] for r in rows][2] == "$OPENAI_API_KEY"
-        assert rows[1]["starting_credit_usd"] == 20 and rows[1]["kind"] == "ai"
-    # Diagnostics stay attached although fingerprints are now keyed.
-    assert store.checks(datetime.now(UTC))[0]["outcome"] == "listing_ok"
-    assert store.usage_rows()[0]["input_tokens"] == 10
+        keys = conn.execute("SELECT * FROM credentials ORDER BY id").fetchall()
+        assert [r["hint"] for r in keys][2] == "$OPENAI_API_KEY"
+        assert keys[1]["starting_credit_usd"] == 20 and keys[1]["kind"] == "ai"
+    assert rows(store, "usage_rollups")[0]["input_tokens"] == 10
     store.close()
     blob = on_disk(tmp_path)
     assert GEMINI.encode() not in blob and CLAUDE.encode() not in blob
@@ -103,9 +101,9 @@ def test_new_and_rotated_keys_are_sealed_and_deduplicated(tmp_path):
         "env_name": None,
     }
     first = store.add_credential(**values, secret_value="fake-plain-value-1")
-    with pytest.raises(ValueError, match="already configured"):
+    with pytest.raises(ValueError, match="already saved"):
         store.add_credential(**values, secret_value="fake-plain-value-1")
-    store.edit_credential(first, {"secret_value": "fake-plain-value-2"})
+    rotate(store, first, "fake-plain-value-2")
     assert store.reveal(first) == "fake-plain-value-2"
     store.add_credential(**values, secret_value="fake-plain-value-1")
     store.close()

@@ -9,7 +9,6 @@ transaction rules and :meth:`Store.close` for the handle lifecycle.
 from __future__ import annotations
 
 import itertools
-import json
 import logging
 import os
 import secrets
@@ -330,6 +329,7 @@ class Store:
             if version < 4:
                 if not conn.in_transaction:
                     conn.execute("BEGIN")
+                # Written by versions 0.2 and earlier only.
                 conn.execute("""CREATE TABLE credential_checks (
                     credential_id INTEGER NOT NULL REFERENCES credentials(id),
                     revision TEXT NOT NULL, base_url TEXT NOT NULL, checked_at TEXT NOT NULL,
@@ -343,6 +343,7 @@ class Store:
                     conn.execute("BEGIN")
                 conn.execute("ALTER TABLE attempts ADD COLUMN ttfb_ms INTEGER")
                 conn.execute("ALTER TABLE usage_rollups ADD COLUMN last_ttfb_ms INTEGER")
+                # Written by versions 0.2 and earlier only.
                 conn.execute("""CREATE TABLE rate_observations (
                     credential_id INTEGER NOT NULL, revision TEXT NOT NULL,
                     quota_group TEXT NOT NULL, model TEXT NOT NULL, dimension TEXT NOT NULL,
@@ -426,7 +427,7 @@ class Store:
 
         self.vault = self._create_vault(conn)
         rows = conn.execute(
-            "SELECT c.id,c.fingerprint,s.secret_value,s.env_name FROM credentials c "
+            "SELECT c.id,s.secret_value,s.env_name FROM credentials c "
             "JOIN secrets s ON s.credential_id=c.id"
         ).fetchall()
         for row in rows:
@@ -443,11 +444,6 @@ class Store:
                 "UPDATE credentials SET " + ",".join(k + "=?" for k in values) + " WHERE id=?",
                 [*values.values(), row["id"]],
             )
-            for table in ("credential_checks", "rate_observations"):
-                conn.execute(
-                    f"UPDATE {table} SET revision=? WHERE credential_id=? AND revision=?",
-                    (values["fingerprint"], row["id"], row["fingerprint"]),
-                )
         conn.execute(
             "UPDATE credentials SET credit_used_usd=COALESCE((SELECT "
             "sum(provider_cost_usd+estimated_cost_usd) FROM usage_rollups "
@@ -559,7 +555,7 @@ class Store:
     def _reject_duplicate(self, conn, provider, base_url, secret, env, exclude=0):
         if self._find_duplicate(conn, provider, base_url, secret, env, exclude) is not None:
             raise DuplicateCredential(
-                "This API access is already configured; edit the existing credential."
+                "This key is already saved."
             )
 
     def gateway_key(self) -> str:
@@ -574,103 +570,6 @@ class Store:
                 with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
                     stream.write(key + "\n")
         return path.read_text(encoding="utf-8").strip()
-
-    def save_connection(
-        self,
-        *,
-        provider_id: str,
-        label: str,
-        plan_type: str,
-        model: str,
-        base_url: str,
-        secret_value: str | None,
-        env_name: str | None,
-        allow_paid: bool,
-        quota_group: str | None = None,
-        trial_expires_at: str | None = None,
-        priority: int = 0,
-        input_price: float | None = None,
-        output_price: float | None = None,
-    ) -> None:
-        now = utc_now()
-        identity = self._identity(secret_value, env_name)
-        with self.connection() as conn:
-            if conn.execute(
-                "SELECT 1 FROM profile_targets WHERE credential_id=1 AND profile_id!=1"
-            ).fetchone():
-                raise ValueError(
-                    "Credential is pinned by another profile; use credential editing instead"
-                )
-            conn.execute("DELETE FROM profile_targets WHERE profile_id=1")
-            conn.execute("DELETE FROM secrets WHERE credential_id=1")
-            if conn.execute(
-                "SELECT 1 FROM credentials WHERE id=1 AND deleted_at IS NOT NULL"
-            ).fetchone():
-                raise ValueError(
-                    "Default credential is archived; add a new credential and edit the profile"
-                )
-            conn.execute(
-                """INSERT INTO credentials
-                   (id, provider_id, label, plan_type, base_url, fingerprint, created_at, updated_at)
-                   VALUES (1, ?, ?, ?, ?, ?, ?, ?)
-                   ON CONFLICT(id) DO UPDATE SET provider_id=excluded.provider_id,
-                     label=excluded.label,plan_type=excluded.plan_type,base_url=excluded.base_url,
-                     fingerprint=excluded.fingerprint,status='ACTIVE',status_reason=NULL,
-                     enabled=1,updated_at=excluded.updated_at""",
-                (provider_id, label, plan_type, base_url, identity["fingerprint"], now, now),
-            )
-            conn.execute(
-                "UPDATE credentials SET quota_group=?,trial_expires_at=?,priority=?,digest=?,hint=? "
-                "WHERE id=1",
-                (
-                    quota_group,
-                    trial_expires_at,
-                    priority,
-                    identity["digest"],
-                    identity["hint"],
-                ),
-            )
-            self._save_secret(conn, 1, secret_value, env_name)
-            conn.execute(
-                """INSERT INTO project_profiles (id, name, slug, allow_paid) VALUES (1,'Default','default',?)
-                   ON CONFLICT(id) DO UPDATE SET allow_paid=excluded.allow_paid""",
-                (int(allow_paid),),
-            )
-            conn.execute(
-                """INSERT INTO profile_targets
-                   (profile_id, position, provider_id, model, credential_id)
-                   VALUES (1, 1, ?, ?, 1)""",
-                (provider_id, model),
-            )
-            conn.execute(
-                "UPDATE profile_targets SET input_price=?,output_price=? "
-                "WHERE profile_id=1 AND position=1",
-                (input_price, output_price),
-            )
-
-    def connection_summary(self) -> dict[str, Any] | None:
-        with self.connection() as conn:
-            row = conn.execute(
-                """SELECT c.id, c.provider_id, c.label, c.plan_type, c.base_url,
-                          c.status, c.enabled, c.updated_at, s.env_name,
-                          p.slug, p.allow_paid, t.model
-                   FROM credentials c JOIN secrets s ON s.credential_id=c.id
-                   JOIN profile_targets t ON t.credential_id=c.id
-                   JOIN project_profiles p ON p.id=t.profile_id WHERE c.id=1 AND c.deleted_at IS NULL"""
-            ).fetchone()
-            return dict(row) if row else None
-
-    def runtime_connection(self) -> dict[str, Any] | None:
-        with self.connection() as conn:
-            row = conn.execute(
-                """SELECT c.*, s.secret_value, s.env_name, p.allow_paid, p.enabled AS profile_enabled,
-                          t.model, p.id AS profile_id
-                   FROM credentials c JOIN secrets s ON s.credential_id=c.id
-                   JOIN profile_targets t ON t.credential_id=c.id
-                   JOIN project_profiles p ON p.id=t.profile_id
-                   WHERE c.id=1 AND c.deleted_at IS NULL AND p.slug='default'"""
-            ).fetchone()
-            return self._opened(row) if row else None
 
     def record_attempt(self, **values: Any) -> None:
         values.setdefault("ttfb_ms", None)
@@ -769,17 +668,6 @@ class Store:
                 )
             ]
 
-    def request_trace(self, request_id: str) -> list[dict[str, Any]]:
-        """Ordered metadata rows of one request (attempts hold no prompt or reply text)."""
-        with self.connection() as conn:
-            return [
-                dict(row)
-                for row in conn.execute(
-                    "SELECT * FROM attempts WHERE request_id=? ORDER BY attempt_idx,id",
-                    (request_id,),
-                )
-            ]
-
     def routing_snapshot(self, now, slug="default"):
         with self.connection() as conn:
             row = conn.execute(
@@ -824,26 +712,10 @@ class Store:
                     usage["unknown_daily"] |= bool(r["unknown_cost"])
             return profile, targets, credentials, states, usage
 
-    def safe_routing(self, now, slug="default"):
-        profile, targets, credentials, states, usage = self.routing_snapshot(now, slug)
-        for c in credentials:
-            c.pop("secret_value", None)
-        return {
-            "profile": profile,
-            "targets": targets,
-            "credentials": credentials,
-            "quota_states": list(states.values()),
-            "usage": usage,
-        }
-
     def add_credential(self, **values):
         now = utc_now()
         secret = values.pop("secret_value")
         env = values.pop("env_name")
-        values.pop("allow_paid", None)
-        values.pop("model", None)
-        values.pop("input_price", None)
-        values.pop("output_price", None)
         values.update(
             created_at=now,
             updated_at=now,
@@ -859,97 +731,6 @@ class Store:
             identifier = cursor.lastrowid
             self._save_secret(conn, identifier, secret, env)
             return identifier
-
-    def configured_secret(self, provider_id, base_url, secret):
-        """ID of saved access whose effective secret equals ``secret`` (never returns it)."""
-        with self.connection() as conn:
-            return self._find_duplicate(conn, provider_id, base_url, secret, None)
-
-    def save_policy(self, policy, targets, slug="default"):
-        self.save_profile(slug, policy, targets)
-
-    def setup_default(self, identifier, model, *, input_price=None, output_price=None, **policy):
-        """Atomically create default's single target; ``policy`` holds optional Policy fields
-        (allow_paid, paid caps, allow_unknown_price). Paid stays off unless explicitly set."""
-        from quotamesh.policy import Policy
-
-        with self.connection() as conn:
-            self._begin_immediate(conn)
-            if conn.execute("SELECT 1 FROM profile_targets WHERE profile_id=1").fetchone():
-                raise ValueError("Default is already configured; edit its project profile.")
-            key = conn.execute(
-                "SELECT provider_id FROM credentials WHERE id=? AND deleted_at IS NULL",
-                (identifier,),
-            ).fetchone()
-            if not key:
-                raise LookupError("Credential not found")
-            target = {
-                "provider_id": key[0],
-                "model": model,
-                "credential_id": identifier,
-                "input_price": input_price,
-                "output_price": output_price,
-            }
-            values = Policy(targets=[target], **policy).model_dump()
-            target = values.pop("targets")[0]
-            conn.execute(
-                "INSERT OR IGNORE INTO project_profiles(id,name,slug) VALUES(1,'Default','default')"
-            )
-            conn.execute(
-                "UPDATE project_profiles SET " + ",".join(k + "=?" for k in values) + " WHERE id=1",
-                tuple(values.values()),
-            )
-            conn.execute(
-                "INSERT INTO profile_targets(profile_id,position,provider_id,model,credential_id,"
-                "input_price,output_price) VALUES(1,1,?,?,?,?,?)",
-                (key[0], model, identifier, target["input_price"], target["output_price"]),
-            )
-
-    def save_rates(self, decision, rows):
-        if not rows:
-            return
-        with self.connection() as conn:
-            self._begin_immediate(conn)
-            current = conn.execute(
-                "SELECT fingerprint,base_url FROM credentials WHERE id=? AND deleted_at IS NULL",
-                (decision["credential_id"],),
-            ).fetchone()
-            if (
-                not current
-                or current[0] != decision["credential_revision"]
-                or current[1] != decision["credential_base_url"]
-            ):
-                return
-            for row in rows:
-                conn.execute(
-                    """INSERT INTO rate_observations VALUES(?,?,?,?,?,?,?,?,?,?)
-                    ON CONFLICT(credential_id,model,dimension) DO UPDATE SET
-                    revision=excluded.revision,quota_group=excluded.quota_group,
-                    remaining=excluded.remaining,window=excluded.window,observed_at=excluded.observed_at,
-                    reset_at=excluded.reset_at,stale_at=excluded.stale_at
-                    WHERE excluded.observed_at>=rate_observations.observed_at""",
-                    (
-                        decision["credential_id"],
-                        decision["credential_revision"],
-                        decision["quota_group"],
-                        decision["model"],
-                        row["dimension"],
-                        row["remaining"],
-                        row["window"],
-                        row["observed_at"],
-                        row["reset_at"],
-                        row["stale_at"],
-                    ),
-                )
-
-    def rates(self, now):
-        with self.connection() as conn:
-            return [
-                dict(r) | {"source": "PROVIDER", "stale": r["stale_at"] <= now.isoformat()}
-                for r in conn.execute(
-                    "SELECT r.* FROM rate_observations r JOIN credentials c ON c.id=r.credential_id WHERE c.deleted_at IS NULL AND c.fingerprint=r.revision"
-                )
-            ]
 
     def apply_outcome(self, decision, outcome, now):
         from quotamesh.engine.classify import next_quota_state
@@ -992,21 +773,6 @@ class Store:
                     (*key, state["status"], state["until"], state["strikes"], state["reason"]),
                 )
 
-    def reset_credential(self, identifier):
-        from quotamesh.engine.select import quota_key
-
-        with self.connection() as conn:
-            row = conn.execute(
-                "SELECT * FROM credentials WHERE id=? AND deleted_at IS NULL", (identifier,)
-            ).fetchone()
-            if not row:
-                raise ValueError("Credential does not exist")
-            conn.execute(
-                "UPDATE credentials SET status='ACTIVE',status_reason=NULL WHERE id=?",
-                (identifier,),
-            )
-            conn.execute("DELETE FROM quota_state WHERE quota_group=?", (quota_key(dict(row)),))
-
     def aliases(self):
         """Slugs callable as ``qm/<slug>``: profiles with a target. Scanned projects have none."""
         with self.connection() as conn:
@@ -1019,147 +785,6 @@ class Store:
                 )
             ]
 
-    def profiles(self, include_archived=False):
-        with self.connection() as conn:
-            return [
-                dict(row)
-                for row in conn.execute(
-                    "SELECT * FROM project_profiles"
-                    + ("" if include_archived else " WHERE deleted_at IS NULL")
-                    + " ORDER BY id"
-                )
-            ]
-
-    def save_profile(self, slug, policy, targets, *, name=None, create=False):
-        with self.connection() as conn:
-            row = conn.execute("SELECT * FROM project_profiles WHERE slug=?", (slug,)).fetchone()
-            if create and row:
-                raise ValueError("Profile slug is already used, including archived profiles")
-            if row and row["deleted_at"]:
-                raise ValueError("Profile is archived")
-            if not row:
-                if not create and slug != "default":
-                    raise LookupError("Profile not found")
-                # Preserve the legacy default ID even when the first profile created is named.
-                conn.execute(
-                    "INSERT OR IGNORE INTO project_profiles(id,name,slug,max_attempts) VALUES(1,'Default','default',5)"
-                )
-                if slug != "default":
-                    conn.execute(
-                        "INSERT INTO project_profiles(name,slug,max_attempts) VALUES(?,?,5)",
-                        (name or slug, slug),
-                    )
-                row = conn.execute(
-                    "SELECT * FROM project_profiles WHERE slug=?", (slug,)
-                ).fetchone()
-            identifier = row["id"]
-            if name is not None:
-                policy = policy | {"name": name}
-            conn.execute(
-                "UPDATE project_profiles SET " + ",".join(k + "=?" for k in policy) + " WHERE id=?",
-                [*policy.values(), identifier],
-            )
-            conn.execute("DELETE FROM profile_targets WHERE profile_id=?", (identifier,))
-            for position, target in enumerate(targets, 1):
-                if target["credential_id"] is not None:
-                    credential = conn.execute(
-                        "SELECT provider_id FROM credentials WHERE id=? AND deleted_at IS NULL",
-                        (target["credential_id"],),
-                    ).fetchone()
-                    if not credential or credential["provider_id"] != target["provider_id"]:
-                        raise ValueError("Pinned credential must match provider")
-                conn.execute(
-                    """INSERT INTO profile_targets
-                    (profile_id,position,provider_id,model,credential_id,input_price,output_price)
-                    VALUES(?,?,?,?,?,?,?)""",
-                    (
-                        identifier,
-                        position,
-                        target["provider_id"],
-                        target["model"],
-                        target["credential_id"],
-                        target["input_price"],
-                        target["output_price"],
-                    ),
-                )
-            return identifier
-
-    def delete_profile(self, slug):
-        if slug == "default":
-            raise ValueError("Disable default instead of deleting it")
-        with self.connection() as conn:
-            cursor = conn.execute(
-                "UPDATE project_profiles SET enabled=0,deleted_at=? "
-                "WHERE slug=? AND deleted_at IS NULL",
-                (utc_now(), slug),
-            )
-            if not cursor.rowcount:
-                raise LookupError("Profile not found")
-            conn.execute(
-                "DELETE FROM profile_targets WHERE profile_id=(SELECT id FROM project_profiles WHERE slug=?)",
-                (slug,),
-            )
-
-    def edit_credential(self, identifier, values):
-        with self.connection() as conn:
-            self._begin_immediate(conn)
-            row = conn.execute(
-                "SELECT * FROM credentials WHERE id=? AND deleted_at IS NULL", (identifier,)
-            ).fetchone()
-            if not row:
-                raise LookupError("Credential not found")
-            values = dict(values)
-            secret = values.pop("secret_value", None)
-            env = values.pop("env_name", None)
-            existing_secret = self._opened(
-                conn.execute(
-                    "SELECT * FROM secrets WHERE credential_id=?", (identifier,)
-                ).fetchone(),
-                "credential_id",
-            )
-            self._reject_duplicate(
-                conn,
-                values.get("provider_id", row["provider_id"]),
-                values.get("base_url", row["base_url"]),
-                secret or (existing_secret["secret_value"] if not env else None),
-                env or (existing_secret["env_name"] if not secret else None),
-                identifier,
-            )
-            for field in ("model", "allow_paid", "input_price", "output_price"):
-                values.pop(field, None)
-            if (
-                values.get("provider_id", row["provider_id"]) != row["provider_id"]
-                and conn.execute(
-                    "SELECT 1 FROM profile_targets WHERE credential_id=?", (identifier,)
-                ).fetchone()
-            ):
-                raise ValueError("Change pinned profile targets before changing this provider")
-            if secret or env:
-                self._save_secret(conn, identifier, secret, env)
-                values.update(
-                    **self._identity(secret, env),
-                    status="ACTIVE",
-                    status_reason=None,
-                    checked_at=None,
-                    next_check_at=None,
-                    balance_json=None,
-                )
-            values["updated_at"] = utc_now()
-            if (
-                secret
-                or env
-                or any(
-                    values.get(field, row[field]) != row[field]
-                    for field in ("base_url", "provider_id")
-                )
-            ):
-                conn.execute("DELETE FROM credential_checks WHERE credential_id=?", (identifier,))
-                conn.execute("DELETE FROM rate_observations WHERE credential_id=?", (identifier,))
-            conn.execute(
-                "UPDATE credentials SET " + ",".join(k + "=?" for k in values) + " WHERE id=?",
-                [*values.values(), identifier],
-            )
-
     def delete_credential(self, identifier):
         with self.connection() as conn:
             row = conn.execute(
@@ -1167,106 +792,40 @@ class Store:
             ).fetchone()
             if not row:
                 raise LookupError("Credential not found")
-            if conn.execute(
-                "SELECT 1 FROM profile_targets WHERE credential_id=?", (identifier,)
-            ).fetchone():
-                raise ValueError("Remove pinned profile targets before deleting this credential")
+            # An old qm/ route that named this key goes with it.
+            conn.execute("DELETE FROM profile_targets WHERE credential_id=?", (identifier,))
             conn.execute(
                 "UPDATE credentials SET deleted_at=?,enabled=0,status='DISABLED' WHERE id=?",
                 (utc_now(), identifier),
             )
             conn.execute("DELETE FROM secrets WHERE credential_id=?", (identifier,))
-            conn.execute("DELETE FROM credential_checks WHERE credential_id=?", (identifier,))
 
-    def save_check(self, credential, result):
-        """A late probe cannot overwrite a rotated/deleted credential's diagnostics."""
-        with self.connection() as conn:
-            row = conn.execute(
-                "SELECT fingerprint,base_url FROM credentials WHERE id=? AND deleted_at IS NULL",
-                (credential["id"],),
-            ).fetchone()
-            if (
-                not row
-                or row["fingerprint"] != credential["fingerprint"]
-                or (row["base_url"] != credential["base_url"])
-            ):
-                return False
-            conn.execute(
-                """INSERT OR REPLACE INTO credential_checks VALUES(?,?,?,?,?,?,?,?,?,?)""",
-                (
-                    credential["id"],
-                    credential["fingerprint"],
-                    credential["base_url"],
-                    result["checked_at"],
-                    result["mode"],
-                    result["outcome"],
-                    result.get("http_status"),
-                    result.get("latency_ms"),
-                    json.dumps(result.get("models", [])),
-                    result.get("request_id"),
-                ),
-            )
-            return True
+    def settle_accounting(self) -> bool:
+        """Count a paid request whose record was lost as an unknown amount on its day.
 
-    def checks(self, now):
-        with self.connection() as conn:
-            rows = conn.execute("""SELECT d.* FROM credential_checks d JOIN credentials c
-                ON c.id=d.credential_id WHERE c.deleted_at IS NULL
-                AND c.fingerprint=d.revision AND c.base_url=d.base_url""").fetchall()
-        results = []
-        for row in rows:
-            result = dict(row)
-            result.pop("revision")
-            result.pop("base_url")
-            result["models"] = json.loads(result.pop("models_json"))
-            result["source"] = "LOCAL"
-            result["models_source"] = (
-                "PROVIDER"
-                if result["mode"] == "models" and result["outcome"] == "listing_ok"
-                else "UNKNOWN"
-            )
-            result["stale"] = (
-                now - datetime.fromisoformat(result["checked_at"])
-            ).total_seconds() > 86400
-            results.append(result)
-        return results
-
-    def reconcile_unknown_spend(self, slug, scope, amount_usd, now):
-        """Replace unknown paid cost for a profile with a user-checked manual amount.
-
-        Clears ``unknown_cost`` for today (or this UTC month) so capped paid routing can resume,
-        and adds the amount the user read from the provider's billing page to today's spend.
-        Returns the number of day rows cleared.
+        A route with a spending limit then waits for the next UTC day or month, as it does for any
+        unknown cost. False means that storage still refuses writes.
         """
-        day = now.date().isoformat()
-        prefix = day if scope == "today" else day[:7]
-        with self.connection() as conn:
-            row = conn.execute(
-                "SELECT id FROM project_profiles WHERE slug=? AND deleted_at IS NULL", (slug,)
-            ).fetchone()
-            if row is None:
-                raise LookupError("Profile not found")
-            cleared = conn.execute(
-                "UPDATE daily_usage SET unknown_cost=0 WHERE profile_id=? AND day LIKE ? "
-                "AND unknown_cost>0",
-                (row["id"], prefix + "%"),
-            ).rowcount
-            conn.execute(
-                """INSERT INTO daily_usage(day,profile_id,cost_usd,unknown_cost) VALUES (?,?,?,0)
-                ON CONFLICT(day,profile_id) DO UPDATE SET cost_usd=cost_usd+excluded.cost_usd""",
-                (day, row["id"], amount_usd),
-            )
-        return cleared
-
-    def acknowledge_accounting(self):
-        """Prove storage accepts writes again, then remove the paid-accounting marker."""
-        with self.connection() as conn:
-            conn.execute(
-                "INSERT INTO settings(key,value) VALUES('accounting_acknowledged_at',?) "
-                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                (datetime.now(UTC).isoformat(),),
-            )
-        self.accounting_marker.unlink(missing_ok=True)
+        try:
+            lost = self.accounting_marker.stat().st_mtime
+        except FileNotFoundError:
+            return True
+        except OSError:
+            return False
+        day = datetime.fromtimestamp(lost, UTC).date().isoformat()
+        try:
+            with self.connection() as conn:
+                conn.execute(
+                    "INSERT INTO daily_usage(day,profile_id,cost_usd,unknown_cost) "
+                    "SELECT ?,id,0,1 FROM project_profiles WHERE deleted_at IS NULL "
+                    "ON CONFLICT(day,profile_id) DO UPDATE SET unknown_cost=unknown_cost+1",
+                    (day,),
+                )
+            self.accounting_marker.unlink(missing_ok=True)
+        except (sqlite3.Error, OSError):
+            LOG.warning("Could not settle a lost record of paid use; it is retried next start")
+            return False
+        return True
 
     def prune_history(self, now, max_rows=50000, days=30):
         with self.connection() as conn:
@@ -1279,68 +838,3 @@ class Store:
                 "(SELECT request_id FROM attempts ORDER BY id DESC LIMIT -1 OFFSET ?)",
                 (max_rows,),
             )
-
-    def usage_rows(self, *, profile_id=None, credential_id=None, day=None):
-        clauses, args = [], []
-        for key, value in [
-            ("profile_id", profile_id),
-            ("credential_id", credential_id),
-            ("day", day),
-        ]:
-            if value is not None:
-                clauses.append(key + "=?")
-                args.append(value)
-        with self.connection() as conn:
-            return [
-                dict(row)
-                for row in conn.execute(
-                    "SELECT * FROM usage_rollups"
-                    + (" WHERE " + " AND ".join(clauses) if clauses else "")
-                    + " ORDER BY day DESC",
-                    args,
-                )
-            ]
-
-    def activity(self, *, slug=None, limit=20, before=None):
-        where, args = [], []
-        if slug:
-            where.append("profile_slug=?")
-            args.append(slug)
-        with self.connection() as conn:
-            heads = list(
-                conn.execute(
-                    "SELECT request_id,min(id) AS first_id,max(id) AS last_id "
-                    "FROM attempts"
-                    + (" WHERE " + " AND ".join(where) if where else "")
-                    + " GROUP BY request_id"
-                    + (" HAVING max(id)<?" if before is not None else "")
-                    + " ORDER BY last_id DESC LIMIT ?",
-                    (*args, *([before] if before is not None else []), limit),
-                )
-            )
-            requests = []
-            for head in heads:
-                rows = [
-                    dict(r)
-                    for r in conn.execute(
-                        "SELECT * FROM attempts WHERE request_id=? ORDER BY attempt_idx,id",
-                        (head["request_id"],),
-                    )
-                ]
-                # Persisted columns are exclusively metadata; no secret table joins.
-                requests.append(
-                    {
-                        "request_id": head["request_id"],
-                        "ts": rows[0]["ts"],
-                        "profile_slug": rows[0]["profile_slug"],
-                        "outcome": rows[-1]["outcome"],
-                        "http_status": rows[-1]["http_status"],
-                        "attempt_count": len(rows),
-                        "latency_ms": sum(r["latency_ms"] or 0 for r in rows),
-                        "attempts": rows,
-                    }
-                )
-            return {
-                "requests": requests,
-                "next_before": heads[-1]["last_id"] if len(heads) == limit else None,
-            }

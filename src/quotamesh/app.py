@@ -20,13 +20,11 @@ from quotamesh.activity import ActivityFeed
 from quotamesh.config import data_directory
 from quotamesh.library import Library, LibraryError
 from quotamesh.lifecycle import process_lock
-from quotamesh.routes.connect import router as connect_router
 from quotamesh.routes.dashboard import router as dashboard_router
 from quotamesh.routes.gateway import router as gateway_router
 from quotamesh.routes.library import router as library_router
 from quotamesh.routes.proxy import router as proxy_router
 from quotamesh.routes.session import router as session_router
-from quotamesh.routes.wallet import router as wallet_router
 from quotamesh.security import api_error, local_host_guard
 from quotamesh.store import Store
 from quotamesh.vault import VaultError
@@ -58,7 +56,7 @@ def create_app(
     allow_test_host: bool = False,
     background: bool = False,
 ) -> FastAPI:
-    """Create the single-process local dashboard and gateway.
+    """Create the single-process local dashboard and proxy.
 
     ``background`` starts the folder watcher with the server; tests and tools leave it off.
     """
@@ -113,9 +111,10 @@ def create_app(
     app.state.lock_held = False
     app.state.diagnostic_write_failures = 0
     app.state.degraded = {}
-    app.state.accounting_failed = store.accounting_marker.exists()
+    app.state.accounting_failed = not store.settle_accounting()
     app.state.activity = ActivityFeed()
     app.state.library = Library(store)
+    app.state.demo_folder = None  # the only folder `quotamesh demo` may read
     app.state.scan = None  # progress of a running folder scan
     app.state.checking = set()  # ids of keys being checked right now
     app.state.check_slots = asyncio.Semaphore(4)
@@ -123,13 +122,10 @@ def create_app(
     app.state.probed = {}
     app.state.refused = {}
     app.state.in_use = {}
-    app.state.doctor_running = set()
     app.middleware("http")(local_host_guard(allow_test_host=allow_test_host))
     app.mount("/static", StaticFiles(directory=str(UI / "static")), name="static")
     app.include_router(dashboard_router)
     app.include_router(gateway_router)
-    app.include_router(wallet_router)
-    app.include_router(connect_router)
     app.include_router(session_router)
     app.include_router(library_router)
     app.include_router(proxy_router)

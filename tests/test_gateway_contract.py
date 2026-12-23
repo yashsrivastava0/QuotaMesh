@@ -1,7 +1,7 @@
 """Blocked responses explain themselves and /v1/models matches the OpenAI list shape."""
 
 import httpx
-from test_phase_two import call, setup
+from qm_routes import call, setup
 
 
 async def test_blocked_response_names_profile_and_explains_candidates(tmp_path):
@@ -21,8 +21,8 @@ async def test_blocked_response_names_profile_and_explains_candidates(tmp_path):
     assert 0 < int(blocked.headers["Retry-After"]) <= 30
     [candidate] = blocked.json()["quotamesh"]["candidates"]
     assert candidate["skip_reason"] == "cooldown"
-    assert candidate["explanation"]
-    assert candidate["recovery_action"]["code"]
+    assert candidate["explanation"] == "This key is rate limited for this model."
+    assert candidate["recovery_action"] == {"code": "wait", "label": "Wait until recovery_at"}
 
 
 async def test_models_list_and_single_alias_lookup(tmp_path):

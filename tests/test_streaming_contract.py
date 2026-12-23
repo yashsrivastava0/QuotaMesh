@@ -2,12 +2,12 @@
 
 import asyncio
 import json
-from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
 import pytest
-from test_phase_two import FIRST, Events, call, setup
+from qm_routes import call, decisions, saved, setup
+from test_qm_routing import FIRST, Events
 
 from quotamesh.app import create_app
 
@@ -53,8 +53,7 @@ async def test_first_event_error_status_comes_from_the_error_object(
     if code:
         assert response.json()["error"]["code"] == code
     else:
-        states = app.state.store.safe_routing(datetime.now(UTC))["quota_states"]
-        assert {s["quota_group"]: s["status"] for s in states}["custom:account-1"] == "COOLDOWN"
+        assert saved(app)["states"][("custom:account-1", "model")]["status"] == "COOLDOWN"
 
 
 def fixture_events(provider, case, separator=b"\n\n"):
@@ -267,8 +266,7 @@ async def test_httpx_timeouts_remain_network_failures_that_degrade(tmp_path):
     )
     async with client:
         assert (await call(client, auth)).status_code == 200
-        dry = (await client.get("/api/dry-run", headers=auth)).json()
-        assert dry["decisions"][0]["skip_reason"] == "degraded"
+        assert decisions(app)[0]["skip_reason"] == "degraded"
     assert calls == ["slow", "working"]
     assert attempts(app)[0]["error_class"] == "network"
 

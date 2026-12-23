@@ -3,24 +3,16 @@ import sqlite3
 
 import httpx
 import pytest
+from qm_routes import save_key, save_route
 
 from quotamesh.app import create_app
 
 
-def configured_app(tmp_path, handler, *, plan="FREE", allow_paid=False):
-    upstream = httpx.MockTransport(handler)
-    app = create_app(tmp_path, upstream, allow_test_host=True)
-    local_key = app.state.store.gateway_key()
-    configuration = {
-        "provider_id": "custom",
-        "label": "Local fake",
-        "plan_type": plan,
-        "model": "model-from-upstream",
-        "base_url": "http://127.0.0.1:8799/v1",
-        "secret_value": "provider-secret-123",
-        "allow_paid": allow_paid,
-    }
-    return app, local_key, configuration
+def configured_app(tmp_path, handler, *, plan="FREE"):
+    app = create_app(tmp_path, httpx.MockTransport(handler), allow_test_host=True)
+    save_key(app.state.store, "provider-secret-123", label="Local fake", plan_type=plan)
+    save_route(app.state.store, targets=[{"model": "model-from-upstream", "credential_id": 1}])
+    return app, app.state.store.gateway_key()
 
 
 @pytest.mark.asyncio
@@ -39,7 +31,7 @@ async def test_bootstrap_setup_and_nonstream_passthrough(tmp_path):
             },
         )
 
-    app, key, configuration = configured_app(tmp_path, upstream)
+    app, key = configured_app(tmp_path, upstream)
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://testserver"
     ) as client:
@@ -54,11 +46,6 @@ async def test_bootstrap_setup_and_nonstream_passthrough(tmp_path):
             transport=httpx.ASGITransport(app=app), base_url="http://testserver"
         ) as signed_out:
             assert (await signed_out.get("/bootstrap?token=used")).status_code == 403
-        saved = await client.post(
-            "/api/connection", json=configuration, headers={"Authorization": f"Bearer {key}"}
-        )
-        assert saved.status_code == 201
-        assert "provider-secret-123" not in saved.text
         assert (await client.get("/v1/models", headers={"Authorization": f"Bearer {key}"})).json()[
             "data"
         ][0]["id"] == "qm/default"
@@ -80,11 +67,11 @@ async def test_bootstrap_setup_and_nonstream_passthrough(tmp_path):
         assert response.headers["x-quotamesh-attempts"] == "1"
         assert sent[0].headers["authorization"] == "Bearer provider-secret-123"
         assert json.loads(sent[0].content)["messages"][0]["content"] == "sensitive prompt"
-        status = (await client.get("/api/status", headers={"Authorization": f"Bearer {key}"})).text
+        state = (await client.get("/api/state", headers={"Authorization": f"Bearer {key}"})).text
         page = (await client.get("/")).text
-        assert "provider-secret-123" not in status + page
-        assert "sensitive prompt" not in status + page
-        assert "model-from-upstream" in status
+        assert "provider-secret-123" not in state + page
+        assert "sensitive prompt" not in state + page
+        assert "Local fake" in state
     with sqlite3.connect(tmp_path / "quotamesh.db") as conn:
         attempts = conn.execute(
             "SELECT outcome,input_tokens,output_tokens,client_label FROM attempts"
@@ -103,23 +90,17 @@ async def test_paid_blocked_until_explicitly_enabled(tmp_path):
         calls.append(request)
         return httpx.Response(200, json={"choices": []})
 
-    app, key, configuration = configured_app(tmp_path, upstream, plan="PAID")
+    app, key = configured_app(tmp_path, upstream, plan="PAID")
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://testserver"
     ) as client:
         auth = {"Authorization": f"Bearer {key}"}
-        assert (
-            await client.post("/api/connection", json=configuration, headers=auth)
-        ).status_code == 201
         payload = {"model": "qm/default", "messages": []}
         assert (
             await client.post("/v1/chat/completions", json=payload, headers=auth)
         ).status_code == 403
         assert calls == []
-        configuration["allow_paid"] = True
-        assert (
-            await client.post("/api/connection", json=configuration, headers=auth)
-        ).status_code == 201
+        save_route(app.state.store, allow_paid=1)
         assert (
             await client.post("/v1/chat/completions", json=payload, headers=auth)
         ).status_code == 200
@@ -137,7 +118,7 @@ async def test_stream_commit_and_first_event_error(tmp_path):
 
     response_event = b'data: {"choices":[{"delta":{"role":"assistant"}}]}\n\n'
     done_event = b"data: [DONE]\n\n"
-    app, key, configuration = configured_app(
+    app, key = configured_app(
         tmp_path,
         lambda request: httpx.Response(
             200,
@@ -149,7 +130,6 @@ async def test_stream_commit_and_first_event_error(tmp_path):
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://testserver"
     ) as client:
-        await client.post("/api/connection", json=configuration, headers=auth)
         response = await client.post(
             "/v1/chat/completions", json={"model": "qm/default", "stream": True}, headers=auth
         )
@@ -158,7 +138,7 @@ async def test_stream_commit_and_first_event_error(tmp_path):
         assert response.headers["x-quotamesh-provider"] == "custom"
     assert app.state.store.recent_attempts()[0]["outcome"] == "OK"
 
-    error_app, error_key, error_config = configured_app(
+    error_app, error_key = configured_app(
         tmp_path / "error",
         lambda request: httpx.Response(
             200,
@@ -170,7 +150,6 @@ async def test_stream_commit_and_first_event_error(tmp_path):
         transport=httpx.ASGITransport(app=error_app), base_url="http://testserver"
     ) as client:
         auth = {"Authorization": f"Bearer {error_key}"}
-        await client.post("/api/connection", json=error_config, headers=auth)
         response = await client.post(
             "/v1/chat/completions", json={"model": "qm/default", "stream": True}, headers=auth
         )
@@ -182,13 +161,13 @@ async def test_stream_commit_and_first_event_error(tmp_path):
 @pytest.mark.parametrize(
     ("first_bytes", "expected_status"),
     [
-        (b": heartbeat\n\ndata: {\"error\":{\"message\":\"bad\"}}\n\n", 502),
+        (b': heartbeat\n\ndata: {"error":{"message":"bad"}}\n\n', 502),
         (b"data: not-json\n\n", 502),
         (b"data: []\n\n", 502),
         (b"data: [DONE]\n\n", 502),
         (
             (
-                b": heartbeat\n\ndata: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\n\n"
+                b': heartbeat\n\ndata: {"choices":[{"delta":{"role":"assistant"}}]}\n\n'
                 b"data: [DONE]\n\n"
             ),
             200,
@@ -200,7 +179,7 @@ async def test_stream_validates_first_data_event(tmp_path, first_bytes, expected
         async def __aiter__(self):
             yield first_bytes
 
-    app, key, configuration = configured_app(
+    app, key = configured_app(
         tmp_path,
         lambda request: httpx.Response(
             200, stream=EventStream(), headers={"content-type": "text/event-stream"}
@@ -210,7 +189,6 @@ async def test_stream_validates_first_data_event(tmp_path, first_bytes, expected
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://testserver"
     ) as client:
-        await client.post("/api/connection", json=configuration, headers=auth)
         response = await client.post(
             "/v1/chat/completions", json={"model": "qm/default", "stream": True}, headers=auth
         )
@@ -232,7 +210,7 @@ async def test_stream_waits_for_complete_crlf_event_across_chunks(tmp_path):
             yield b"\n" + event[:-1]
             yield event[-1:] + b"data: [DONE]\r\n\r\n"
 
-    app, key, configuration = configured_app(
+    app, key = configured_app(
         tmp_path,
         lambda request: httpx.Response(
             200, stream=SplitEventStream(), headers={"content-type": "text/event-stream"}
@@ -242,7 +220,6 @@ async def test_stream_waits_for_complete_crlf_event_across_chunks(tmp_path):
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://testserver"
     ) as client:
-        await client.post("/api/connection", json=configuration, headers=auth)
         response = await client.post(
             "/v1/chat/completions", json={"model": "qm/default", "stream": True}, headers=auth
         )
@@ -260,20 +237,15 @@ async def test_host_origin_auth_and_redirect_defenses(tmp_path):
             307, headers={"location": "https://other.example/v1/chat/completions"}
         )
 
-    app, key, configuration = configured_app(tmp_path, redirecting_upstream)
+    app, key = configured_app(tmp_path, redirecting_upstream)
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://testserver"
     ) as client:
         auth = {"Authorization": f"Bearer {key}"}
         assert (
             await client.post(
-                "/api/connection", json=configuration, headers=auth, follow_redirects=False
-            )
-        ).status_code == 201
-        assert (
-            await client.post(
-                "/api/connection",
-                json=configuration,
+                "/api/keys",
+                json={"text": "A=b"},
                 headers={**auth, "Origin": "https://evil.example"},
             )
         ).status_code == 403
@@ -298,17 +270,6 @@ async def test_host_origin_auth_and_redirect_defenses(tmp_path):
         assert sent[0].url.host == "127.0.0.1"
 
 
-def test_custom_url_requires_https_for_remote(tmp_path):
-    app, _, _ = configured_app(tmp_path, lambda request: httpx.Response(200))
-    assert app.state.store.gateway_key()
-    from quotamesh.config import validate_base_url
-
-    with pytest.raises(ValueError):
-        validate_base_url("http://remote.example/v1")
-    with pytest.raises(ValueError):
-        validate_base_url("https://user:pass@remote.example/v1")
-
-
 @pytest.mark.asyncio
 async def test_large_body_stops_before_upstream(tmp_path, monkeypatch):
     calls = []
@@ -317,13 +278,12 @@ async def test_large_body_stops_before_upstream(tmp_path, monkeypatch):
         calls.append(request)
         return httpx.Response(200)
 
-    app, key, configuration = configured_app(tmp_path, upstream)
+    app, key = configured_app(tmp_path, upstream)
     monkeypatch.setattr("quotamesh.routes.gateway.MAX_BODY_BYTES", 32)
     auth = {"Authorization": f"Bearer {key}"}
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://testserver"
     ) as client:
-        await client.post("/api/connection", json=configuration, headers=auth)
         response = await client.post("/v1/chat/completions", content=b"{" + b"a" * 33, headers=auth)
         assert response.status_code == 413
     assert calls == []
@@ -344,12 +304,11 @@ async def test_midstream_failure_keeps_committed_target(tmp_path):
             200, stream=InterruptedStream(), headers={"content-type": "text/event-stream"}
         )
 
-    app, key, configuration = configured_app(tmp_path, upstream)
+    app, key = configured_app(tmp_path, upstream)
     auth = {"Authorization": f"Bearer {key}"}
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://testserver"
     ) as client:
-        await client.post("/api/connection", json=configuration, headers=auth)
         response = await client.post(
             "/v1/chat/completions", json={"model": "qm/default", "stream": True}, headers=auth
         )

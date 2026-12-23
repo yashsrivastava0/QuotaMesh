@@ -13,7 +13,6 @@ from quotamesh.engine.classify import (
     parse_duration,
     usage_metadata,
 )
-from quotamesh.observations import rate_observations
 
 FIXTURES = Path(__file__).parent / "fixtures" / "providers"
 NOW = datetime(2026, 10, 16, 12, tzinfo=UTC)  # 05:00 in Los Angeles (PDT)
@@ -291,11 +290,3 @@ def test_thinking_tokens_are_reported_as_output():
     for total in (True, -1, "40", 2**64, None):
         assert usage(prompt_tokens=8, completion_tokens=1, total_tokens=total)["output_tokens"] == 1
     assert usage(prompt_tokens=8, total_tokens=40)["output_tokens"] is None
-
-
-def test_live_openai_rate_headers_are_parsed_passively():
-    headers = load(FIXTURES / "openai" / "gpt5_max_tokens.json")["headers"]
-    rows = {row["dimension"]: row for row in rate_observations("openai", headers, NOW)}
-    assert rows["requests"]["remaining"] == 4999
-    assert rows["requests"]["reset_at"] == (NOW + timedelta(milliseconds=12)).isoformat()
-    assert rows["tokens"]["reset_at"] == NOW.isoformat()

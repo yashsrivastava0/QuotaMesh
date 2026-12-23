@@ -1,54 +1,14 @@
-"""Live integration matrix from the product spec, without real provider quota."""
+"""Apps with a ``qm/<name>`` model: fallback, limits and spending rules, on fake services."""
 
 import asyncio
 import json
 import sqlite3
-from datetime import UTC, datetime
 
 import httpx
 import pytest
+from qm_routes import call, chosen, client_for, decisions, save_route, saved, setup
 
 from quotamesh.app import create_app
-
-
-async def setup(tmp_path, handler, *, keys=None, targets=None, policy=None):
-    app = create_app(tmp_path, httpx.MockTransport(handler), allow_test_host=True)
-    client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver")
-    auth = {"Authorization": "Bearer " + app.state.local_key}
-    for idx, overrides in enumerate(keys or [{}, {}], 1):
-        response = await client.post(
-            "/api/credentials",
-            headers=auth,
-            json={
-                "provider_id": "custom",
-                "label": f"Key {idx}",
-                "plan_type": "FREE",
-                "model": "unused",
-                "secret_value": f"fake-{idx}",
-                "base_url": "http://127.0.0.1:8799/v1",
-                "quota_group": f"account-{idx}",
-                **overrides,
-            },
-        )
-        assert response.status_code == 201, response.text
-    response = await client.post(
-        "/api/policy",
-        headers=auth,
-        json={
-            "targets": targets or [{"provider_id": "custom", "model": "model"}],
-            **(policy or {}),
-        },
-    )
-    assert response.status_code == 200, response.text
-    await client.aclose()
-    client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver")
-    return app, client, auth
-
-
-async def call(client, auth, **extra):
-    return await client.post(
-        "/v1/chat/completions", headers=auth, json={"model": "qm/default", "messages": [], **extra}
-    )
 
 
 @pytest.mark.parametrize("status", [401, 402, 429])
@@ -89,18 +49,13 @@ async def test_shared_group_skips_sibling_survives_restart_and_other_model_works
         assert (await call(client, auth)).status_code == 429
         assert calls == ["Bearer fake-1"]
     restarted = create_app(tmp_path, httpx.MockTransport(handler), allow_test_host=True)
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=restarted), base_url="http://testserver"
-    ) as client:
+    async with client_for(restarted) as client:
         response = await call(client, auth)
         assert response.status_code == 429 and response.headers["retry-after"] == "5"
         assert calls == ["Bearer fake-1"]
-        dry = (await client.get("/api/dry-run", headers=auth)).json()
-        assert all(d["skip_reason"] == "cooldown" for d in dry["decisions"])
-        await client.post("/api/credentials/1/action", headers=auth, json={"action": "reset"})
-        assert (await client.get("/api/dry-run", headers=auth)).json()["selected"][
-            "credential_id"
-        ] == 1
+        assert all(d["skip_reason"] == "cooldown" for d in decisions(restarted))
+        save_route(restarted.state.store, targets=[{"model": "other"}])
+        assert chosen(restarted) == 1  # The limit belongs to one model.
 
 
 @pytest.mark.parametrize("status", [400, 422])
@@ -221,12 +176,11 @@ async def test_stream_usage_cost_paid_cap_and_persistence(tmp_path):
     async with client:
         assert (await call(client, auth, stream=True)).status_code == 200
         assert (await call(client, auth)).status_code == 503
-        status = (await client.get("/api/status", headers=auth)).json()
-        assert status["routing"]["usage"]["daily"] == 2
-        assert status["decisions"][0]["skip_reason"] == "cap_reached"
+        assert saved(app)["usage"]["daily"] == 2
+        assert decisions(app)[0]["skip_reason"] == "cap_reached"
     with app.state.store.connection() as conn:
         conn.execute("DELETE FROM attempts")
-    assert app.state.store.routing_snapshot(datetime.now(UTC))[4]["daily"] == 2
+    assert saved(app)["usage"]["daily"] == 2
 
 
 async def test_paid_default_unknown_price_expiry_and_attempt_limit(tmp_path):
@@ -239,29 +193,22 @@ async def test_paid_default_unknown_price_expiry_and_attempt_limit(tmp_path):
     app, client, auth = await setup(
         tmp_path,
         handler,
-        keys=[{"trial_expires_at": "2020-01-01"}, {"plan_type": "PAID"}, {}, {}],
+        keys=[{"trial_expires_at": "2020-01-01T00:00:00+00:00"}, {"plan_type": "PAID"}, {}, {}],
         policy={"max_attempts": 1},
     )
     async with client:
-        dry = (await client.get("/api/dry-run", headers=auth)).json()
-        assert dry["selected"]["credential_id"] == 3
+        assert [d["skip_reason"] for d in decisions(app)] == ["expired", "paid_blocked", None, None]
         response = await call(client, auth)
         assert response.status_code == 401 and len(calls) == 1
         assert calls[0].headers["authorization"] == "Bearer fake-3"
         assert app.state.store.recent_attempts()[0]["attempt_idx"] == 1
-        assert (
-            await client.post(
-                "/api/policy",
-                headers=auth,
-                json={
-                    "allow_paid": True,
-                    "paid_daily_cap_usd": 1,
-                    "targets": [{"provider_id": "custom", "model": "paid", "credential_id": 2}],
-                },
-            )
-        ).status_code == 200
-        dry = (await client.get("/api/dry-run", headers=auth)).json()
-        assert dry["selected"] is None and dry["decisions"][0]["skip_reason"] == "unknown_price"
+        save_route(
+            app.state.store,
+            targets=[{"model": "paid", "credential_id": 2}],
+            allow_paid=1,
+            paid_daily_cap_usd=1,
+        )
+        assert [d["skip_reason"] for d in decisions(app)] == ["unknown_price"]
         assert (await call(client, auth)).status_code == 503
         assert len(calls) == 1
 
@@ -321,39 +268,6 @@ async def test_diagnostic_write_failure_keeps_response_and_fails_closed_for_paid
         assert (await call(client, auth)).status_code == 503
 
 
-async def test_management_auth_validation_and_secret_redaction(tmp_path):
-    _, client, auth = await setup(tmp_path, lambda req: httpx.Response(200, json={"choices": []}))
-    async with client:
-        assert (await client.get("/api/dry-run")).status_code == 401
-        assert (
-            await client.post("/api/policy", headers=auth, json={"targets": []})
-        ).status_code == 400
-        assert (
-            await client.post(
-                "/api/policy",
-                headers=auth,
-                json={"targets": [{"provider_id": "openai", "model": "bad", "credential_id": 1}]},
-            )
-        ).status_code == 400
-        assert (await client.post("/api/credentials", headers=auth, json=[])).status_code == 400
-        assert (
-            await client.post(
-                "/api/credentials",
-                headers=auth,
-                json={
-                    "provider_id": "custom",
-                    "plan_type": "FREE",
-                    "label": "bad",
-                    "model": "bad",
-                    "base_url": "http://evil.example",
-                    "secret_value": "do-not-echo",
-                },
-            )
-        ).status_code == 400
-        status = (await client.get("/api/status", headers=auth)).text
-        assert "fake-1" not in status and "secret_value" not in status
-
-
 async def test_provider_model_errors_move_to_next_target_without_invalidating_key(tmp_path):
     calls = []
 
@@ -376,12 +290,8 @@ async def test_provider_model_errors_move_to_next_target_without_invalidating_ke
     async with client:
         response = await call(client, auth)
         assert response.status_code == 200 and calls == ["broken", "working"]
-        assert all(
-            c["status"] == "ACTIVE"
-            for c in app.state.store.safe_routing(datetime.now(UTC))["credentials"]
-        )
-        dry = (await client.get("/api/dry-run", headers=auth)).json()
-        assert dry["decisions"][0]["skip_reason"] == "degraded"
+        assert all(c["status"] == "ACTIVE" for c in saved(app)["credentials"])
+        assert decisions(app)[0]["skip_reason"] == "degraded"
 
 
 async def test_transport_error_and_malformed_json_fallback(tmp_path):
@@ -421,48 +331,9 @@ async def test_paid_unknown_cost_blocks_next_request_with_cap_and_override_works
     async with client:
         assert (await call(client, auth)).status_code == 200
         assert (await call(client, auth)).status_code == 503
-        assert app.state.store.safe_routing(datetime.now(UTC))["usage"]["unknown"]
-        await client.post(
-            "/api/policy",
-            headers=auth,
-            json={
-                "allow_paid": True,
-                "allow_unknown_price": True,
-                "paid_daily_cap_usd": 1,
-                "targets": [{"provider_id": "custom", "model": "model"}],
-            },
-        )
+        assert saved(app)["usage"]["unknown"]
+        save_route(app.state.store, allow_paid=1, allow_unknown_price=1, paid_daily_cap_usd=1)
         assert (await call(client, auth)).status_code == 200
-
-
-async def test_dry_live_parity_when_accounting_failed_survives_restart(tmp_path, monkeypatch):
-    app, client, auth = await setup(
-        tmp_path,
-        lambda req: httpx.Response(200, json={"choices": []}),
-        keys=[{"plan_type": "PAID"}],
-        policy={"allow_paid": True},
-    )
-
-    def fail(**values):
-        raise sqlite3.OperationalError("unavailable")
-
-    monkeypatch.setattr(app.state.store, "record_attempt", fail)
-    async with client:
-        assert (await call(client, auth)).status_code == 200
-        assert (await client.get("/api/dry-run", headers=auth)).json()["selected"] is None
-    restarted = create_app(
-        tmp_path,
-        httpx.MockTransport(lambda req: httpx.Response(200, json={"choices": []})),
-        allow_test_host=True,
-    )
-    assert restarted.state.accounting_failed
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=restarted), base_url="http://testserver"
-    ) as client:
-        assert (await call(client, auth)).status_code == 503
-        assert (await client.get("/api/dry-run", headers=auth)).json()["decisions"][0][
-            "skip_reason"
-        ] == "accounting_unavailable"
 
 
 async def test_late_success_does_not_erase_newer_shared_cooldown(tmp_path):
@@ -479,14 +350,14 @@ async def test_late_success_does_not_erase_newer_shared_cooldown(tmp_path):
             return httpx.Response(200, json={"choices": []})
         return httpx.Response(429, json={"error": {}}, headers={"Retry-After": "120"})
 
-    _, client, auth = await setup(tmp_path, handler, keys=[{}])
+    app, client, auth = await setup(tmp_path, handler, keys=[{}])
     async with client:
         success = asyncio.create_task(call(client, auth))
         await success_started.wait()
         assert (await call(client, auth)).status_code == 429
         throttle_completed.set()
         assert (await success).status_code == 200
-        assert (await client.get("/api/dry-run", headers=auth)).json()["selected"] is None
+        assert chosen(app) is None
         assert (await call(client, auth)).status_code == 503
     assert requests == 2
 
@@ -530,36 +401,6 @@ async def test_stream_cancel_closes_upstream_without_backup(tmp_path):
     assert app.state.store.recent_attempts()[0]["outcome"] == "CLIENT_CANCELLED"
 
 
-def test_v1_database_migrates_without_erasing_connection_history_or_paid_uncertainty(tmp_path):
-    from pathlib import Path
-
-    from quotamesh.store import SCHEMA_VERSION, Store
-
-    with sqlite3.connect(tmp_path / "quotamesh.db") as conn:
-        conn.executescript((Path(__file__).parent / "fixtures/schema_v1.sql").read_text())
-        now = datetime.now(UTC).isoformat()
-        conn.execute(
-            "INSERT INTO credentials(id,provider_id,label,plan_type,base_url,fingerprint,created_at,updated_at) VALUES(1,'custom','Legacy','PAID','https://example.com/v1','fingerprint',?,?)",
-            (now, now),
-        )
-        conn.execute("INSERT INTO secrets VALUES(1,'old-secret',NULL)")
-        conn.execute("INSERT INTO project_profiles(id,name,slug) VALUES(1,'Default','default')")
-        conn.execute("INSERT INTO profile_targets VALUES(1,1,'custom','legacy-model',1)")
-        conn.execute(
-            "INSERT INTO attempts(ts,request_id,profile_id,attempt_idx,provider_id,model,credential_id,outcome,streamed) VALUES(?,'legacy',1,1,'custom','legacy-model',1,'OK',0)",
-            (now,),
-        )
-    store = Store(tmp_path)
-    assert store.connection_summary()["model"] == "legacy-model"
-    assert store.runtime_connection()["secret_value"] == "old-secret"
-    assert store.recent_attempts()[0]["request_id"] == "legacy"
-    assert store.routing_snapshot(datetime.now(UTC))[4]["unknown"]
-    Store(tmp_path)  # Reopening must not backfill the same history twice.
-    with store.connection() as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
-        assert conn.execute("SELECT unknown_cost FROM daily_usage").fetchone()[0] == 1
-
-
 async def test_model_permission_block_is_key_specific_and_model_404_skips_pool(tmp_path):
     calls = []
 
@@ -569,13 +410,11 @@ async def test_model_permission_block_is_key_specific_and_model_404_skips_pool(t
             return httpx.Response(403, json={"error": {"message": "model access denied"}})
         return httpx.Response(200, json={"choices": []})
 
-    _, client, auth = await setup(tmp_path, handler)
+    app, client, auth = await setup(tmp_path, handler)
     async with client:
         assert (await call(client, auth)).status_code == 200
         assert calls == ["Bearer fake-1", "Bearer fake-2"]
-        dry = (await client.get("/api/dry-run", headers=auth)).json()
-        assert dry["decisions"][0]["skip_reason"] == "degraded"
-        assert dry["decisions"][1]["eligible"]
+        assert [d["skip_reason"] for d in decisions(app)] == ["degraded", None]
 
 
 async def test_nonstream_deadline_and_raw_safety_refusal(tmp_path):
@@ -593,10 +432,7 @@ async def test_nonstream_deadline_and_raw_safety_refusal(tmp_path):
     async with client:
         response = await call(client, auth)
         assert response.content == raw and response.headers["x-quotamesh-attempts"] == "1"
-        assert all(
-            c["status"] == "ACTIVE"
-            for c in app.state.store.safe_routing(datetime.now(UTC))["credentials"]
-        )
+        assert all(c["status"] == "ACTIVE" for c in saved(app)["credentials"])
 
 
 async def test_protocol_first_event_and_missing_secret_never_consume_skip_attempts(tmp_path):
@@ -610,7 +446,7 @@ async def test_protocol_first_event_and_missing_secret_never_consume_skip_attemp
     _, client, auth = await setup(
         tmp_path,
         handler,
-        keys=[{"secret_value": "", "env_name": "QUOTAMESH_TEST_MISSING_KEY"}, {}, {}],
+        keys=[{"env_name": "QUOTAMESH_TEST_MISSING_KEY"}, {}, {}],
         targets=[
             {"provider_id": "custom", "model": "bad"},
             {"provider_id": "custom", "model": "good"},
@@ -648,17 +484,10 @@ async def test_gemini_body_failure_persists_correct_scope(tmp_path, status, erro
     )
     async with client:
         assert (await call(client, auth)).status_code == 200
-    routing = app.state.store.safe_routing(datetime.now(UTC))
     if state == "INVALID":
-        assert routing["credentials"][0]["status"] == "INVALID"
-        assert routing["credentials"][1]["status"] == "ACTIVE"
+        assert [c["status"] for c in saved(app)["credentials"]] == ["INVALID", "ACTIVE"]
     else:
-        assert (
-            next(q for q in routing["quota_states"] if q["quota_group"] == "gemini:account-1")[
-                "status"
-            ]
-            == state
-        )
+        assert saved(app)["states"][("gemini:account-1", "test-model")]["status"] == state
 
 
 async def test_404_skips_same_model_pool_and_moves_target(tmp_path):
@@ -684,3 +513,96 @@ async def test_404_skips_same_model_pool_and_moves_target(tmp_path):
     async with client:
         assert (await call(client, auth)).status_code == 200
     assert calls == ["missing", "exists"]
+
+
+async def test_lost_paid_record_pauses_paid_use_then_counts_as_unknown(tmp_path, monkeypatch):
+    def ok(request):
+        return httpx.Response(200, json={"choices": []})
+
+    prices = {"input_price": 1, "output_price": 1}
+    app, client, auth = await setup(
+        tmp_path,
+        ok,
+        keys=[{"plan_type": "PAID"}],
+        targets=[prices],
+        policy={"allow_paid": 1, "paid_daily_cap_usd": 5},
+    )
+    save_route(app.state.store, "no-limit", allow_paid=1)
+
+    def fail(**values):
+        raise sqlite3.OperationalError("unavailable")
+
+    monkeypatch.setattr(app.state.store, "record_attempt", fail)
+    async with client:
+        assert (await call(client, auth)).status_code == 200
+        assert decisions(app)[0]["skip_reason"] == "accounting_unavailable"
+        blocked = await call(client, auth)
+        assert blocked.status_code == 503
+        [candidate] = blocked.json()["quotamesh"]["candidates"]
+        assert "restart QuotaMesh" in candidate["recovery_action"]["label"]
+    # After a restart that can write again, the lost amount is unknown on that day. Only a route
+    # with a limit has to wait for it.
+    restarted = create_app(tmp_path, httpx.MockTransport(ok), allow_test_host=True)
+    assert not restarted.state.accounting_failed
+    assert not restarted.state.store.accounting_marker.exists()
+    assert decisions(restarted)[0]["skip_reason"] == "unknown_spend"
+    async with client_for(restarted) as client:
+        assert (await call(client, auth)).status_code == 503
+        assert (await call(client, auth, model="qm/no-limit")).status_code == 200
+
+
+async def test_storage_that_still_fails_keeps_paid_use_paused(tmp_path, monkeypatch):
+    app, client, _ = await setup(tmp_path, lambda r: httpx.Response(200), keys=[{}])
+    await client.aclose()
+    app.state.store.accounting_marker.touch()
+
+    def broken():
+        raise sqlite3.OperationalError("disk full")
+
+    monkeypatch.setattr(app.state.store, "connection", broken)
+    assert app.state.store.settle_accounting() is False
+    assert app.state.store.accounting_marker.exists()
+
+
+async def test_legacy_aliases_cannot_retry_or_bypass_cooldown(tmp_path):
+    calls = []
+
+    def upstream(request):
+        calls.append(request.headers["authorization"])
+        return httpx.Response(429, headers={"retry-after": "120"}, json={"error": {}})
+
+    app, client, auth = await setup(tmp_path, upstream)
+    with app.state.store.connection() as conn:
+        app.state.store._save_secret(conn, 2, "fake-1", None)
+    async with client:
+        assert (await call(client, auth)).status_code == 429
+        await call(client, auth)
+    assert calls == ["Bearer fake-1"]
+
+
+async def test_first_byte_time_is_recorded(tmp_path):
+    app, client, auth = await setup(tmp_path, lambda r: httpx.Response(200, json={"choices": []}))
+    async with client:
+        assert (await call(client, auth)).status_code == 200
+    assert app.state.store.recent_attempts()[0]["ttfb_ms"] >= 0
+
+
+async def test_no_paid_use_until_the_route_allows_it_then_prices_count_against_the_limit(tmp_path):
+    """400k input + 100k output tokens at $2 / $4 per million are $1.20."""
+    usage = {"prompt_tokens": 400_000, "completion_tokens": 100_000}
+    app, client, auth = await setup(
+        tmp_path,
+        lambda r: httpx.Response(200, json={"choices": [], "usage": usage}),
+        keys=[{"plan_type": "PAID"}],
+    )
+    async with client:
+        assert (await call(client, auth)).status_code == 403
+        save_route(
+            app.state.store,
+            targets=[{"input_price": 2, "output_price": 4}],
+            allow_paid=1,
+            paid_daily_cap_usd=1,
+        )
+        assert (await call(client, auth)).status_code == 200
+        assert saved(app)["usage"]["daily"] == pytest.approx(1.2)
+        assert (await call(client, auth)).status_code == 503
