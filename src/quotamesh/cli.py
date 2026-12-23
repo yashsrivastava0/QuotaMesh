@@ -18,6 +18,7 @@ import httpx
 import typer
 import uvicorn
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
 from quotamesh import __version__
@@ -287,6 +288,85 @@ def restore(file: Path) -> None:
     if result["unlocked"]:
         console.print("The vault is unlocked again.")
     console.print(f"Added {result['added']} of {result['total']} keys from the file.", markup=False)
+
+
+def _relative_time(value: str | None) -> str:
+    if not value:
+        return "-"
+    minutes = int((datetime.now(UTC) - datetime.fromisoformat(value)).total_seconds() // 60)
+    for size, unit in ((1440, "d"), (60, "h"), (1, "min")):
+        if minutes >= size:
+            return f"{minutes // size} {unit} ago"
+    return "now"
+
+
+@app.command()
+def scan(
+    folder: Annotated[Path | None, typer.Argument(help="Add this folder, then scan it")] = None,
+) -> None:
+    """Find keys in your project folders. Values are encrypted and never printed."""
+    from quotamesh.library import Library, LibraryError
+
+    library = Library(open_store())
+    try:
+        chosen = [library.add_folder(str(folder.resolve()))] if folder else library.folders()
+    except LibraryError as exc:
+        if "Already included" not in str(exc):
+            console.print(str(exc), markup=False)
+            raise typer.Exit(1) from None
+        chosen = library.folders()
+    if not chosen:
+        console.print("Give a folder the first time: quotamesh scan <folder>", markup=False)
+        raise typer.Exit(1)
+    for row in chosen:
+        result = library.scan_folder(row["id"])
+        console.print(
+            f"{row['path']}: {result['keys']} keys in {result['files']} files, "
+            f"{result['new']} new ({result['ms']} ms)",
+            markup=False,
+        )
+
+
+@app.command("list")
+def list_keys(
+    search: Annotated[str, typer.Argument(help="Only keys matching this text")] = "",
+) -> None:
+    """Show saved keys, their state and where they are used. Values are never shown."""
+    from quotamesh.library import Library
+
+    table = Table()
+    for column in ("Key", "Preview", "Owner", "State", "Credit", "Used in", "Checked"):
+        table.add_column(column)
+    shown = 0
+    for key in Library(open_store()).all_keys():
+        places = {place["project"] for place in key["places"] if not place["gone"]}
+        text = " ".join(
+            [key["label"], key["service_name"], key["owner"] or "", key["kind_name"], *places]
+        )
+        if search.lower() not in text.lower():
+            continue
+        credit = key["credit"]
+        amount = "-"
+        if credit and credit["remaining"] is not None:
+            amount = (
+                f"${credit['remaining']:.2f}"
+                if credit["unit"] == "usd"
+                else f"{credit['remaining']:,.0f} {credit['unit']}"
+            )
+        table.add_row(
+            escape(key["label"]),
+            escape(key["hint"]),
+            escape(key["owner"] or "-"),
+            key["state_name"],
+            amount,
+            escape(", ".join(sorted(places)) or "-"),
+            _relative_time(key["checked_at"]),
+        )
+        shown += 1
+    if shown:
+        console.print(table)
+    else:
+        console.print("No saved keys match. Run `quotamesh scan <folder>` to find some.")
 
 
 @app.command()

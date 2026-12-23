@@ -447,6 +447,11 @@ class Store:
                     f"UPDATE {table} SET revision=? WHERE credential_id=? AND revision=?",
                     (values["fingerprint"], row["id"], row["fingerprint"]),
                 )
+        conn.execute(
+            "UPDATE credentials SET credit_used_usd=COALESCE((SELECT "
+            "sum(provider_cost_usd+estimated_cost_usd) FROM usage_rollups "
+            "WHERE credential_id=credentials.id),0) WHERE starting_credit_usd IS NOT NULL"
+        )
         if upgrade and rows:
             self._set(conn, "scrub_pending", "1")
 
@@ -727,6 +732,15 @@ class Store:
             from quotamesh.usage import record_rollup
 
             record_rollup(conn, values)
+            if values.get("credential_id"):
+                cost = values.get("provider_cost_usd")
+                if cost is None:
+                    cost = values.get("estimated_cost_usd")
+                conn.execute(
+                    "UPDATE credentials SET last_used_at=?,credit_used_usd=credit_used_usd+?,"
+                    "credit_unknown=credit_unknown+? WHERE id=?",
+                    (values["ts"], cost or 0, int(cost is None), values["credential_id"]),
+                )
         if next(self._inserts) % self.PRUNE_EVERY == 0:
             self._prune_after_insert(values["ts"])
 

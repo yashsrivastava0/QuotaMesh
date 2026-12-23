@@ -6,7 +6,7 @@ build-backend = "hatchling.build"
 name = "quotamesh"
 version = "0.2.0"
 license = "MIT"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
 authors = [{name = "Yash Srivastava"}]
 classifiers = [
   "Development Status :: 4 - Beta",
