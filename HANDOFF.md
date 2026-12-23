@@ -1,5 +1,21 @@
 # Handoff: QuotaMesh key manager rebuild
 
+> **Status, 23 December 2026 (later the same day, on macOS): section 4 is finished.** The rest of this file is
+> as it was written before that work, so sections 4, 7 and 12 are history. `AGENTS.md`, `README.md` and `docs/` now
+> describe the key manager.
+>
+> **Checked:** 453 tests and ruff on Python 3.11 and 3.12, the JavaScript check, the built wheel with
+> `release_smoke.py`, `browser_smoke.py`, `integration_smoke.py` (official SDKs), `record_demo.py`, the testing-guide
+> PDF, both examples in a connected project against a stand-in, the demo in Google Chrome, and an upgrade of the
+> version 5 test database. With a real Gemini key: both Gemini live tests, and a scan and check of this folder.
+>
+> **Not checked:**
+> - The changed CI workflow has never run on GitHub, because CI runs only for `main` or a pull request.
+> - OpenAI and Claude were not contacted for real. Claude's empty and recharged states rest on stand-ins.
+> - Nothing was re-run on Windows, including "Start with Windows".
+> - The upgrade of the real database is still to happen, on the first computer. Copy its data folder first.
+> - Version 0.3.0 is not published to PyPI.
+
 **Written:** 23 December 2026
 **Branch:** `chore/combine-branches` (the user asked for this branch, not `main`; `main` has none of this work)
 **Why this file exists:** the user stopped the work on one computer and continues it in Claude Code on

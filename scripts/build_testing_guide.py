@@ -39,6 +39,7 @@ def main():
     styles["Heading2"].fontSize = 15
     styles["Heading2"].leading = 19
     styles["Heading2"].spaceBefore = 14
+    styles["Heading2"].keepWithNext = 1
     styles["Heading2"].textColor = colors.HexColor("#15293b")
     styles.add(
         ParagraphStyle(
@@ -48,8 +49,8 @@ def main():
             leading=10,
             backColor=colors.HexColor("#eef2f4"),
             borderPadding=8,
-            spaceBefore=5,
-            spaceAfter=10,
+            spaceBefore=11,
+            spaceAfter=13,
         )
     )
     styles.add(
