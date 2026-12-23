@@ -27,6 +27,7 @@ from quotamesh.envfile import EnvFileError, is_placeholder, parse_env, provider_
 from quotamesh.lifecycle import process_lock
 from quotamesh.security import mint_bootstrap_token
 from quotamesh.store import Store
+from quotamesh.vault import MIN_PASSPHRASE, VaultError
 from quotamesh.wallet import snapshot
 
 app = typer.Typer(no_args_is_help=True, help="Your local AI API capacity gateway")
@@ -177,6 +178,9 @@ def start(
         raise typer.Exit(1) from None
     try:
         server = create_app()
+    except VaultError as exc:
+        console.print(str(exc), markup=False)
+        raise typer.Exit(1) from None
     except (OSError, sqlite3.Error, RuntimeError):
         console.print(
             "Cannot open local storage. Check its permissions and supported schema version.",
@@ -228,6 +232,61 @@ def open_dashboard(
 def key(data_dir: Path | None = None) -> None:
     """Show the local gateway key for your own SDK configuration."""
     print(Store(data_dir or data_directory()).gateway_key())
+
+
+def open_store() -> Store:
+    try:
+        return Store(data_directory())
+    except VaultError as exc:
+        console.print(str(exc), markup=False)
+        raise typer.Exit(1) from None
+
+
+@app.command()
+def backup(file: Path) -> None:
+    """Write a passphrase-protected recovery file with every saved key."""
+    from quotamesh.recovery import export
+
+    if file.exists():
+        console.print(f"{file} already exists. Choose a new file name.", markup=False)
+        raise typer.Exit(1)
+    passphrase = typer.prompt(
+        f"Passphrase (at least {MIN_PASSPHRASE} characters)",
+        hide_input=True,
+        confirmation_prompt=True,
+    )
+    try:
+        content = export(open_store(), passphrase)
+        file.write_bytes(content)
+    except (ValueError, OSError) as exc:
+        console.print(f"Could not write the recovery file: {exc}", markup=False)
+        raise typer.Exit(1) from None
+    console.print(
+        f"Saved {file}. Keep it somewhere other than this computer. "
+        "Without its passphrase nobody can open it, including you.",
+        markup=False,
+    )
+
+
+@app.command()
+def restore(file: Path) -> None:
+    """Unlock this vault, or rebuild saved keys, from a recovery file."""
+    from quotamesh.recovery import restore as restore_file
+
+    try:
+        with process_lock(data_directory()):
+            result = restore_file(
+                data_directory(), file.read_bytes(), typer.prompt("Passphrase", hide_input=True)
+            )
+    except (VaultError, OSError) as exc:
+        console.print(f"Could not restore: {exc}", markup=False)
+        raise typer.Exit(1) from None
+    except RuntimeError:
+        console.print("Stop QuotaMesh first, then run this again.", markup=False)
+        raise typer.Exit(1) from None
+    if result["unlocked"]:
+        console.print("The vault is unlocked again.")
+    console.print(f"Added {result['added']} of {result['total']} keys from the file.", markup=False)
 
 
 @app.command()
@@ -410,7 +469,9 @@ def import_env_file(path, plans, store, yes, port):
     """Preview a .env file through the local server, choose plans, then import."""
     overrides = plan_overrides(plans)
     content = read_env_file(path)
-    preview = local_api("/api/environment/parse", port=port, method="POST", body={"content": content})
+    preview = local_api(
+        "/api/environment/parse", port=port, method="POST", body={"content": content}
+    )
     table = Table(title="Provider keys in " + path.name + " (values are never shown)")
     for column in ("Name", "Provider", "Fingerprint", "Status", "Suggested plan"):
         table.add_column(column)
@@ -484,9 +545,7 @@ def import_environment(
     ] = None,
     store: Annotated[
         str,
-        typer.Option(
-            "--store", help="value: save the keys; reference: save variable names only"
-        ),
+        typer.Option("--store", help="value: save the keys; reference: save variable names only"),
     ] = "value",
     yes: Annotated[bool, typer.Option("--yes", help="Accept suggested plans")] = False,
     port: int = typer.Option(8787, min=1, max=65535),

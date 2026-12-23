@@ -8,7 +8,6 @@ transaction rules and :meth:`Store.close` for the handle lifecycle.
 
 from __future__ import annotations
 
-import hashlib
 import itertools
 import json
 import logging
@@ -23,7 +22,17 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from quotamesh.vault import (
+    Vault,
+    VaultError,
+    keychain_enabled,
+    load_master,
+    mask,
+    save_master,
+)
+
 LOG = logging.getLogger("quotamesh")
+SCHEMA_VERSION = 6
 
 
 def utc_now() -> str:
@@ -67,35 +76,15 @@ class DuplicateCredential(ValueError):
     """A sanitized management conflict, never containing secret material."""
 
 
-def find_duplicate(conn, provider, base_url, secret, env, exclude=0):
-    """Return the ID of saved access with the same reference or effective secret, if any."""
-    effective = secret or os.environ.get(env or "")
-    for row in conn.execute(
-        "SELECT c.id,s.secret_value,s.env_name FROM credentials c JOIN secrets s "
-        "ON c.id=s.credential_id WHERE c.deleted_at IS NULL AND c.provider_id=? "
-        "AND c.base_url=? AND c.id!=?",
-        (provider, base_url, exclude),
-    ):
-        other = row["secret_value"] or os.environ.get(row["env_name"] or "")
-        if (env and env == row["env_name"]) or (effective and effective == other):
-            return row["id"]
-    return None
-
-
-def reject_duplicate(conn, provider, base_url, secret, env, exclude=0):
-    if find_duplicate(conn, provider, base_url, secret, env, exclude) is not None:
-        raise DuplicateCredential(
-            "This API access is already configured; edit the existing credential."
-        )
-
-
 class Store:
     # Retention pruning runs at startup and after every PRUNE_EVERY recorded attempts,
     # instead of two DELETE statements inside every attempt transaction.
     PRUNE_EVERY = 500
 
-    def __init__(self, data_dir: Path):
+    def __init__(self, data_dir: Path, *, keychain: bool | None = None):
         self.data_dir = data_dir
+        self._keychain = keychain_enabled() if keychain is None else keychain
+        self.vault: Vault
         self.data_dir.mkdir(parents=True, exist_ok=True)
         if os.name != "nt":
             self.data_dir.chmod(0o700)
@@ -110,6 +99,7 @@ class Store:
         self._finalizer = weakref.finalize(self, _close_all, self._registry, self._lock)
         try:
             self._migrate()
+            self._scrub()
         except BaseException:
             self.close()
             raise
@@ -217,7 +207,7 @@ class Store:
         with self.connection() as conn:
             conn.execute("PRAGMA journal_mode=WAL")
             version = conn.execute("PRAGMA user_version").fetchone()[0]
-            if version > 5:
+            if version > SCHEMA_VERSION:
                 raise RuntimeError(f"Database schema {version} is newer than this QuotaMesh build")
             if version == 0:
                 conn.executescript(
@@ -361,8 +351,210 @@ class Store:
                     PRIMARY KEY(credential_id,model,dimension)
                 )""")
                 conn.execute("PRAGMA user_version=5")
+            if version < 6:
+                # Overwrite replaced pages, so earlier plain-text keys do not linger on disk.
+                conn.execute("PRAGMA secure_delete=ON")
+                if not conn.in_transaction:
+                    conn.execute("BEGIN IMMEDIATE")
+                self._migrate_vault(conn, upgrade=version > 0)
+                conn.execute("PRAGMA user_version=6")
+            else:
+                self.vault = self._open_vault(conn)
         if os.name != "nt":
             self.path.chmod(0o600)
+
+    def _migrate_vault(self, conn: sqlite3.Connection, *, upgrade: bool) -> None:
+        """Schema v6: encrypted values, owners, projects as folders, sightings and events."""
+        for column in (
+            "kind TEXT NOT NULL DEFAULT 'ai'",
+            "owner TEXT",
+            "hint TEXT NOT NULL DEFAULT ''",
+            "digest TEXT NOT NULL DEFAULT ''",
+            "username TEXT",
+            "note TEXT",
+            "source TEXT NOT NULL DEFAULT 'manual'",
+            "credit_used_usd REAL NOT NULL DEFAULT 0",
+            "credit_unknown INTEGER NOT NULL DEFAULT 0",
+            "credit_set_at TEXT",
+            "balance_json TEXT",
+            "checked_at TEXT",
+            "next_check_at TEXT",
+            "last_used_at TEXT",
+        ):
+            conn.execute("ALTER TABLE credentials ADD COLUMN " + column)
+        for column in (
+            "path TEXT",
+            "owner TEXT",
+            "token TEXT",
+            "token_digest TEXT",
+            "connected_at TEXT",
+            "last_request_at TEXT",
+        ):
+            conn.execute("ALTER TABLE project_profiles ADD COLUMN " + column)
+        for statement in (
+            "CREATE INDEX credentials_digest ON credentials(digest)",
+            "CREATE UNIQUE INDEX projects_path ON project_profiles(path) WHERE path IS NOT NULL",
+            """CREATE UNIQUE INDEX projects_token ON project_profiles(token_digest)
+                WHERE token_digest IS NOT NULL""",
+            """CREATE TABLE folders (
+                id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, added_at TEXT NOT NULL,
+                scanned_at TEXT, files INTEGER NOT NULL DEFAULT 0, problem TEXT
+            )""",
+            """CREATE TABLE sightings (
+                id INTEGER PRIMARY KEY,
+                credential_id INTEGER NOT NULL REFERENCES credentials(id) ON DELETE CASCADE,
+                project_id INTEGER NOT NULL REFERENCES project_profiles(id) ON DELETE CASCADE,
+                file TEXT NOT NULL, line INTEGER NOT NULL, name TEXT NOT NULL,
+                commented INTEGER NOT NULL DEFAULT 0, seen_at TEXT NOT NULL, gone_at TEXT,
+                UNIQUE(credential_id, file, name)
+            )""",
+            "CREATE INDEX sightings_project ON sightings(project_id)",
+            "CREATE INDEX sightings_file ON sightings(file)",
+            """CREATE TABLE connections (
+                id INTEGER PRIMARY KEY,
+                project_id INTEGER NOT NULL REFERENCES project_profiles(id) ON DELETE CASCADE,
+                service TEXT NOT NULL, file TEXT NOT NULL, edits TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )""",
+            """CREATE TABLE events (
+                id INTEGER PRIMARY KEY, ts TEXT NOT NULL, kind TEXT NOT NULL,
+                credential_id INTEGER, project_id INTEGER, detail TEXT NOT NULL DEFAULT ''
+            )""",
+        ):
+            conn.execute(statement)
+
+        self.vault = self._create_vault(conn)
+        rows = conn.execute(
+            "SELECT c.id,c.fingerprint,s.secret_value,s.env_name FROM credentials c "
+            "JOIN secrets s ON s.credential_id=c.id"
+        ).fetchall()
+        for row in rows:
+            secret = row["secret_value"]
+            values = self._identity(secret, row["env_name"])
+            if secret is not None:
+                sealed = self.vault.seal(secret, f"credential:{row['id']}")
+                if self.vault.open(sealed, f"credential:{row['id']}") != secret:
+                    raise VaultError("Encrypting a saved key could not be verified.")
+                conn.execute(
+                    "UPDATE secrets SET secret_value=? WHERE credential_id=?", (sealed, row["id"])
+                )
+            conn.execute(
+                "UPDATE credentials SET " + ",".join(k + "=?" for k in values) + " WHERE id=?",
+                [*values.values(), row["id"]],
+            )
+            for table in ("credential_checks", "rate_observations"):
+                conn.execute(
+                    f"UPDATE {table} SET revision=? WHERE credential_id=? AND revision=?",
+                    (values["fingerprint"], row["id"], row["fingerprint"]),
+                )
+        if upgrade and rows:
+            self._set(conn, "scrub_pending", "1")
+
+    @staticmethod
+    def _set(conn: sqlite3.Connection, key: str, value: str | None) -> None:
+        if value is None:
+            conn.execute("DELETE FROM settings WHERE key=?", (key,))
+        else:
+            conn.execute("INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)", (key, value))
+
+    def setting(self, key: str, default: str | None = None) -> str | None:
+        with self.connection() as conn:
+            row = conn.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+            return row[0] if row else default
+
+    def set_setting(self, key: str, value: str | None) -> None:
+        with self.connection() as conn:
+            self._set(conn, key, value)
+
+    def _create_vault(self, conn: sqlite3.Connection) -> Vault:
+        vault_id, master = secrets.token_hex(8), secrets.token_bytes(32)
+        location = save_master(self.data_dir, vault_id, master, keychain=self._keychain)
+        vault = Vault(master)
+        self._set(conn, "vault_id", vault_id)
+        self._set(conn, "vault_location", location)
+        self._set(conn, "vault_check", vault.seal(vault_id, "vault"))
+        return vault
+
+    def _open_vault(self, conn: sqlite3.Connection) -> Vault:
+        saved = dict(conn.execute("SELECT key,value FROM settings WHERE key LIKE 'vault_%'"))
+        vault = Vault(load_master(self.data_dir, saved["vault_id"], saved["vault_location"]))
+        vault.open(saved["vault_check"], "vault")  # Proves this is the key that sealed the rows.
+        return vault
+
+    def _scrub(self) -> None:
+        """Rebuild the file once after the upgrade, so no plain-text key remains in free pages."""
+        if self.setting("scrub_pending") is None:
+            return
+        conn = self._thread_connection().conn
+        try:
+            conn.execute("VACUUM")
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        except sqlite3.Error:
+            LOG.warning("Could not compact the upgraded database yet; it is retried next start")
+            return
+        self.set_setting("scrub_pending", None)
+
+    def _identity(self, secret: str | None, env: str | None) -> dict[str, str]:
+        """Columns that recognise one value again without revealing it."""
+        if secret is None:
+            digest = self.vault.digest("env:" + (env or ""))
+            return {"digest": "", "fingerprint": digest[:12], "hint": "$" + (env or "")}
+        digest = self.vault.digest(secret)
+        return {"digest": digest, "fingerprint": digest[:12], "hint": mask(secret)}
+
+    def _save_secret(self, conn, identifier, secret, env) -> None:
+        sealed = None if secret is None else self.vault.seal(secret, f"credential:{identifier}")
+        conn.execute(
+            "INSERT INTO secrets(credential_id,secret_value,env_name) VALUES(?,?,?) "
+            "ON CONFLICT(credential_id) DO UPDATE SET "
+            "secret_value=excluded.secret_value,env_name=excluded.env_name",
+            (identifier, sealed, env),
+        )
+
+    def _opened(self, row: sqlite3.Row, identifier: str = "id") -> dict[str, Any]:
+        """A credential row joined with its secret, decrypted for immediate use."""
+        values = dict(row)
+        if values["secret_value"] is not None:
+            values["secret_value"] = self.vault.open(
+                values["secret_value"], f"credential:{values[identifier]}"
+            )
+        return values
+
+    def reveal(self, identifier: int) -> str | None:
+        """The current value of one key, or None when it is gone."""
+        with self.connection() as conn:
+            row = conn.execute(
+                "SELECT s.* FROM secrets s JOIN credentials c ON c.id=s.credential_id "
+                "WHERE c.id=? AND c.deleted_at IS NULL",
+                (identifier,),
+            ).fetchone()
+        if not row:
+            return None
+        opened = self._opened(row, "credential_id")
+        return opened["secret_value"] or os.environ.get(opened["env_name"] or "") or None
+
+    def _find_duplicate(self, conn, provider, base_url, secret, env, exclude=0):
+        """ID of saved access with the same reference or effective secret, if any."""
+        effective = secret or os.environ.get(env or "")
+        digest = self.vault.digest(effective) if effective else None
+        for row in conn.execute(
+            "SELECT c.id,c.digest,s.env_name FROM credentials c JOIN secrets s "
+            "ON c.id=s.credential_id WHERE c.deleted_at IS NULL AND c.provider_id=? "
+            "AND c.base_url=? AND c.id!=?",
+            (provider, base_url, exclude),
+        ):
+            other = os.environ.get(row["env_name"] or "")
+            if env and env == row["env_name"]:
+                return row["id"]
+            if digest and digest == (row["digest"] or (self.vault.digest(other) if other else "")):
+                return row["id"]
+        return None
+
+    def _reject_duplicate(self, conn, provider, base_url, secret, env, exclude=0):
+        if self._find_duplicate(conn, provider, base_url, secret, env, exclude) is not None:
+            raise DuplicateCredential(
+                "This API access is already configured; edit the existing credential."
+            )
 
     def gateway_key(self) -> str:
         path = self.data_dir / "gateway-key"
@@ -395,7 +587,7 @@ class Store:
         output_price: float | None = None,
     ) -> None:
         now = utc_now()
-        fingerprint = hashlib.sha256((secret_value or env_name or "").encode()).hexdigest()[:12]
+        identity = self._identity(secret_value, env_name)
         with self.connection() as conn:
             if conn.execute(
                 "SELECT 1 FROM profile_targets WHERE credential_id=1 AND profile_id!=1"
@@ -419,16 +611,20 @@ class Store:
                      label=excluded.label,plan_type=excluded.plan_type,base_url=excluded.base_url,
                      fingerprint=excluded.fingerprint,status='ACTIVE',status_reason=NULL,
                      enabled=1,updated_at=excluded.updated_at""",
-                (provider_id, label, plan_type, base_url, fingerprint, now, now),
+                (provider_id, label, plan_type, base_url, identity["fingerprint"], now, now),
             )
             conn.execute(
-                "UPDATE credentials SET quota_group=?,trial_expires_at=?,priority=? WHERE id=1",
-                (quota_group, trial_expires_at, priority),
+                "UPDATE credentials SET quota_group=?,trial_expires_at=?,priority=?,digest=?,hint=? "
+                "WHERE id=1",
+                (
+                    quota_group,
+                    trial_expires_at,
+                    priority,
+                    identity["digest"],
+                    identity["hint"],
+                ),
             )
-            conn.execute(
-                "INSERT INTO secrets (credential_id, secret_value, env_name) VALUES (1, ?, ?)",
-                (secret_value, env_name),
-            )
+            self._save_secret(conn, 1, secret_value, env_name)
             conn.execute(
                 """INSERT INTO project_profiles (id, name, slug, allow_paid) VALUES (1,'Default','default',?)
                    ON CONFLICT(id) DO UPDATE SET allow_paid=excluded.allow_paid""",
@@ -468,7 +664,7 @@ class Store:
                    JOIN project_profiles p ON p.id=t.profile_id
                    WHERE c.id=1 AND c.deleted_at IS NULL AND p.slug='default'"""
             ).fetchone()
-            return dict(row) if row else None
+            return self._opened(row) if row else None
 
     def record_attempt(self, **values: Any) -> None:
         values.setdefault("ttfb_ms", None)
@@ -583,7 +779,7 @@ class Store:
                 )
             ]
             credentials = [
-                dict(r)
+                self._opened(r)
                 for r in conn.execute(
                     "SELECT c.*,s.secret_value,s.env_name FROM credentials c "
                     "JOIN secrets s ON c.id=s.credential_id WHERE c.deleted_at IS NULL"
@@ -636,23 +832,23 @@ class Store:
         values.update(
             created_at=now,
             updated_at=now,
-            fingerprint=hashlib.sha256((secret or env).encode()).hexdigest()[:12],
+            **(self._identity(secret, env) | {k: values[k] for k in ("hint",) if k in values}),
         )
         with self.connection() as conn:
             self._begin_immediate(conn)
-            reject_duplicate(conn, values["provider_id"], values["base_url"], secret, env)
+            self._reject_duplicate(conn, values["provider_id"], values["base_url"], secret, env)
             cursor = conn.execute(
                 f"INSERT INTO credentials ({','.join(values)}) VALUES ({','.join('?' for _ in values)})",
                 list(values.values()),
             )
             identifier = cursor.lastrowid
-            conn.execute("INSERT INTO secrets VALUES (?,?,?)", (identifier, secret, env))
+            self._save_secret(conn, identifier, secret, env)
             return identifier
 
     def configured_secret(self, provider_id, base_url, secret):
         """ID of saved access whose effective secret equals ``secret`` (never returns it)."""
         with self.connection() as conn:
-            return find_duplicate(conn, provider_id, base_url, secret, None)
+            return self._find_duplicate(conn, provider_id, base_url, secret, None)
 
     def save_policy(self, policy, targets, slug="default"):
         self.save_profile(slug, policy, targets)
@@ -888,10 +1084,13 @@ class Store:
             values = dict(values)
             secret = values.pop("secret_value", None)
             env = values.pop("env_name", None)
-            existing_secret = conn.execute(
-                "SELECT * FROM secrets WHERE credential_id=?", (identifier,)
-            ).fetchone()
-            reject_duplicate(
+            existing_secret = self._opened(
+                conn.execute(
+                    "SELECT * FROM secrets WHERE credential_id=?", (identifier,)
+                ).fetchone(),
+                "credential_id",
+            )
+            self._reject_duplicate(
                 conn,
                 values.get("provider_id", row["provider_id"]),
                 values.get("base_url", row["base_url"]),
@@ -909,14 +1108,14 @@ class Store:
             ):
                 raise ValueError("Change pinned profile targets before changing this provider")
             if secret or env:
-                conn.execute(
-                    "UPDATE secrets SET secret_value=?,env_name=? WHERE credential_id=?",
-                    (secret, env, identifier),
-                )
+                self._save_secret(conn, identifier, secret, env)
                 values.update(
-                    fingerprint=hashlib.sha256((secret or env).encode()).hexdigest()[:12],
+                    **self._identity(secret, env),
                     status="ACTIVE",
                     status_reason=None,
+                    checked_at=None,
+                    next_check_at=None,
+                    balance_json=None,
                 )
             values["updated_at"] = utc_now()
             if (

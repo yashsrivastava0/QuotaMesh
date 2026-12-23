@@ -533,7 +533,7 @@ async def test_stream_cancel_closes_upstream_without_backup(tmp_path):
 def test_v1_database_migrates_without_erasing_connection_history_or_paid_uncertainty(tmp_path):
     from pathlib import Path
 
-    from quotamesh.store import Store
+    from quotamesh.store import SCHEMA_VERSION, Store
 
     with sqlite3.connect(tmp_path / "quotamesh.db") as conn:
         conn.executescript((Path(__file__).parent / "fixtures/schema_v1.sql").read_text())
@@ -556,7 +556,7 @@ def test_v1_database_migrates_without_erasing_connection_history_or_paid_uncerta
     assert store.routing_snapshot(datetime.now(UTC))[4]["unknown"]
     Store(tmp_path)  # Reopening must not backfill the same history twice.
     with store.connection() as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
         assert conn.execute("SELECT unknown_cost FROM daily_usage").fetchone()[0] == 1
 
 

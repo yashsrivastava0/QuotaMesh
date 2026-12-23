@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import ipaddress
+import os
 import socket
 from asyncio.proactor_events import BaseProactorEventLoop
 from asyncio.selector_events import BaseSelectorEventLoop
 
 import pytest
+
+# Tests keep the vault key beside their temporary database, never in the real OS keychain.
+os.environ["QUOTAMESH_KEYCHAIN"] = "off"
 
 LOCAL_NAMES = {"", "localhost", "testserver"}
 

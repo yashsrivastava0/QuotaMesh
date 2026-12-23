@@ -10,7 +10,7 @@ import pytest
 from test_phase_two import Events, call, setup
 
 from quotamesh.app import create_app
-from quotamesh.store import Store
+from quotamesh.store import SCHEMA_VERSION, Store
 from quotamesh.usage import summarize
 
 TARGET = {"provider_id": "custom", "model": "model", "input_price": 1, "output_price": 1}
@@ -53,7 +53,7 @@ def test_v2_upgrade_backfills_once_without_resetting_pruned_paid_spend(tmp_path)
     assert store.activity()["requests"][0]["attempts"][0]["credential_label"] == "Legacy paid"
     assert summarize(Store(tmp_path).usage_rows()) == totals
     with store.connection() as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
         assert (
             "retained history"
             in conn.execute("SELECT value FROM settings WHERE key='usage_coverage'").fetchone()[0]

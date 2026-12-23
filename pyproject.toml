@@ -23,9 +23,13 @@ description = "Local AI API capacity gateway"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+  # Encrypts saved secrets (AES-GCM); the standard library has no authenticated cipher.
+  "cryptography>=43",
   "fastapi>=0.115,<1",
   "httpx>=0.27,<1",
   "jinja2>=3.1,<4",
+  # Keeps the vault's master key in the operating system's own credential store.
+  "keyring>=25,<26",
   "python-multipart>=0.0.18,<1",
   "typer>=0.15,<1",
   "rich>=13.9,<15",

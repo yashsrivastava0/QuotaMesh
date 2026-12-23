@@ -2,6 +2,7 @@
 
 import sqlite3
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import httpx
 import pytest
@@ -12,7 +13,7 @@ from quotamesh.app import create_app
 from quotamesh.cli import app as cli
 from quotamesh.lifecycle import process_lock
 from quotamesh.observations import rate_observations
-from quotamesh.store import Store
+from quotamesh.store import SCHEMA_VERSION, Store
 
 
 async def test_initial_setup_is_authorized_atomic_and_paid_safe(tmp_path):
@@ -88,7 +89,7 @@ async def test_legacy_aliases_cannot_retry_or_bypass_cooldown(tmp_path):
 
     app, client, auth = await setup(tmp_path, upstream)
     with app.state.store.connection() as conn:
-        conn.execute("UPDATE secrets SET secret_value='fake-1' WHERE credential_id=2")
+        app.state.store._save_secret(conn, 2, "fake-1", None)
     async with client:
         assert (await call(client, auth)).status_code == 429
         await call(client, auth)
@@ -139,8 +140,9 @@ async def test_passive_rates_and_timing_are_durable_and_rotation_guarded(tmp_pat
 
 
 def test_v4_migration_preserves_spend_and_rolls_back_conflicts(tmp_path):
-    store = Store(tmp_path)
-    with store.connection() as conn:
+    path = tmp_path / "quotamesh.db"
+    with sqlite3.connect(path) as conn:
+        conn.executescript((Path(__file__).parent / "fixtures/schema_v5.sql").read_text())
         conn.execute("DROP TABLE rate_observations")
         conn.execute("ALTER TABLE attempts DROP COLUMN ttfb_ms")
         conn.execute("ALTER TABLE usage_rollups DROP COLUMN last_ttfb_ms")
@@ -148,14 +150,14 @@ def test_v4_migration_preserves_spend_and_rolls_back_conflicts(tmp_path):
         conn.execute("INSERT INTO daily_usage VALUES('2026-10-07',1,12.34,1)")
     migrated = Store(tmp_path)
     with migrated.connection() as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
         assert conn.execute("SELECT cost_usd FROM daily_usage").fetchone()[0] == 12.34
         conn.execute("ALTER TABLE attempts DROP COLUMN ttfb_ms")
         conn.execute("ALTER TABLE usage_rollups DROP COLUMN last_ttfb_ms")
         conn.execute("PRAGMA user_version=4")
     with pytest.raises(sqlite3.OperationalError):
         Store(tmp_path)
-    with sqlite3.connect(store.path) as conn:
+    with sqlite3.connect(path) as conn:
         assert conn.execute("PRAGMA user_version").fetchone()[0] == 4
         assert "ttfb_ms" not in {r[1] for r in conn.execute("PRAGMA table_info(attempts)")}
 

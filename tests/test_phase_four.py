@@ -4,6 +4,7 @@ import asyncio
 import json
 import sqlite3
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import httpx
 import pytest
@@ -14,7 +15,7 @@ from quotamesh.activity import ActivityFeed
 from quotamesh.app import create_app
 from quotamesh.cli import app as cli
 from quotamesh.connect import integration_snippets
-from quotamesh.store import Store
+from quotamesh.store import SCHEMA_VERSION, Store
 
 
 async def check(client, auth, **values):
@@ -367,8 +368,9 @@ def test_feed_limits_overflow_and_metadata_only():
 
 
 def test_v3_migration_preserves_rollups_and_rolls_back_on_failure(tmp_path):
-    store = Store(tmp_path)
-    with store.connection() as conn:
+    path = tmp_path / "quotamesh.db"
+    with sqlite3.connect(path) as conn:
+        conn.executescript((Path(__file__).parent / "fixtures/schema_v5.sql").read_text())
         conn.execute("DROP TABLE credential_checks")
         conn.execute("DROP TABLE rate_observations")
         conn.execute("ALTER TABLE attempts DROP COLUMN ttfb_ms")
@@ -377,12 +379,12 @@ def test_v3_migration_preserves_rollups_and_rolls_back_on_failure(tmp_path):
         conn.execute("INSERT INTO daily_usage VALUES('2026-10-07',99,12.34,1)")
     store = Store(tmp_path)
     with store.connection() as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
         assert conn.execute("SELECT cost_usd FROM daily_usage").fetchone()[0] == 12.34
         conn.execute("PRAGMA user_version=3")  # Existing conflicting table makes migration fail.
     with pytest.raises(sqlite3.OperationalError):
         Store(tmp_path)
-    with sqlite3.connect(store.path) as conn:
+    with sqlite3.connect(path) as conn:
         assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
         assert conn.execute("SELECT cost_usd FROM daily_usage").fetchone()[0] == 12.34
 
