@@ -8,7 +8,8 @@ another device with another account. Nothing outside this repository came along,
 **State in one line:** the new product is built, tested and committed (steps 1 to 5 of 6, and the code
 part of step 6). What is left is the opt-in live tests, CI, the examples, all documentation and the final checks.
 
-Read this file first, then [the approved plan](docs/key-manager-plan.md). **`AGENTS.md`, `README.md`,
+Read this file first, then [the approved plan](docs/key-manager-plan.md). Section 4 is the to-do list, section 9 explains the exact
+behaviour, and section 12 has the message to start the next session with. **`AGENTS.md`, `README.md`,
 `ROADMAP.md` and most of `docs/` still describe the old product**; see "Old rules that changed" below.
 
 ---
@@ -145,6 +146,8 @@ create. Turn the two apps into ordinary SDK apps that load a `.env` and know not
 
 ### 4.4 Documentation
 
+Section 11 says what each one should contain.
+
 - `README.md`: rewrite for the new flow, commands, data and privacy, limits (section 6).
 - `AGENTS.md`: project map, changed rules, commands. It currently has only a pointer to this file at the top.
 - `ROADMAP.md`, `docs/architecture.md`, `docs/frontend-experience.md`, `docs/user-stories.md`,
@@ -152,7 +155,7 @@ create. Turn the two apps into ordinary SDK apps that load a `.env` and know not
 - `docs/live-provider-notes.md`: mentions the removed registry flags `token_param` and `model_list_prefix`.
 - `docs/live-readiness-contracts.md`, `docs/release-evidence.md`, `docs/phase-*-plan.md`: history. A note at the
   top that they describe version 0.2 is enough.
-- `.env.example` mentions `quotamesh import-env`, which is gone. Check `CONTRIBUTING.md` too.
+- `.env.example` mentions `quotamesh import-env` and `CONTRIBUTING.md` mentions `quotamesh fake-upstream`. Both are gone.
 - `scripts/build_testing_guide.py` still prints "0.1.0" in its title and file name.
 
 ### 4.5 Package details (`pyproject.toml`)
@@ -184,11 +187,11 @@ create. Turn the two apps into ordinary SDK apps that load a `.env` and know not
 
 | Check | Result |
 | --- | --- |
-| `pytest -q` | 449 passed in 23 files |
+| `pytest -q` | 449 passed in 23 files, also from a fresh clone of this branch |
 | `ruff check .` | Clean |
 | `scripts/check_javascript.py` | 7 files passed |
-| `scripts/browser_smoke.py` | Passed, no console problems. Run before the `note_switch` fix |
-| `scripts/release_smoke.py` (development install) | Passed. Run before the `note_switch` fix |
+| `scripts/browser_smoke.py` | Passed after all fixes (78 s), no console problems. One earlier run timed out on a click in the demo part while the laptop paused and was short of memory; alone it passed |
+| `scripts/release_smoke.py` (development install) | Passed after all fixes |
 | `scripts/integration_smoke.py` | Passed after all fixes: 9 kinds of call, switching, usage and Undo |
 | `scripts/bench_gateway.py` (300 requests, 20 at once, busy laptop) | Plain 156 requests/s, streamed 62/s. With 9,000 old rows: 109/s and 74/s |
 | Live check of the repository's Gemini key (step 4) | Found, "working" |
@@ -214,7 +217,9 @@ Claude's empty and recharged states were proven only with stand-in services, bec
 8. Files and batches belong to one account's key. Realtime WebSockets are not forwarded.
 9. Apps using pydantic-settings with `extra=forbid` may reject the added address line.
 10. Undo keeps the project token valid, so programs that are still running keep working. A browser stays signed in for 180 days.
-11. Old `qm/<name>` routes keep their saved rules but can no longer be edited. Deleting a key removes it from them.
+11. OpenRouter, Groq, Mistral, DeepSeek, Moonshot, NVIDIA NIM, xAI and Cerebras can be connected only when the file already has an
+    address line for them.
+12. Old `qm/<name>` routes keep their saved rules but can no longer be edited. Deleting a key removes it from them.
 
 ---
 
@@ -284,7 +289,201 @@ The Python SDKs read `OPENAI_BASE_URL`, `ANTHROPIC_BASE_URL` and `GOOGLE_GEMINI_
 
 ---
 
-## 9. First message for the next session
+## 9. How it behaves exactly
 
-> Read HANDOFF.md and docs/key-manager-plan.md on the branch chore/combine-branches, then continue with
-> section 4, "What is pending", from 4.1 to 4.7. Stay on this branch.
+Read from the code on 23 December 2026. When this and the code differ, the code is right.
+
+### Finding keys (`scan.py`, `recognize.py`)
+
+- Reads `.env`, `.env.*`, `*.env`, `.envrc`, `.dev.vars`, `.streamlit/secrets.toml` and JSON files named like service accounts.
+- Skips templates (`.env.example` and similar), links, `node_modules`, `.git`, virtual environments and build folders. Goes 10 levels deep.
+- Order of recognition: the value's own pattern, the variable name, a neighbouring address such as `LLM_BASE_URL`,
+  then general words such as SECRET or PASSWORD. Ordinary settings like `PORT` are ignored. Placeholders are ignored.
+- An address found in a file only helps to name the service. A key is **never sent** to an address from a scanned file.
+- Sign-in tokens of a Claude subscription (`sk-ant-oat…`, `ort`, `sid`) are ignored on purpose, because Anthropic does not allow
+  other tools to collect them.
+- The same value in several files is one key with several places. A key that disappears from a file is marked, not deleted.
+- Known files are looked at every 10 seconds, folders are scanned again every 10 minutes.
+
+### Checking keys (`check.py`, `monitor.py`)
+
+- 18 services have a check: Claude, OpenAI, Gemini, OpenRouter, Groq, Mistral, DeepSeek, Moonshot, Hugging Face, Replicate,
+  ElevenLabs, Tavily, SerpApi, Firecrawl, AWS, SendGrid, Resend, GitHub.
+- 8 report a real balance: OpenRouter, DeepSeek, Moonshot, ElevenLabs, Tavily, SerpApi, Firecrawl, SendGrid.
+- Only Claude and OpenAI need the paid one-token request. It is sent for new keys, for keys that are not working, and
+  when the user presses Check. The daily look at a working key is free. The setting `paid_checks` turns it off.
+
+| State | Shown as | Next check |
+| --- | --- | --- |
+| `working` | Working | 24 hours, or 6 hours if the service reports a balance |
+| `no_credit` | No credit | 30 minutes |
+| `limited` | Rate limited | 30 minutes |
+| `rejected`, `blocked` | Rejected, Blocked (wrong location) | 24 hours |
+| (unclear reply) | Nothing changes | 15 minutes |
+| `unchecked`, `off`, `stored` | Not checked, Turned off, Saved (passwords) | None |
+
+### Switching keys (`routes/proxy.py`)
+
+- The project's token is accepted as `Authorization: Bearer`, `x-api-key`, `x-goog-api-key`, `api-key` or `?key=`.
+- Order: the project's own keys, then other keys of the same owner. Never another owner's, and never any without an owner.
+- The next key is tried only for key problems: rejected, no credit, wrong location, rate limit, daily quota, no access
+  to the model. A bad request goes back as it is. An unreachable service gives 502 without trying other keys.
+- It switches only before any part of the answer was passed on. For streams the first event is read first.
+- A key known to be blocked is tried again at most once a minute, two per request, so a recharge is noticed by the next
+  call. A project's only key is always tried.
+- Rate limits are remembered per key and model.
+- When nothing works, the error has the shape the service's own SDK expects: 429 with `retry-after`, 402 (no credit or
+  spending limit) or 401. The reply header `x-quotamesh-key` names the key that answered.
+- Home reports a switch only when it lasts (empty, rejected, blocked, daily quota), not for a short rate limit.
+
+### Connecting (`wiring.py`, `envwrite.py`)
+
+- Every change is planned and shown first. Applying it needs the version of the shown plan, so a file that changed in
+  between is never edited blindly. All files are written, or none.
+- Undo restores the saved lines, newest change first. Lines the user changed by hand are left alone and named.
+- Connect refuses until a recovery file exists that contains the keys, because the real key then exists only in the vault.
+- **Only Claude, OpenAI and Gemini have a standard address variable.** OpenRouter, Groq, Mistral, DeepSeek, Moonshot, NVIDIA NIM, xAI and
+  Cerebras can be connected only if the file already has an address line for them.
+- Left alone, with the reason shown: files for deployed versions (`.env.production` and similar), variables that end up in
+  the browser (`VITE_…`, `NEXT_PUBLIC_…`), files other than `.env`, and Gemini packages without an address setting.
+
+### Storage (`store.py`, schema version 6)
+
+- `credentials` (every kind of secret; state, owner, credit), `secrets` (encrypted value or variable name), `project_profiles` (projects and old
+  routes in one table; path, owner, token), `folders`, `sightings` (key, project, file, line, variable), `connections` (encrypted
+  original lines for Undo), `events`, `attempts` (one row per upstream call, no content), `usage_rollups` and
+  `daily_usage` (totals), `quota_state` (rate limits), `settings`.
+- `profile_targets` belongs to old routes. `credential_checks` and `rate_observations` are written by nobody now and kept only for old databases.
+- Older databases upgrade in one step when the program starts. Plain-text keys are encrypted, checked, then overwritten on disk.
+- Data folder: `%LOCALAPPDATA%\QuotaMesh` on Windows, `~/.local/share/quotamesh` elsewhere, or `QUOTAMESH_DATA_DIR`.
+
+### Dashboard API
+
+All on `127.0.0.1`, with the browser session or the local key (`quotamesh key`) as bearer token.
+
+| Address | Purpose |
+| --- | --- |
+| `GET /api/state`, `GET /events` | Everything the pages show; a signal when something changed |
+| `POST /api/folders`, `DELETE /api/folders/{id}`, `POST /api/scan`, `GET /api/browse` | Folders and scanning |
+| `POST /api/keys`, `POST /api/secrets`, `PATCH` and `DELETE /api/keys/{id}` | Paste keys, save a password, change, remove |
+| `POST /api/keys/{id}/check`, `POST /api/check` | Check one or all |
+| `POST /api/keys/{id}/reveal`, `POST /api/recovery` | Browser session only |
+| `GET` and `POST /api/keys/{id}/replace` | Show, then write another key |
+| `PATCH /api/projects/{id}`, `POST /api/projects/owner` | Owner and spending limits |
+| `GET` and `POST /api/projects/{id}/connect`, `POST /api/projects/{id}/disconnect` | Show, connect, undo |
+| `POST /api/settings`, `POST /api/session/link` | Settings; one-time link for `quotamesh open` |
+
+### Old `qm/<name>` routes
+
+- `POST /v1/chat/completions` and `GET /v1/models` still work with the saved routes and limits.
+- Old routes without a fixed key use only keys that were added by hand or restored, never scanned ones. Adding a folder
+  therefore cannot change what an old app spends.
+- If a paid call could not be recorded, paid use pauses. After a restart the amount counts as unknown for that day, so only
+  routes with a spending limit wait.
+
+---
+
+## 10. Recipe: a connected project in a test or script
+
+No real service is contacted: `MockTransport` answers every request. This example was run before it was written down here.
+
+```python
+import asyncio, os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+os.environ["QUOTAMESH_KEYCHAIN"] = "off"  # before the first vault opens
+
+import httpx
+from quotamesh import wiring
+from quotamesh.app import create_app
+from quotamesh.demo import made_up
+from quotamesh.scan import read_pasted
+from quotamesh.store import utc_now
+
+empty, funded = (made_up("sk-ant-" + "api03-", 93) + "AA" for _ in range(2))
+NO_CREDIT = {"error": {"type": "invalid_request_error", "message": "credit balance is too low"}}
+
+
+def service(request):
+    if request.headers["x-api-key"] == empty:
+        return httpx.Response(400, json=NO_CREDIT)
+    return httpx.Response(200, json={"usage": {"input_tokens": 10, "output_tokens": 5}})
+
+
+async def main(root):
+    env = root / "work/shop/.env"
+    env.parent.mkdir(parents=True)
+    env.write_text(f"ANTHROPIC_API_KEY={empty}\n")
+    app = create_app(root / "data", httpx.MockTransport(service), allow_test_host=True)
+    library, site = app.state.library, "http://testserver"
+    library.scan_folder(library.add_folder(str(root / "work"))["id"])
+    project = library.projects()[0]["id"]
+    library.update_project(project, {"owner": "Company"})
+    library.add_pasted(read_pasted(funded), "Company")
+    library.store.set_setting("recovery_saved_at", utc_now())
+    plan = wiring.plan_connect(library, project, site)
+    wiring.connect(library, project, site, plan.version(library))
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=site) as client:
+        reply = await client.post(
+            "/px/anthropic/v1/messages",
+            headers={"x-api-key": library.project_token(project)},
+            json={"model": "claude-haiku-4-5", "max_tokens": 9, "messages": []},
+        )
+    print(reply.status_code, reply.headers["x-quotamesh-key"])
+    print(sorted(key["state"] for key in library.all_keys()))
+    print([event["kind"] for event in library.events()])
+    wiring.disconnect(library, project)
+    print(env.read_text() == f"ANTHROPIC_API_KEY={empty}\n")
+    app.state.store.close()
+
+
+with TemporaryDirectory(ignore_cleanup_errors=True) as directory:
+    asyncio.run(main(Path(directory).resolve()))
+```
+
+It prints:
+
+```text
+200 Claude (2)
+['no_credit', 'working']
+['switched', 'empty', 'connected', 'added', 'scanned']
+True
+```
+
+For a real server on a port, copy `serve()` from `scripts/browser_smoke.py`. For ready-made sample projects use
+`write_projects()` and `StandIns` from `demo.py`. In tests, `fake()` in `tests/test_recognize.py` makes keys, and
+`tests/test_proxy.py` has fixtures for a project with a stand-in service.
+
+---
+
+## 11. What each remaining document should say
+
+Write for someone who has never seen QuotaMesh, in short plain sentences. The user wants it simple.
+
+- **`README.md`**: what it does in four lines; install and `quotamesh start`; the four steps of section 2 with a screenshot
+  from `browser_smoke.py`; `quotamesh demo`; what Connect changes in a file, and Undo; how switching and owners work; which services
+  are checked and which report a balance; commands; data and privacy (encryption, recovery file, what is sent where, one-token
+  checks); limits (section 6); troubleshooting; development commands (section 8). Keep the banner and links, and check that the
+  banner's text still fits.
+- **`AGENTS.md`**: replace the project context, the project map (use the code map in section 2) and the rules (section 7).
+  Remove the pointer to this file once the work is finished.
+- **`ROADMAP.md`**: add the key manager as the current state, keep the phases as history, list "Not in this round" as open ideas.
+- **`docs/architecture.md`**: rewrite from section 9: scan, recognise, vault, check, switch, connect, storage, trust boundaries, old routes.
+- **`docs/frontend-experience.md`**: four pages, first run, dialogs, live updates, focus and phone layout, how to run the browser check.
+- **`docs/user-stories.md`**: the situations in section 1 and in the plan's table, each with the test that proves it.
+- **`docs/live-testing.md`**: the new live suite (4.1), budgets, how the real key stays out of files.
+- **`docs/final-testing-guide.md`**: a manual walk through the demo and one real project. `scripts/build_testing_guide.py` turns it into a PDF.
+- **`CONTRIBUTING.md`**: mentions `quotamesh fake-upstream`, which is gone. Its advice to start a new branch from `main` does not fit
+  this task: the user asked to stay on `chore/combine-branches`.
+
+**Suggested order:** 4.6 and 4.1 (tests), 4.2, 4.3, 4.5, then the documents, then 4.7.
+
+---
+
+## 12. First message for the next session
+
+> Read HANDOFF.md completely and docs/key-manager-plan.md on the branch chore/combine-branches. Then continue with
+> section 4, "What is pending". Stay on this branch.
+
+If the work ever comes back to the first computer, run `git pull` there before changing anything.
