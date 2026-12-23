@@ -1,13 +1,16 @@
 """Commands that need no running server, and their messages when something is wrong."""
 
 import os
+import signal
 import socket
+from types import SimpleNamespace
 
 import pytest
 from typer.testing import CliRunner
 
 from quotamesh.cli import app as cli
 from quotamesh.cli import load_env_file, port_available
+from quotamesh.demo import made_up
 
 
 def test_version_does_not_open_storage(tmp_path, monkeypatch):
@@ -47,6 +50,42 @@ def test_a_busy_port_is_refused_before_printing_a_link(command):
         result = CliRunner().invoke(cli, [command, "--port", str(port), "--no-browser"])
     assert result.exit_code == 1
     assert "busy" in result.stdout and "bootstrap" not in result.stdout
+
+
+def test_scan_counts_one_file_as_one_file_and_prints_no_value(tmp_path, monkeypatch):
+    monkeypatch.setenv("QUOTAMESH_DATA_DIR", str(tmp_path / "data"))
+    value = made_up("gsk_", 52)
+    (tmp_path / "work").mkdir()
+    (tmp_path / "work/.env").write_text(f"GROQ_API_KEY={value}\n", encoding="utf-8")
+    result = CliRunner().invoke(cli, ["scan", str(tmp_path / "work")])
+    assert result.exit_code == 0
+    assert "1 key in 1 file, 1 new" in result.stdout and value not in result.stdout
+
+
+def test_the_demo_deletes_its_folder_when_a_signal_stops_it(monkeypatch):
+    seen = {}
+
+    def create_demo(directory, port):
+        seen["folder"] = directory
+        state = SimpleNamespace(demo_folder=directory / "Projects", bootstrap_token="token")
+        return SimpleNamespace(state=state)
+
+    def unhandled(*_):
+        raise AssertionError("the demo did not take over this signal")
+
+    monkeypatch.setattr("quotamesh.demo.create_demo", create_demo)
+    monkeypatch.setattr("quotamesh.cli.require_port", lambda port: None)
+    # A server repeats the signal that stopped it, after it has shut down.
+    monkeypatch.setattr("quotamesh.cli.run_server", lambda *_: signal.raise_signal(signal.SIGTERM))
+    names = [name for name in ("SIGTERM", "SIGBREAK") if hasattr(signal, name)]
+    before = {name: signal.signal(getattr(signal, name), unhandled) for name in names}
+    try:
+        result = CliRunner().invoke(cli, ["demo", "--no-browser"])
+    finally:
+        for name, handler in before.items():
+            signal.signal(getattr(signal, name), handler)
+    assert result.exit_code == 0, result.exception
+    assert not seen["folder"].exists()
 
 
 def test_help_lists_the_current_commands_only():

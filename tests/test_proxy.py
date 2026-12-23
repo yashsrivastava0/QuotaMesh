@@ -11,6 +11,7 @@ from test_library_api import client_for
 from test_recognize import GOOGLE, fake
 
 from quotamesh.app import create_app
+from quotamesh.check import Result
 from quotamesh.metering import Meter, Usage, cost, prices
 from quotamesh.scan import read_pasted
 
@@ -229,6 +230,23 @@ async def test_an_empty_key_is_skipped_until_it_is_recharged(app, library, call,
     app.state.probed = {k: v - 61 for k, v in app.state.probed.items()}
     assert (await call()).status_code == 200
     assert state(library, first) == "working" and "recharged" in kinds(library)
+
+
+@pytest.mark.parametrize("checked_first", [False, True], ids=["found by the call", "known"])
+async def test_the_first_call_after_connect_reports_the_switch(
+    library, call, upstream, checked_first
+):
+    """No key has answered the project yet, so the one it moves away from is its own."""
+    own = library.all_keys()[0]["id"]
+    add(library, CLAUDES[1])
+    upstream.answers[CLAUDES[0]] = EMPTY
+    if checked_first:
+        digest = library.key(own)["digest"]
+        library.record_check(own, digest, Result("no_credit", "funds_or_account"))
+    assert (await call()).status_code == 200
+    assert upstream.used == ([CLAUDES[1]] if checked_first else CLAUDES[:2])
+    switched = [event["label"] for event in library.events() if event["kind"] == "switched"]
+    assert switched == ["Claude (2)"]
 
 
 async def test_a_key_of_another_owner_is_never_used(library, project, call, upstream):
