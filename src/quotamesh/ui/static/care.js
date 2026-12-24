@@ -1,0 +1,288 @@
+'use strict';
+// A project's check-up, and the steps that change a key everywhere. Lines are shown before a file changes.
+{
+  const {h, button} = QM;
+  const list = words => new Intl.ListFormat('en').format(words);
+  const codes = names => names.map((name, index) => [index > 0 && ', ', h('code', null, name)]);
+
+  // --- Check-up of one project ------------------------------------------------------------------------
+
+  QM.checkup = async (project, control) => {
+    const area = h('div', {class: 'stack'});
+    const path = `/api/projects/${project.id}/checkup`;
+    let dialog = null;
+
+    // Show the lines first; the button below them makes exactly this change.
+    const propose = async (body, control, label = 'Change the file') => {
+      const plan = await QM.act(control, () => QM.api(path, body));
+      if (!plan) return;
+      if (!plan.changes.length) { QM.toast('There is nothing to change.'); return; }
+      const go = button(plan.changes.every(change => change.new) ? 'Create the file' : label, event => QM.act(event.currentTarget, async () => {
+        await QM.api(path, {...body, version: plan.version});
+        await draw();
+        return true;
+      }, 'Done. Restart the app so it reads its settings again.'), 'primary');
+      area.replaceChildren(h('p', null, 'These lines will be written. Values are shortened here.'), ...QM.changes(plan),
+        h('div', {class: 'actions end'}, button('Back', () => draw()), go));
+      go.focus();
+    };
+
+    const part = (title, text, ...content) => h('section', {class: 'part'}, h('h3', null, title), text && h('p', {class: 'muted'}, text), content);
+
+    // One line per variable: a saved key, what the example says, or typed text.
+    const asking = (rows, body, label) => {
+      const fields = rows.map(row => {
+        const typed = h('input', {type: 'text', 'aria-label': `Value of ${row.name}`, placeholder: 'Type a value', autocomplete: 'off', spellcheck: 'false', hidden: true});
+        const sure = row.keys.find(key => key.sure);
+        const select = h('select', {'aria-label': row.name, onchange: () => { typed.hidden = select.value !== 'text'; if (!typed.hidden) typed.focus(); }},
+          h('option', {value: ''}, 'Leave it out'),
+          row.keys.map(choice => {
+            const key = QM.key(choice.id);
+            return key && h('option', {value: `${choice.id}${choice.user ? ' user' : ''}`, selected: choice === sure},
+              choice.user ? `User name of ${key.label}` : [key.label, key.kind !== 'password' && `(${key.hint})`, key.owner && `· ${key.owner}`, QM.BROKEN.includes(key.state) && `· ${key.state_name}`].filter(Boolean).join(' '));
+          }),
+          row.example && h('option', {value: 'example', selected: !sure}, 'As in the example file'),
+          h('option', {value: 'text'}, 'Type a value…'));
+        return {row, select, typed};
+      });
+      const collect = () => Object.fromEntries(fields.filter(({select, typed}) => select.value && (select.value !== 'text' || typed.value.trim())).map(({row, select, typed}) => {
+        if (select.value === 'example') return [row.name, {example: true}];
+        if (select.value === 'text') return [row.name, {text: typed.value}];
+        const [key, user] = select.value.split(' ');
+        return [row.name, {key: Number(key), user: Boolean(user)}];
+      }));
+      return h('form', {class: 'stack', onsubmit: event => {
+        event.preventDefault();
+        const values = collect();
+        if (!Object.keys(values).length) { QM.toast('Choose or type at least one value.', true); return; }
+        propose({...body, values}, event.submitter);
+      }}, h('ul', {class: 'rows ask'}, fields.map(({row, select, typed}) => h('li', null, h('span', {class: 'key-name'}, h('code', null, row.name), row.file && h('span', {class: 'muted'}, `${row.file}:${row.line}`)), select, typed))),
+      h('div', {class: 'actions'}, h('button', {class: 'button primary'}, label)));
+    };
+
+    const sections = found => {
+      const fixable = [...new Set(found.odd.filter(row => row.kind !== 'example' && row.kind !== 'twice' && row.kind !== 'quote' && row.kind !== 'line').map(row => row.file))];
+      return [
+        found.source && part('This copy has no .env file yet', `The same project is ${found.source.device ? `on ${found.source.device}` : `in ${found.source.path}`} and has ${list(found.source.files.map(file => file.file))}.`,
+          button('Take its files', event => propose({action: 'copy', files: found.source.files.map(file => file.id)}, event.currentTarget), 'primary')),
+        found.lost.map(row => {
+          const names = row.versions.flatMap(version => version.names);
+          return part(`${row.file} has lost ${QM.count(names.length, 'line')}`, 'They were in an earlier version, and no other file has them now.',
+            h('p', null, codes(names)),
+            h('div', {class: 'actions'}, button('Bring them back', event => propose({action: 'restore', file: row.file, names}, event.currentTarget), 'primary'), hide('lost', project.id, row.file, ...names)));
+        }),
+        found.missing.map(gap => part(gap.exists ? `Missing in ${gap.target}` : `${gap.target} does not exist yet`, `${gap.template} asks for ${gap.needed.length + gap.preset.length === 1 ? 'this variable' : 'these variables'}.`,
+          asking([...gap.needed, ...gap.preset.map(row => ({...row, example: true}))], {action: 'fill', file: gap.target, template: gap.exists ? undefined : gap.template}, 'Show the lines'))),
+        found.odd.length > 0 && part('Values that will not work', '',
+          h('ul', {class: 'places'}, found.odd.map(row => h('li', null, h('strong', null, row.name), h('span', null, `${row.file}:${row.line}`), h('span', null, `${row.text}.`)))),
+          h('div', {class: 'actions'}, fixable.map(file => button(`Repair ${file}`, event => propose({action: 'repair', file}, event.currentTarget), 'primary')))),
+        found.undefined.length > 0 && part('The code reads these, but no file sets them', '', asking(found.undefined, {action: 'fill', file: found.files[0] || '.env'}, 'Show the lines')),
+        found.overridden.length > 0 && part('Another value wins', 'These are also set for the whole computer. Most programs use that value and ignore the one in the file.',
+          h('ul', {class: 'places'}, found.overridden.map(row => h('li', null, h('strong', null, row.name), h('span', null, row.file ? `set in ${row.file}` : 'set on this computer'))))),
+        found.mixed.length > 0 && part('Live and test keys look swapped', '',
+          h('ul', {class: 'places'}, found.mixed.map(row => h('li', null, h('strong', null, row.name), h('span', null, `${QM.key(row.key)?.tags.includes('Test') ? 'A test key' : 'A live key'} in ${row.file}`))))),
+        found.open.length > 0 && part('The next commit would take these files along', 'Everyone who can see the repository could then read the keys.',
+          h('p', null, codes(found.open)), h('div', {class: 'actions'}, button('Keep them out of Git', event => propose({action: 'ignore'}, event.currentTarget), 'primary'))),
+        found.baked.length > 0 && part('Docker copies these files into the image', 'Everyone who gets the image could then read the keys.',
+          h('p', null, codes(found.baked)), h('div', {class: 'actions'}, button('Keep them out of the image', event => propose({action: 'ignore', docker: true}, event.currentTarget), 'primary'))),
+        found.certificates.length > 0 && part('Certificates', '', h('ul', {class: 'places'}, found.certificates.map(row => h('li', null, h('strong', null, row.file), h('span', null, QM.untilText(row.ends)))))),
+      ].flat().filter(Boolean);
+    };
+
+    const MARKS = {set: '✓', empty: 'empty', none: '–'};
+    const more = found => [
+      found.compare.map(table => h('details', null, h('summary', null, `Compare the files${table.folder ? ` in ${table.folder}` : ''}`),
+        h('div', {class: 'scroll'}, h('table', null,
+          h('thead', null, h('tr', null, h('th', null, 'Variable'), table.files.map(file => h('th', null, file)))),
+          h('tbody', null, table.rows.map(row => h('tr', null, h('th', null, h('code', null, row.name)), row.in.map(mark => h('td', {class: mark}, MARKS[mark])))))) ))),
+      found.unused.length > 0 && h('details', null, h('summary', null, `${QM.count(found.unused.length, 'variable')} that no file here mentions`),
+        h('p', {class: 'muted'}, 'A library may still read them by itself, so look before you delete one.'),
+        h('ul', {class: 'places'}, found.unused.map(row => h('li', null, h('strong', null, row.name), h('span', null, row.file))))),
+    ];
+
+    const draw = async control => {
+      const found = await QM.load(path, control);
+      if (!found) return false;
+      const problems = sections(found), example = found.files.find(file => file === '.env') || found.files[0];
+      area.replaceChildren(...QM.solid([
+        problems.length ? problems : h('p', {class: 'notice good'}, found.files.length ? `Nothing is missing in ${list(found.files)}.` : 'There is no .env file here, and nothing asks for one.'),
+        !found.complete && h('p', {class: 'muted small'}, 'This project has a lot of code, so only a part of it was read.'),
+        more(found),
+        h('div', {class: 'actions'}, example && button(found.examples.length ? 'Update the example file' : 'Make an example file', event => propose({action: 'example', file: example}, event.currentTarget)),
+          (QM.checkupExtras || []).map(extra => extra(found, area, draw))),
+      ]));
+      if (!dialog) dialog = QM.dialog(`Check-up of ${project.name}`, area, 'wide');
+      return true;
+    };
+    await draw(control);
+  };
+
+  // --- Notices that somebody does not want to see again ---------------------------------------------------
+
+  // The subject names the cause, so the notice returns when something else happens.
+  QM.subject = (kind, ...cause) => {
+    let hash = 5381;
+    for (const char of cause.flat().join('\n')) hash = (hash * 33 ^ char.codePointAt(0)) >>> 0;
+    return `${kind}:${hash.toString(36)}`;
+  };
+  QM.hide = (subject, control) => QM.act(control, () => QM.api('/api/notices', {subject}), 'Hidden. Settings can show it again.');
+  const hide = (kind, ...cause) => button('It is fine as it is', event => QM.hide(QM.subject(kind, ...cause), event.currentTarget).then(() => event.target.closest('section')?.remove()), 'quiet');
+
+  // --- What a check-up and the keys have to say on Home ------------------------------------------------------
+
+  const DAY = 86400000;
+  const daysTo = moment => (new Date(moment) - Date.now()) / DAY;
+  QM.untilText = ends => (daysTo(ends) <= 0 ? `ended on ${QM.date(QM.lastDay(ends))}` : `ends on ${QM.date(QM.lastDay(ends))}`);
+  const inUse = key => QM.current(key).some(place => !place.commented);
+  const LOGINS = ['password', 'app', 'database', 'id'];
+  QM.low = key => {
+    const {remaining, limit, unit} = key.credit || {};
+    return remaining > 0 && (limit ? remaining <= limit / 10 : unit === 'usd' && remaining < 1);
+  };
+
+  // `weight` puts what stops an app or costs money first. From 7 on it is good to know, not urgent.
+  QM.careIssues = state => {
+    const items = [];
+    const add = (kind, weight, cause, rest) => items.push({kind, weight, subject: QM.subject(kind, cause), ...rest});
+    for (const key of state.keys.filter(item => item.enabled && item.kind !== 'id')) {
+      const used = inUse(key), live = !['rejected', 'expired'].includes(key.state);
+      const money = ['ai', 'search', 'payments', 'messaging'].includes(key.kind) && !key.tags.includes('Public');
+      if (key.state === 'working' && money && QM.current(key).some(place => place.browser && !place.commented)) add('leak', 1, [key.id], {key});
+      if (key.replaced_at && used) add('stale', 4, [key.id, key.replaced_at], {key});
+      else if (key.replaced_at && live) add('old', 6, [key.id, key.replaced_at], {key});
+      if (key.replaced_at) continue;
+      if (key.credit_ends_at && daysTo(key.credit_ends_at) < 30 && key.credit?.remaining !== 0) add('credit', 5, [key.id, key.credit_ends_at], {key});
+      if (used && key.state === 'working' && QM.low(key)) add('low', 5, [key.id, key.credit.limit], {key});
+      if (key.renew_at && daysTo(key.renew_at) <= 0) add('renew', 6, [key.id, key.renew_at], {key});
+    }
+    for (const project of state.projects.filter(item => item.exists && item.checkup)) {
+      const {lost, odd, missing, certificates} = project.checkup;
+      for (const row of lost.filter(item => item.accident)) add('lost', 2, [project.id, row.file, ...row.versions.flatMap(version => version.names)], {project, row});
+      const bad = odd.filter(row => !['twice', 'hash', 'example'].includes(row.kind));
+      if (bad.length) add('odd', 4, [project.id, ...bad.map(row => row.file + row.name + row.kind)], {project, rows: bad});
+      for (const row of certificates.filter(item => daysTo(item.ends) < 30)) add('certificate', 5, [project.id, row.file, row.ends], {project, row});
+      for (const row of project.ending_models.filter(item => daysTo(item.ends) < 90)) add('model', 5, [project.id, row.model], {project, row});
+      const needed = missing.filter(gap => gap.newer).flatMap(gap => gap.needed);
+      if (needed.length) add('missing', 7, [project.id, ...needed], {project, names: needed});
+    }
+    for (const project of state.waiting.filter(item => item.source)) add('fresh', 7, [project.id], {project});
+    return items.filter(item => !state.waved_off.includes(item.subject));
+  };
+
+  const look = (label, project) => button(label, event => QM.checkup(project, event.currentTarget));
+  const change = (key, options) => button('Change this key', () => QM.replaceKey(key, options));
+  QM.CARE_ROWS = {
+    leak: ({key}) => ({key, title: `${QM.where(key)}visitors can take the ${QM.called(key)}`, text: 'It is part of the website, so anyone can use it at your expense. Call the service from a server, then change the key.', main: change(key, {leaked: true})}),
+    stale: ({key}) => ({key, title: `${QM.where(key)}still the old ${QM.called(key)}`, text: `A new one took over ${QM.ago(key.replaced_at)}.`, main: change(key)}),
+    old: ({key}) => ({key, title: key.checkable ? `The replaced ${QM.called(key)} still works` : `Is the replaced ${QM.called(key)} deleted?`,
+      text: `Nothing here uses it since ${QM.ago(key.replaced_at)}. Delete it at ${key.service_name}, so nobody else can.`, main: key.manage_url && QM.external('Delete it there', key.manage_url, 'button')}),
+    credit: ({key}) => ({key, title: `The credit of ${QM.called(key)} ${QM.untilText(key.credit_ends_at)}`, text: key.credit ? `${QM.creditText(key.credit)}.` : 'Use it before it is gone.', main: key.billing_url && QM.external('Open its credit', key.billing_url, 'button')}),
+    low: ({key}) => ({key, title: `${QM.where(key)}${QM.called(key)} is almost empty`, text: `${QM.creditText(key.credit)}.`, main: (key.billing_url || key.manage_url) && QM.external('Add credit', key.billing_url || key.manage_url, 'button')}),
+    renew: ({key}) => ({key, title: `Time to change ${QM.where(key)}${QM.called(key)}`, text: 'You asked to be reminded.', main: change(key)}),
+    lost: ({project, row}) => {
+      const names = row.versions.flatMap(version => version.names);
+      return {title: `${project.name}: ${row.file} has lost ${QM.count(names.length, 'line')}`, text: `${names.slice(0, 4).join(', ')}${names.length > 4 ? ` and ${names.length - 4} more` : ''}. QuotaMesh kept them.`, main: look('Bring them back', project)};
+    },
+    odd: ({project, rows: [first, ...others]}) => ({title: `${project.name}: ${first.name} will not work`, text: `${first.text} (${first.file}:${first.line}).${others.length ? ` ${QM.count(others.length, 'more line')} like it.` : ''}`, main: look('Repair', project)}),
+    certificate: ({project, row}) => ({title: `${project.name}: a certificate ${QM.untilText(row.ends)}`, text: row.file, main: look('Look', project)}),
+    model: ({project, row}) => ({title: `${project.name} uses ${row.model}, which stops on ${QM.date(QM.lastDay(row.ends))}`, text: 'Choose a newer model in the app before then.', main: QM.external('Read more', row.source, 'button')}),
+    missing: ({project, names}) => ({title: `${project.name} needs ${names.length === 1 ? 'a new variable' : `${names.length} new variables`}`, text: `${names.slice(0, 4).join(', ')}${names.length > 4 ? ` and ${names.length - 4} more` : ''}.`, main: look('Fill in', project)}),
+    fresh: ({project}) => ({title: `${project.name} has no .env file yet`, text: `The same project is ${project.source.device ? `on ${project.source.device}` : `in ${project.source.path}`} and has one.`, main: look('Take its files', project)}),
+  };
+
+  // Habits of projects, shown with those of keys under "Worth making safer".
+  QM.projectRisks = () => QM.state.projects.filter(project => project.exists && project.checkup).flatMap(project => {
+    const {open, baked, mixed, overridden} = project.checkup;
+    return [
+      open.length > 0 && {project, subject: QM.subject('open', project.id, open), title: `${project.name}: the next commit takes ${open.join(', ')} along`, text: 'Everyone who can see the repository could then read the keys.', label: 'Keep it out'},
+      baked.length > 0 && {project, subject: QM.subject('baked', project.id, baked), title: `${project.name}: Docker copies ${baked.join(', ')} into the image`, text: 'Everyone who gets the image could then read the keys.', label: 'Keep it out'},
+      mixed.length > 0 && {project, subject: QM.subject('mixed', project.id, mixed.map(row => row.file + row.name)), title: `${project.name}: live and test keys look swapped`, text: mixed.map(row => `${row.name} in ${row.file}`).join(', '), label: 'Look'},
+      overridden.length > 0 && {project, subject: QM.subject('overridden', project.id, overridden.map(row => row.name)), title: `${project.name}: another ${overridden[0].name} wins`, text: `It is also set ${overridden[0].file ? `in ${overridden[0].file}` : 'on this computer'}. Most programs use that one and ignore the file.`, label: 'Look'},
+    ].filter(Boolean);
+  }).filter(risk => !QM.state.waved_off.includes(risk.subject));
+
+  // Works, but no project uses it, or only projects that nobody has touched for half a year.
+  QM.forgotten = key => {
+    if (key.state !== 'working' || LOGINS.includes(key.kind) || key.replaced_at || key.elsewhere.length) return false;
+    if (daysTo(key.created_at) > -30 || (key.last_used_at && daysTo(key.last_used_at) > -30)) return false;
+    return QM.current(key).every(place => {
+      const touched = QM.state.projects.find(project => project.id === place.project_id)?.checkup?.touched;
+      return touched && daysTo(touched) < -180;
+    });
+  };
+
+  // --- A key that changes -----------------------------------------------------------------------------------
+
+  QM.replaceKey = (key, {leaked = false} = {}) => {
+    const others = QM.siblings(key);
+    const area = h('div', {class: 'stack'});
+    const login = ['password', 'app'].includes(key.kind);
+    const dialog = QM.dialog(`Change ${key.label}`, area, 'wide');
+
+    const choose = way => {
+      const tabs = others.length > 0 && h('div', {class: 'tabs'}, [['new', 'A new key'], ['saved', 'Another saved key']].map(([name, label]) =>
+        h('button', {type: 'button', 'aria-pressed': String(way === name), onclick: () => choose(name)}, label)));
+      const content = way === 'saved' ? saved() : fresh();
+      area.replaceChildren(...QM.solid([leaked && h('p', {class: 'notice bad'}, 'Somebody else may have this key. Put the new one in place first, then delete the old one at once.'), tabs, content]));
+      area.querySelector('input,select')?.focus();
+    };
+
+    const fresh = () => {
+      const value = h('input', {type: 'password', name: 'new-key', required: true, autocomplete: 'off', spellcheck: 'false'});
+      const user = key.username && !login && h('input', {type: 'text', name: 'new-user', value: key.username, autocomplete: 'off'});
+      return h('form', {class: 'stack', onsubmit: async event => {
+        event.preventDefault();
+        const made = await QM.act(event.submitter, () => QM.api(`/api/keys/${key.id}/successor`, {value: value.value, username: user ? user.value : undefined}));
+        if (!made) return;
+        if (made.state === 'rejected') { QM.toast(`${key.service_name} rejected this key. Copy it again, completely.`, true); return; }
+        await lines(made.id, true);
+      }}, h('ol', {class: 'steps'},
+        h('li', null, h('p', null, login ? 'Make a new password.' : 'Make a new key. Do not delete the old one yet, so nothing stops working.'),
+          !login && key.manage_url && QM.external(`Open the keys of ${key.service_name}`, key.manage_url, 'button')),
+        h('li', null, QM.field('Paste it here', value), user && QM.field('Its user name or ID', user))),
+      h('div', {class: 'actions end'}, button('Cancel', () => dialog.close()), h('button', {class: 'button primary'}, key.checkable ? 'Check it and show the lines' : 'Show the lines')));
+    };
+
+    const saved = () => {
+      const select = h('select', null, others.map(other => h('option', {value: other.id}, `${other.label} (${other.hint})`)));
+      return h('form', {class: 'stack', onsubmit: event => { event.preventDefault(); lines(Number(select.value), false, event.submitter); }},
+        QM.field('Write this key instead', select),
+        h('div', {class: 'actions end'}, button('Cancel', () => dialog.close()), h('button', {class: 'button primary'}, 'Show the lines')));
+    };
+
+    const lines = async (id, retire, control) => {
+      const plan = await QM.load(`/api/keys/${key.id}/replace?key=${id}`, control);
+      if (!plan) return;
+      const write = button(`Change ${QM.count(plan.changes.length, 'file')}`, async event => {
+        const done = await QM.act(event.currentTarget, () => QM.api(`/api/keys/${key.id}/replace`, {key: id, version: plan.version, retire}));
+        if (done) await finished(plan, retire);
+      }, 'primary');
+      area.replaceChildren(...QM.solid([
+        plan.changes.length ? QM.changes(plan) : h('p', null, 'No .env file here uses the old key directly. The new key is saved.'), QM.kept(plan),
+        h('div', {class: 'actions end'}, button('Back', () => choose(retire ? 'new' : 'saved')), plan.changes.length ? write : button('Next', () => finished(plan, retire), 'primary'))]));
+      area.querySelector('.actions .primary').focus();
+    };
+
+    // The part people forget: other computers, servers, and the old key itself.
+    const finished = async (plan, retire) => {
+      if (retire && !plan.changes.length) await QM.act(null, () => QM.api(`/api/keys/${key.id}`, {replaced: true}, 'PATCH'));
+      const names = [...new Set(key.places.map(place => place.name))];
+      const projects = QM.state.projects.filter(project => key.places.some(place => place.project_id === project.id));
+      const steps = QM.solid([
+        plan.changes.length > 0 && 'Restart the app, so it reads its settings again.',
+        plan.kept.map(row => [h('strong', null, row.file), `: change ${row.name} by hand.`]),
+        [...new Set(key.elsewhere.map(place => `${place.project} on ${place.device}`))].map(place => [h('strong', null, place), ' still has the old key. Open QuotaMesh there and choose “Change this key”.']),
+        projects.flatMap(project => (project.checkup?.deployed || []).filter(place => !place.names.length || place.names.some(name => names.includes(name))).map(place => [
+          h('strong', null, `${project.name} on ${place.on}`), `: enter the new ${list(place.names.length ? place.names.filter(name => names.includes(name)) : names)} there${place.on === 'GitHub Actions' ? '' : ', then deploy again'}. `,
+          place.on === 'GitHub Actions' && project.remote?.startsWith('github.com/') && QM.external('Open its secrets', `https://${project.remote}/settings/secrets/actions`)])),
+        retire && !login && [`Then delete the old key at ${key.service_name}. `, key.manage_url && QM.external('Open', key.manage_url), key.checkable && ' QuotaMesh keeps testing it and tells you when it is off.'],
+      ]);
+      area.replaceChildren(h('p', {class: 'notice good'}, plan.changes.length ? `Changed ${QM.count(plan.changes.length, 'file')}.` : 'Saved.'),
+        ...QM.solid([steps.length > 0 && [h('h3', null, 'What is left'), h('ul', {class: 'todo'}, steps.map(step => h('li', null, h('label', {class: 'option'}, h('input', {type: 'checkbox'}), h('span', null, step)))))]]),
+        h('div', {class: 'actions end'}, button('Done', () => dialog.close(), 'primary')));
+      area.querySelector('.actions .primary').focus();
+    };
+
+    choose(others.some(other => other.state === 'working') && !leaked && QM.BROKEN.includes(key.state) ? 'saved' : 'new');
+  };
+}
