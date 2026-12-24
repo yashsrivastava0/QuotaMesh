@@ -16,7 +16,7 @@ from quotamesh.demo import made_up
 def test_version_does_not_open_storage(tmp_path, monkeypatch):
     monkeypatch.setenv("QUOTAMESH_DATA_DIR", str(tmp_path / "absent"))
     result = CliRunner().invoke(cli, ["--version"])
-    assert result.exit_code == 0 and result.stdout.strip() == "0.3.0"
+    assert result.exit_code == 0 and result.stdout.strip() == "0.4.0"
     assert not (tmp_path / "absent").exists()
 
 
