@@ -466,9 +466,15 @@ def connect_project(request: Request, identifier: int, body: Version):
     return result
 
 
+class Ending(Body):
+    leave: bool = False  # give up on lines that cannot be put back
+
+
 @router.post("/api/projects/{identifier}/disconnect")
-def disconnect_project(request: Request, identifier: int):
-    result = wiring.disconnect(request.app.state.library, identifier)
+def disconnect_project(request: Request, identifier: int, body: Ending | None = None):
+    """``left`` in the answer lists the lines to change by hand; Undo works again after that."""
+    leave = body is not None and body.leave
+    result = wiring.disconnect(request.app.state.library, identifier, leave=leave)
     request.app.state.activity.changed()
     return result
 

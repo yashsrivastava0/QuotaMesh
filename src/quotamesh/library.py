@@ -462,6 +462,11 @@ class Library:
         how = tools.kinds(Path.home()).get(os.path.normcase(file))
         return tools.read(file, how) if how else read_file(file)
 
+    @staticmethod
+    def is_tool(file: str) -> bool:
+        """The settings of a command-line tool, which are read but never written."""
+        return os.path.normcase(file) in tools.kinds(Path.home()) or tools.is_variables(file)
+
     # --- The tools' own settings on this computer --------------------------------------------
 
     def scan_tools(self, home: Path | None = None) -> dict[str, int]:
@@ -736,14 +741,10 @@ class Library:
         lines = text.splitlines(keepends=True)
         if project["connected_at"]:
             # The real lines, so the copy also works where QuotaMesh does not run.
-            for row in conn.execute(
-                "SELECT edits FROM connections WHERE project_id=? AND file=? ORDER BY id DESC",
-                (project["id"], str(file)),
-            ):
-                edits = json.loads(
-                    self.store.vault.open(row["edits"], f"connection:{project['id']}")
-                )
-                lines, _ = envwrite.undo(lines, [envwrite.Edit(**edit) for edit in edits])
+            edits = self.connected_edits(project["id"]).get(str(file), {}).values()
+            names = set().union(*map(envwrite.names, edits))
+            for row in edits:
+                lines, _ = envwrite.undo(lines, row, names - envwrite.names(row))
         text = "".join(lines)
         if TOKEN_PREFIX in text:
             return
@@ -860,6 +861,17 @@ class Library:
         self.record_file(target, root, read_file(target), quiet=True)
         return str(target), ended
 
+    def connected_edits(self, project: int) -> dict[str, dict[int, list[envwrite.Edit]]]:
+        """What Connect changed in every file, newest first: file -> {row: edits}."""
+        found: dict[str, dict[int, list[envwrite.Edit]]] = defaultdict(dict)
+        with self.store.connection() as conn:
+            for row in conn.execute(
+                "SELECT * FROM connections WHERE project_id=? ORDER BY id DESC", (project,)
+            ):
+                edits = json.loads(self.store.vault.open(row["edits"], f"connection:{project}"))
+                found[row["file"]][row["id"]] = [envwrite.Edit(**edit) for edit in edits]
+        return found
+
     def _connection_ended(self, file: str) -> bool:
         with self.store.connection() as conn:
             row = conn.execute(
@@ -884,14 +896,7 @@ class Library:
             if row["deleted_at"]:
                 conn.execute("UPDATE project_profiles SET deleted_at=NULL WHERE id=?", (row["id"],))
             return dict(row)
-        base = re.sub(r"[^a-z0-9]+", "-", root.name.lower()).strip("-")[:50] or "project"
-        slug, number = base, 1
-        while (
-            slug == "default"
-            or conn.execute("SELECT 1 FROM project_profiles WHERE slug=?", (slug,)).fetchone()
-        ):
-            number += 1
-            slug = f"{base}-{number}"
+        slug = self.free_slug(conn, root.name)
         # Id 1 belongs to the original "default" profile of earlier versions.
         conn.execute(
             "INSERT OR IGNORE INTO project_profiles(id,name,slug,max_attempts) "
@@ -902,6 +907,18 @@ class Library:
             (COMPUTER if root == Path.home() else (clean(root.name) or path)[:100], slug, path),
         )
         return dict(conn.execute("SELECT * FROM project_profiles WHERE path=?", (path,)).fetchone())
+
+    @staticmethod
+    def free_slug(conn, name: str) -> str:
+        base = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:50] or "project"
+        slug, number = base, 1
+        while (
+            slug == "default"
+            or conn.execute("SELECT 1 FROM project_profiles WHERE slug=?", (slug,)).fetchone()
+        ):
+            number += 1
+            slug = f"{base}-{number}"
+        return slug
 
     def project(self, identifier: int) -> dict[str, Any]:
         with self.store.connection() as conn:

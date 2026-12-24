@@ -86,7 +86,7 @@ def test_connect_and_undo_give_back_the_identical_file(library, tmp_path, text):
     place = next(p for p in library.all_keys()[0]["places"] if not p["commented"])
     assert place["connected"] and not place["gone"]
 
-    assert wiring.disconnect(library, identifier) == {"files": 1, "missed": []}
+    assert wiring.disconnect(library, identifier) == {"files": 1, "missed": [], "left": []}
     assert path.read_bytes() == text.encode("utf-8")
     assert library.projects()[0]["connected_at"] is None
     assert not list(path.parent.glob("*.tmp"))
@@ -326,7 +326,8 @@ async def test_connecting_from_the_dashboard(tmp_path):
         project = (await client.get("/api/state")).json()["projects"][0]
         assert project["last_request_at"] and project["connections"][0]["using"]
         undone = await client.post(f"/api/projects/{identifier}/disconnect", json={})
-        assert undone.json() == {"files": 1, "missed": []} and path.read_text() == text
+        assert undone.json() == {"files": 1, "missed": [], "left": []}
+        assert path.read_text() == text
 
 
 async def test_start_with_windows_is_a_switch(tmp_path, monkeypatch):

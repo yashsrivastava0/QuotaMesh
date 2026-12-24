@@ -27,19 +27,19 @@ PROJECT_FIELDS = ("name", "slug", "path", "owner", "connected_at")
 
 
 def export(store: Store, passphrase: str) -> bytes:
-    library = Library(store)
+    library, now = Library(store), utc_now()
     content = write_recovery(
         {
             "projects": _connected_projects(store),
             "vault_id": store.setting("vault_id"),
             "master": base64.b64encode(store.vault.master_key()).decode("ascii"),
-            "created_at": utc_now(),
+            "created_at": now,
             "files": collect_files(library),
             **collect(library),
         },
         passphrase,
     )
-    store.set_setting("recovery_saved_at", utc_now())
+    store.set_setting("recovery_saved_at", now)
     return content
 
 
@@ -72,19 +72,35 @@ def _restore_projects(store: Store, projects: list[dict]) -> None:
     with store.connection() as conn:
         for project in projects:
             if conn.execute(
-                "SELECT 1 FROM project_profiles WHERE path=? OR slug=?",
-                (project["path"], project["slug"]),
+                "SELECT 1 FROM project_profiles WHERE token_digest=? AND connected_at IS NOT NULL "
+                "AND deleted_at IS NULL",
+                (store.vault.digest(project["token"]),),
             ).fetchone():
                 continue
-            conn.execute(
-                "INSERT OR IGNORE INTO project_profiles(id,name,slug,max_attempts) "
-                "VALUES(1,'Default','default',5)"
-            )
-            identifier = conn.execute(
-                f"INSERT INTO project_profiles({','.join(PROJECT_FIELDS)},allow_paid,max_attempts) "
-                f"VALUES({','.join('?' for _ in PROJECT_FIELDS)},1,5)",
-                [project[name] for name in PROJECT_FIELDS],
-            ).lastrowid
+            here = conn.execute(
+                "SELECT * FROM project_profiles WHERE path=?", (project["path"],)
+            ).fetchone()
+            if here and here["connected_at"]:
+                continue  # connected again here since then, with lines of its own
+            if here:
+                # QuotaMesh has scanned the folder before the restore. Its files hold the token.
+                identifier = here["id"]
+                conn.execute(
+                    "UPDATE project_profiles SET owner=COALESCE(?,owner),connected_at=?,"
+                    "deleted_at=NULL WHERE id=?",
+                    (project["owner"], project["connected_at"], identifier),
+                )
+            else:
+                conn.execute(
+                    "INSERT OR IGNORE INTO project_profiles(id,name,slug,max_attempts) "
+                    "VALUES(1,'Default','default',5)"
+                )
+                slug = Library.free_slug(conn, project["slug"])
+                identifier = conn.execute(
+                    f"INSERT INTO project_profiles({','.join(PROJECT_FIELDS)},allow_paid,"
+                    f"max_attempts) VALUES({','.join('?' for _ in PROJECT_FIELDS)},1,5)",
+                    [(project | {"slug": slug})[name] for name in PROJECT_FIELDS],
+                ).lastrowid
             conn.execute(
                 "UPDATE project_profiles SET token=?,token_digest=? WHERE id=?",
                 (
