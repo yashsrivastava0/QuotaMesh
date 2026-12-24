@@ -695,6 +695,21 @@ def care_journey(browser, app, port, shots):
         page.keyboard.press("Escape")
         page.keyboard.press("Escape")
 
+        # Undo says which lines it could not put back, and works once the file is there again.
+        agent = folder / "research-agent/.env"
+        agent.rename(agent.with_name("notes.txt"))
+        walk.button("Undo Connect for research-agent").click()
+        walk.button("Undo Connect", walk.dialog).click()
+        expect(walk.dialog.locator("h2")).to_have_text("research-agent is still connected")
+        expect(walk.dialog).to_contain_text("ANTHROPIC_BASE_URL")
+        walk.shot("30-not-undone", full=False)
+        walk.button("Try again", walk.dialog).click()
+        walk.says("still left")
+        agent.with_name("notes.txt").rename(agent)
+        walk.button("Try again", walk.dialog).click()
+        walk.says("Undone")
+        assert values(agent)["ANTHROPIC_API_KEY"].startswith("sk-ant-")
+
         # A project whose folder was deleted leaves the list when asked, and its keys stay.
         keys = len(library.all_keys())
         shutil.rmtree(folder / "blog")

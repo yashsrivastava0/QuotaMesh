@@ -343,7 +343,8 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
   let titles = 0;
   QM.dialog = (title, content, className = '') => {
     const id = `dialog-title-${++titles}`, opened = performance.now();
-    const back = document.activeElement !== document.body && QM.spot(document.activeElement);
+    const main = document.getElementById('main');
+    const back = QM.spot(document.activeElement === document.body ? main : document.activeElement);
     const dialog = h('dialog', {class: className, 'aria-labelledby': id},
       h('div', {class: 'dialog-head'}, h('h2', {id}, title),
         h('button', {type: 'button', class: 'close', 'aria-label': 'Close', onclick: () => dialog.close()}, '×')),
@@ -352,7 +353,7 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
       if (dialog.contains(toast)) document.body.append(toast);
       dialog.remove();
       // The browser returns the focus by itself, unless the control was redrawn meanwhile.
-      if (back && document.activeElement === document.body) back();
+      if (document.activeElement === document.body) back();
     });
     // A click on the backdrop lands on the dialog element itself. The second half of a double
     // click does too, and typed text must not be lost by a click beside the form.
