@@ -56,7 +56,7 @@
     h('ul', {class: 'rows'},
       line('End dates for your calendar', 'Keys, credit, certificates and models, with reminders 30 days, a week and a day before. Import the file again when dates change.',
         button('Save calendar file', event => save(event.currentTarget, 'calendar', {}, '/api/calendar'))),
-      line('List of accounts and keys', 'For a client or a successor. Names and dates only.', button('Make a list…', () => QM.handover())),
+      QM.state.projects.length + QM.state.owners.length > 0 && line('List of accounts and keys', 'For a client or a successor. Names and dates only.', button('Make a list…', () => QM.handover())),
       line('Everything as readable text', 'To move to another password manager.', button('Save everything…', everything)),
       QM.state.waved_off.length > 0 && line(QM.count(QM.state.waved_off.length, 'hidden notice'), 'Notices you marked as fine.',
         button('Show them again', event => QM.act(event.currentTarget, () => QM.api('/api/notices', undefined, 'DELETE'), 'They are back on Home'))))));

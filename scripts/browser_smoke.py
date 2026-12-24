@@ -619,12 +619,28 @@ def care_journey(browser, app, port, shots):
         expect(walk.dialog.get_by_text("Nothing is missing", exact=False)).to_be_visible()
         walk.button("Close", walk.dialog).click()
 
-        # A variable that a colleague added is filled from a saved key.
+        # A variable that a colleague added is filled from a saved key. Back keeps what was typed,
+        # and a file that changed meanwhile is shown again instead of leading nowhere.
         walk.go("Projects")
         walk.button("Check-up of online-shop", exact=False).click()
-        expect(walk.dialog.get_by_label("RESEND_API_KEY", exact=True)).to_contain_text("Resend")
+        choice = walk.dialog.get_by_label("RESEND_API_KEY", exact=True)
+        expect(choice).to_contain_text("Resend")
         walk.shot("22-missing", full=False)
+        resend = choice.input_value()
+        choice.select_option("text")
+        walk.dialog.get_by_label("Value of RESEND_API_KEY").fill("typed")
         walk.button("Show the lines", walk.dialog).first.click()
+        walk.button("Back", walk.dialog).click()
+        expect(walk.dialog.get_by_label("Value of RESEND_API_KEY")).to_have_value("typed")
+        choice.select_option(resend)
+        walk.button("Show the lines", walk.dialog).first.click()
+        expect(walk.dialog.locator(".lines")).to_be_visible()
+        shop = folder / "online-shop/backend/.env"
+        shop.write_text("# Changed meanwhile\n" + shop.read_text())
+        walk.expected += 1
+        walk.button("Change the file", walk.dialog).click()
+        walk.says("changed in the meantime")
+        expect(walk.button("Change the file", walk.dialog)).to_be_enabled()
         walk.button("Change the file", walk.dialog).click()
         walk.says("Done")
         resend = values(folder / "client-site/server/.env")["RESEND_API_KEY"]
@@ -639,8 +655,8 @@ def care_journey(browser, app, port, shots):
         # A new checkout takes the files of the other one.
         walk.button("Set up online-shop-new-design").click()
         walk.button("Take its files", walk.dialog).click()
-        walk.button("Create the file", walk.dialog).click()
-        expect(walk.button("Create the file", walk.dialog)).to_have_count(0)
+        walk.button("Create 3 files", walk.dialog).click()
+        expect(walk.button("Create 3 files", walk.dialog)).to_have_count(0)
         expect(walk.dialog.get_by_text("This copy has no .env file yet")).to_have_count(0)
         assert (folder / "online-shop-new-design/backend/.env").is_file()
         walk.button("Close", walk.dialog).click()
@@ -673,6 +689,10 @@ def care_journey(browser, app, port, shots):
         row = page.locator("li.issue", has_text="The old Tavily key still works")
         walk.button("Hide", row, exact=False).click()
         expect(row).to_have_count(0)
+        leak = walk.button(re.compile("Hide: .*visitors can take the Gemini key"))
+        leak.click()
+        expect(leak).to_have_count(0)
+        expect(page.get_by_text("Sent to browsers", exact=False)).to_have_count(0)
         walk.go("Settings")
         walk.button("Show them again").click()
         walk.go("Home")
@@ -695,12 +715,31 @@ def care_journey(browser, app, port, shots):
         page.keyboard.press("Escape")
         page.keyboard.press("Escape")
 
+        # Undo says which lines it could not put back, and works once the file is there again.
+        agent = folder / "research-agent/.env"
+        agent.rename(agent.with_name("notes.txt"))
+        walk.button("Undo Connect for research-agent").click()
+        walk.button("Undo Connect", walk.dialog).click()
+        expect(walk.dialog.locator("h2")).to_have_text("research-agent is still connected")
+        expect(walk.dialog).to_contain_text("ANTHROPIC_BASE_URL")
+        walk.shot("30-not-undone", full=False)
+        walk.button("Try again", walk.dialog).click()
+        walk.says("still left")
+        agent.with_name("notes.txt").rename(agent)
+        walk.button("Try again", walk.dialog).click()
+        walk.says("Undone")
+        assert values(agent)["ANTHROPIC_API_KEY"].startswith("sk-ant-")
+
         # A project whose folder was deleted leaves the list when asked, and its keys stay.
         keys = len(library.all_keys())
         shutil.rmtree(folder / "blog")
         library.scan_folder(library.folders()[0]["id"])
         page.reload()
         walk.go("Projects")
+        listed = (
+            page.get_by_role("status").filter(has_text=re.compile(r"^\d+ projects$")).inner_text()
+        )
+        assert listed.split()[0] == page.locator("[data-badge=projects]").inner_text()
         walk.button("Remove blog from the list").click()
         walk.button("Remove", walk.dialog).click()
         walk.says("Removed")
@@ -735,11 +774,13 @@ def care_journey(browser, app, port, shots):
         walk.dialog.locator("h2").click()
         walk.says("Saved")
         walk.dialog.get_by_text("More", exact=True).click()
-        walk.dialog.get_by_label("Remind me to change it on").fill("2027-06-01")
+        # Digit by digit, as a person types it: the year is not saved before it is complete.
+        walk.dialog.get_by_label("Remind me to change it on").focus()
+        page.keyboard.type("05052027", delay=60)
         walk.dialog.locator("h2").click()
         walk.says("Saved")
         claude = next(k for k in library.all_keys() if k["label"] == "Claude (2)")
-        assert claude["sign_in"] == "Google" and claude["renew_at"].startswith("2027-06-0")
+        assert claude["sign_in"] == "Google" and claude["renew_at"].startswith("2027-05-0")
         assert claude["paid_at"]
         walk.shot("26-key-dates", full=False)
         walk.button("Close", walk.dialog).click()

@@ -30,32 +30,69 @@
     if (!project.owner) { QM.toast('Choose who pays for this project first.', true); return; }
     const plan = await QM.load(`/api/projects/${project.id}/connect`, control);
     if (!plan) return;
+    const dialog = QM.dialog(`Connect ${project.name}`, steps(project, plan, () => dialog.close()), 'wide');
+  };
+
+  function steps(project, plan, close) {
     const names = list([...new Set(plan.changes.map(change => change.service_name))]);
     const {autostart} = QM.state.settings;
     const start = h('input', {type: 'checkbox', checked: true});
-    const run = control => QM.act(control, async () => {
-      const result = await QM.api(`/api/projects/${project.id}/connect`, {version: plan.version});
-      if (autostart === false && start.checked) await QM.api('/api/settings', {autostart: true});
-      dialog.close();
-      return result;
-    }, `${project.name} is connected. Restart the app so it reads its settings again.`);
-    const dialog = QM.dialog(`Connect ${project.name}`, h('div', {class: 'stack'}, plan.changes.length ? [
+    const run = async control => {
+      const done = await QM.act(control, async () => {
+        const result = await QM.api(`/api/projects/${project.id}/connect`, {version: plan.version});
+        if (autostart === false && start.checked) await QM.api('/api/settings', {autostart: true});
+        close();
+        return result;
+      }, `${project.name} is connected. Restart the app so it reads its settings again.`);
+      if (done) return;
+      const now = await QM.load(`/api/projects/${project.id}/connect`); // a file changed meanwhile, so show it as it is now
+      if (!now) return;
+      const next = steps(project, now, close);
+      box.replaceWith(next);
+      next.querySelector('.primary').focus();
+    };
+    const box = h('div', {class: 'stack'}, plan.changes.length ? [
       h('p', null, `This project will get its ${names} key from QuotaMesh. When a key is empty, limited or rejected, the next key paid by ${project.owner} takes over.`),
       changes(plan), kept(plan),
       h('p', {class: 'notice'}, 'QuotaMesh has to be running whenever this project makes a call. Undo puts these lines back.'),
       autostart === false && h('label', {class: 'option'}, start, h('span', null, h('strong', null, QM.state.desktop ? 'Open QuotaMesh when I sign in' : 'Start QuotaMesh with Windows'), h('span', {class: 'muted'}, QM.state.desktop ? QM.quietStart() : 'It runs in the background, without a window.'))),
       plan.needs_recovery && h('p', null, 'The real key leaves the file, so save a recovery file first. It is your copy if this computer breaks.'),
-      h('div', {class: 'actions end'}, button('Cancel', () => dialog.close()),
+      h('div', {class: 'actions end'}, button('Cancel', close),
         button(plan.needs_recovery ? 'Save recovery file, then connect' : 'Connect', event => (plan.needs_recovery ? QM.recoveryDialog(() => run(null)) : run(event.currentTarget)), 'primary')),
     ] : [h('p', null, 'None of the keys in this project can be switched automatically.'), kept(plan),
-      h('div', {class: 'actions end'}, button('Close', () => dialog.close(), 'primary'))]), 'wide');
-  };
+      h('div', {class: 'actions end'}, button('Close', close, 'primary'))]);
+    return box;
+  }
 
   QM.disconnect = async (project, control) => {
     const sure = await QM.confirm(`Undo Connect for ${project.name}?`, 'Its files get their own keys back, exactly as they were. It will no longer switch keys by itself.', 'Undo Connect', false);
-    if (sure) await QM.act(control, () => QM.api(`/api/projects/${project.id}/disconnect`, {}),
-      result => (result.missed.length ? `Undone, but some lines had been changed by hand in ${list(result.missed)}. Please check them.` : 'Undone. Restart the app so it reads its settings again.'));
+    if (!sure) return;
+    let dialog = null;
+    const undo = async (control, leave = false) => {
+      const result = await QM.act(control, () => QM.api(`/api/projects/${project.id}/disconnect`, {leave}));
+      if (!result) return;
+      const again = dialog;
+      dialog?.close();
+      if (result.left.length && !leave) {
+        dialog = QM.dialog(`${project.name} is still connected`, stuck(result.left, undo), 'wide');
+        if (again) QM.toast('These lines are still left.', true);
+      } else QM.toast(leave ? `${project.name} is no longer connected.`
+        : result.missed.length ? `Undone, but some lines had been changed by hand in ${list(result.missed)}. Please check them.`
+          : 'Undone. Restart the app so it reads its settings again.');
+    };
+    await undo(control);
   };
+
+  // What Undo could not put back. A person can do it by hand, bring the file back, or give up.
+  const stuck = (left, undo) => h('div', {class: 'stack'},
+    h('p', null, 'QuotaMesh could not put these lines back. Change them by hand, or bring the file back, and try again.'),
+    left.map(({file, why, lines}) => h('section', {class: 'part'}, h('h3', null, file), h('p', {class: 'muted'}, why),
+      h('ul', {class: 'places'}, lines.map(({name, line, remove, key, label}) => h('li', null, h('strong', null, name),
+        h('span', null, line && `Line ${line}. `, remove ? 'Take this line out.' : key ? `Put your own key back: ${label}.` : 'Put back what was there before.'),
+        QM.key(key) && button('Copy the key', event => QM.copyKey(QM.key(key), event.currentTarget), 'small', {'aria-label': `Copy ${label}`})))))),
+    h('p', {class: 'muted small'}, 'If you leave the lines as they are, the project no longer counts as connected.'),
+    h('div', {class: 'actions end'}, button('Leave them as they are', event => undo(event.currentTarget, true)),
+      button('Try again', event => undo(event.currentTarget), 'primary')));
 
   QM.limitDialog = project => {
     const amount = (label, value) => h('input', {type: 'number', min: 0, step: '0.01', inputmode: 'decimal', value: value ?? '', placeholder: 'No limit', 'aria-label': label});

@@ -88,12 +88,14 @@
   const unfolded = new Map();
   const isOpen = project => unfolded.get(project.id) ?? (QM.state.projects.length <= 5 || Boolean(text) || Boolean(project.exists && missing(project).length));
 
+  // A drive that is not connected comes back, a deleted folder does not.
+  const away = project => !project.exists && h('span', {class: 'status rejected'}, project.gone ? 'Folder missing' : 'Folder cannot be reached');
+
   function summary(project) {
     const gone = missing(project).length;
     const broken = project.keys.filter(entry => QM.BROKEN.includes(QM.key(entry.id)?.state) && entry.places.some(place => !place.connected && !place.commented)).length;
     return h('div', {class: 'summary'}, project.connected_at && h('span', {class: 'status working'}, 'Connected'),
-      !project.exists ? h('span', {class: 'status rejected'}, 'Folder missing')
-        : gone > 0 && h('span', {class: 'status rejected'}, gone === 1 ? 'File deleted' : `${gone} files deleted`),
+      away(project) || gone > 0 && h('span', {class: 'status rejected'}, gone === 1 ? 'File deleted' : `${gone} files deleted`),
       broken > 0 && h('span', {class: 'status rejected'}, QM.count(broken, 'broken key')),
       h('span', {class: 'muted'}, [project.owner, QM.count(project.keys.length, 'key')].filter(Boolean).join(' · ')));
   }
@@ -101,7 +103,7 @@
   // What a look at the files found, as a number that says whether opening it is worth it.
   const troubles = project => {
     const {lost = [], odd = [], missing = [], open = [], baked = [], mixed = [], overridden = [], unread = []} = project.checkup || {};
-    return lost.length + odd.length + missing.filter(gap => gap.needed.length && (gap.exists || project.checkup.files.length)).length
+    return QM.lost(project.id, lost).length + odd.length + missing.filter(gap => gap.needed.length && (gap.exists || project.checkup.files.length)).length
       + [open, baked, mixed, overridden, unread].filter(rows => rows.length).length;
   };
   const checkupButton = project => {
@@ -125,7 +127,7 @@
         open ? h('div', {class: 'actions'}, QM.ownerSelect(project.owner, change, `Who pays for ${project.name}`),
           project.connected_at && button('Limit', () => QM.limitDialog(project), '', {'aria-label': `Spending limit for ${project.name}`}),
           project.connected_at && button('Undo Connect', event => QM.disconnect(project, event.currentTarget), '', {'aria-label': `Undo Connect for ${project.name}`}),
-          project.exists && !project.computer && checkupButton(project), !project.exists && !project.computer && forgetButton(project),
+          project.exists && !project.computer && checkupButton(project), away(project), project.gone && !project.computer && forgetButton(project),
           QM.canConnect(project) && button('Connect', event => QM.connect(project, event.currentTarget), 'primary', {'aria-label': `Connect ${project.name}`})) : summary(project)),
       h('div', {id, hidden: !open}, open && contents(project)));
   }
@@ -162,8 +164,7 @@
     const words = text.toLowerCase().split(/\s+/).filter(Boolean);
     const found = (...parts) => words.every(word => parts.join(' ').toLowerCase().includes(word));
     const labels = ids => ids.map(id => QM.key(id)?.label);
-    // A deleted project without copies of its files has nothing left to offer.
-    const projects = QM.state.projects.filter(project => project.exists || project.connected_at || project.keys.length);
+    const projects = QM.projects();
     const deleted = QM.state.projects.filter(project => !projects.includes(project) && missing(project).length && found(project.name, project.path));
     const remote = QM.state.elsewhere.filter(item => item.files.length && found(item.project, item.device, item.remote, ...labels(item.keys)));
     const waiting = QM.state.waiting.filter(folder => found(folder.name, folder.path));
@@ -181,7 +182,7 @@
       button('Set up', event => QM.checkup(folder, event.currentTarget), 'primary', {'aria-label': `Set up ${folder.name}`}))))),
     remote.length > 0 && h('h2', {class: 'section'}, 'On your other devices'), remote.map(remoteCard),
     deleted.length > 0 && h('h2', {class: 'section'}, 'Deleted from this computer'), deleted.map(project => h('section', {class: 'card project'},
-      h('div', {class: 'card-head'}, h('div', {class: 'key-name'}, h('h2', null, project.name), h('span', {class: 'muted small path'}, project.path)), h('div', {class: 'actions'}, forgetButton(project))), goneFiles(project))));
+      h('div', {class: 'card-head'}, h('div', {class: 'key-name'}, h('h2', null, project.name), h('span', {class: 'muted small path'}, project.path)), h('div', {class: 'actions'}, project.gone && forgetButton(project))), goneFiles(project))));
   }
 
   QM.views['/projects'] = {

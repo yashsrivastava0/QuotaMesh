@@ -196,7 +196,7 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
       const same = twins(element, area), left = row >= 0 && (rows()[row] || rows().pop());
       const target = same[nth] || same[0]
         || (card && [...area.querySelectorAll('[data-id]')].find(item => item.dataset.id === card)?.querySelector('button,select'))
-        || (left && (left.querySelector(element.tagName) || left.querySelector('button,select')));
+        || (left && ([...left.querySelectorAll('button')].find(other => other.textContent === element.textContent) || left.querySelector(element.tagName) || left.querySelector('button,select')));
       for (const element of QM.solid([target, document.getElementById('main')])) {
         element.focus({preventScroll: true});
         if (document.activeElement === element) return;
@@ -235,6 +235,8 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
   QM.tile = key => h('span', {class: 'tile ' + key.kind, 'aria-hidden': 'true'}, (key.service_name || '?')[0].toUpperCase());
   QM.current = key => key.places.filter(place => !place.gone);
   QM.usedIn = key => [...new Set(QM.current(key).map(place => place.project))];
+  // A deleted project without keys is listed only for the copies of its files.
+  QM.projects = () => QM.state.projects.filter(project => project.exists || project.connected_at || project.keys.length);
   QM.key = id => QM.state.keys.find(key => key.id === id);
   QM.names = keys => keys.slice(0, 4).map(key => key.label).join(', ') + (keys.length > 4 ? ` and ${keys.length - 4} more` : '');
   // "Claude (3)" says little away from the list of keys, so a name that was made up reads "Claude key".
@@ -265,6 +267,22 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
     select.addEventListener('keypress', press);
     select.addEventListener('change', () => { if (pressed) waiting = select.value !== before; else finish(false); });
     select.addEventListener('blur', () => { if (waiting) finish(true); });
+  };
+
+  // A typed date changes at every digit of the year. It counts once Enter is pressed or the field is
+  // left; a date picked from the calendar counts at once.
+  QM.dateInput = (name, moment, commit) => {
+    let typing = false, waiting = false;
+    const input = h('input', {type: 'date', name, max: '9999-12-31', value: moment ? QM.lastDay(moment).toLocaleDateString('sv') : ''});
+    const finish = () => { if (waiting) { waiting = false; commit(input); } };
+    input.addEventListener('pointerdown', () => { typing = false; });
+    input.addEventListener('keydown', event => {
+      typing = true;
+      if (event.key === 'Enter') finish();
+    });
+    input.addEventListener('change', () => { waiting = true; if (!typing) finish(); });
+    input.addEventListener('blur', finish);
+    return input;
   };
 
   const owners = () => [...new Set(['Company', 'Mine', ...QM.state.owners])];
@@ -343,7 +361,8 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
   let titles = 0;
   QM.dialog = (title, content, className = '') => {
     const id = `dialog-title-${++titles}`, opened = performance.now();
-    const back = document.activeElement !== document.body && QM.spot(document.activeElement);
+    const main = document.getElementById('main');
+    const back = QM.spot(document.activeElement === document.body ? main : document.activeElement);
     const dialog = h('dialog', {class: className, 'aria-labelledby': id},
       h('div', {class: 'dialog-head'}, h('h2', {id}, title),
         h('button', {type: 'button', class: 'close', 'aria-label': 'Close', onclick: () => dialog.close()}, '×')),
@@ -352,7 +371,7 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
       if (dialog.contains(toast)) document.body.append(toast);
       dialog.remove();
       // The browser returns the focus by itself, unless the control was redrawn meanwhile.
-      if (back && document.activeElement === document.body) back();
+      if (document.activeElement === document.body) back();
     });
     // A click on the backdrop lands on the dialog element itself. The second half of a double
     // click does too, and typed text must not be lost by a click beside the form.
@@ -419,7 +438,7 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
       .map(key => ({kind: 'key', key, rank: QM.working(key).length ? QM.BROKEN.indexOf(key.state) : -1}))
       .sort((a, b) => a.rank - b.rank);
     const ending = state.keys.filter(key => QM.ending(key) && used(key)).sort(QM.byEnd);
-    const unknown = state.keys.filter(key => key.service === 'unknown');
+    const unknown = state.keys.filter(key => key.service === 'unknown' && !key.replaced_at);
     // First what strangers can use or what is broken now, then what ends, costs or can wait.
     return QM.solid([
       state.folders.filter(folder => !folder.exists || folder.problem).map(folder => ({kind: 'folder', folder, weight: 0})),

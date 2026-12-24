@@ -122,7 +122,7 @@
       !item.gone && item.browser && h('em', {class: 'warn'}, 'sent to every visitor’s browser'));
 
     const amount = h('input', {type: 'number', min: 0, step: '0.01', inputmode: 'decimal', placeholder: '20.00', 'aria-label': 'Credit in dollars'});
-    const expires = h('input', {name: 'expires', type: 'date', value: key.expires_at ? QM.lastDay(key.expires_at).toLocaleDateString('sv') : '', onchange: () => send(expires, {expires: expires.value || null})});
+    const expires = QM.dateInput('expires', key.expires_at, input => send(input, {expires: input.value || null}));
     const services = h('select', {name: 'service'},
       QM.state.services.filter(item => item.id !== 'private_key').map(item => h('option', {value: item.id, selected: item.id === key.service}, item.name)));
     QM.onChoice(services, () => send(services, {service: services.value}));
@@ -379,7 +379,7 @@
     const order = kinds.map(kind => kind.name), folded = kinds.find(kind => kind.id === 'id').name;
     const sorted = [...groups].sort(([a], [b]) => (group === 'kind' ? order.indexOf(a) - order.indexOf(b) : a.localeCompare(b)));
     QM.fill(list, sorted.map(([name, rows]) => {
-      rows.sort((a, b) => (soonest && QM.byEnd(a, b)) || ORDER.indexOf(a.state) - ORDER.indexOf(b.state) || a.service_name.localeCompare(b.service_name) || a.label.localeCompare(b.label));
+      rows.sort((a, b) => (soonest && QM.byEnd(a, b)) || ORDER.indexOf(a.state) - ORDER.indexOf(b.state) || a.service_name.localeCompare(b.service_name) || a.label.localeCompare(b.label, 'en', {numeric: true}));
       const heading = [name === LAST ? none : name, h('span', {class: 'muted'}, String(rows.length))];
       const content = h('ul', {class: 'rows'}, rows.map(row));
       return name === folded && !filter.text && !filter.kind && !filter.tag
@@ -412,7 +412,7 @@
           button('Tags…', () => tagKeys(keys)),
           QM.ownerSelect(undefined, owner => change({owner}), 'Who pays for the selected keys'),
           button('Share…', () => QM.shareKeys(keys)),
-          button('To change', () => change({renew: new Date(Date.now() - 86400000).toLocaleDateString('sv')}, 'Home lists them until each one is changed')),
+          button('Mark to change', () => change({renew: new Date(Date.now() - 86400000).toLocaleDateString('sv')}, 'Home lists them until each one is changed')),
           button('Copy as .env', event => QM.copyEnv(keys, event.currentTarget)),
           button('Remove', async event => {
             const control = event.currentTarget;

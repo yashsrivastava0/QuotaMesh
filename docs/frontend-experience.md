@@ -19,7 +19,7 @@ folders and scan at once.
 
 | Page | What is there |
 | --- | --- |
-| **Home** `/` | Counts by state (each opens Keys filtered), "Needs attention" with the most urgent first, **Add a project folder** while no folder is watched, one question about this computer's tools, "Who pays for these projects?" (**Undo** after setting all of them), "Worth making safer" (in code, in Git, sent to browsers, same password twice), and recent changes. Long lists show five rows and **Show all** |
+| **Home** `/` | Counts by state (each opens Keys filtered), "Needs attention" with the most urgent first, **Add a project folder** while no folder is watched, one question about this computer's tools, "Who pays for these projects?" (**Undo** after setting all of them), "Worth making safer" (in Git, sent to browsers, next in a commit, ignored because the computer sets the same variable, in code, same password twice), and recent changes. Long lists show five rows and **Show all** |
 | **Keys** `/keys` | Search, grouping by type, project, account, owner, tag or device, filters with **Clear filters** (also "Not used", "Deployed on" and "Also on" a device), Copy on each row, **Select** (tags, who pays, share, copy as `.env`, remove; it counts ticked keys that a filter hides), **Check all** and **Add key**. "Expires soon" is sorted by date. IDs and public keys are folded away at the end |
 | **Projects** `/projects` | Each project's files and keys, its IDs, kept copies of `.env` files, who pays, the key in use now, requests and dollars in 30 days, the spending limit, **Check-up** with the number of things to look at, **Connect**, **Undo Connect** and **Limit**. With more than five projects each one is folded to its name, path, owner, number of keys and state; a search or a deleted file opens it. Below: folders without a `.env` file yet (**Set up**), projects of other devices, and deleted projects whose `.env` files are kept |
 | **Settings** `/settings` | Folders (scan now, add, stop watching), where to look (code, tools), copies of your keys in chats and command histories, your devices, automatic checks, the paid one-token check, notifications (apps), the recovery file (the apps can also restore one), Start with Windows (Windows) or Open at login (Mac app), and lists to take along (calendar, accounts and keys, everything as text, hidden notices) |
@@ -50,6 +50,8 @@ back from Settings, or by itself when it changes. The number in the menu leaves 
 - **Connect** and **Change this key**: the exact lines before and after, with secrets masked, and
   the keys that stay as they are with the reason.
 - **Recovery file**: two passphrase fields; the file downloads.
+- **Still connected**: the lines that Undo Connect could not put back, with **Try again** and **Leave them
+  as they are**.
 - Removing a key, undoing a connection and leaving a folder ask first.
 
 ## Behaviour
@@ -57,10 +59,13 @@ back from Settings, or by itself when it changes. The number in the menu leaves 
 - **Live:** the page listens on `/events` and reloads its data when something changes. The note
   under the menu says "Only on this computer", or "QuotaMesh is not running".
 - **No lost typing:** an area is not redrawn while you type or choose in it, and a redraw keeps
-  text that is not saved yet. A click beside a dialog does not close it while it holds such text.
+  text that is not saved yet. A click beside a dialog does not close it while it holds such text, and
+  **Back** in a dialog finds the form as it was.
+- **Files that change meanwhile:** the lines on the screen are never written then. The new ones are shown.
 - **Keyboard:** `/` jumps to search. Dialogs close with Escape. Buttons and fields have labels.
   Focus returns to the same control after a redraw or a closed dialog, or to the row that took its
   place. In a list such as "Who pays" the arrow keys choose, and Enter or leaving it saves.
+- **Typed dates** count when the field is left or Enter is pressed, never digit by digit.
 - **Back** closes whatever is open above the page.
 - **Double clicks** count once: a button rests until its dialog is there.
 - **Dates:** `QM.lastDay` gives the last day a key works, for every place that shows or counts it.
