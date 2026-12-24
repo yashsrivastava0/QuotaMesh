@@ -1,0 +1,72 @@
+name: Windows app
+
+# Builds the installer on Windows, installs it, drives the app, and keeps the installer for 30 days.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/windows-app.yml"
+      - "packaging/windows/**"
+      - "scripts/windows_app_smoke.py"
+      - "src/**"
+      - "pyproject.toml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: python -m pip install '.[windows,dev]'
+      - run: pytest -q
+      - run: packaging\windows\build.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: QuotaMesh-windows
+          path: dist/*-setup.exe
+          retention-days: 30
+
+  try:
+    name: ${{ matrix.name }}
+    needs: build
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: Windows Server 2025, os: windows-2025}
+          - {name: Windows 11 on ARM, os: windows-11-arm}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m pip install httpx
+      - uses: actions/download-artifact@v4
+        with:
+          name: QuotaMesh-windows
+          path: dist
+      - name: Clear the first-use questions away and use a screen that fits the window
+        continue-on-error: true
+        run: |
+          Stop-Process -Name WWAHost, UserOOBEBroker, CloudExperienceHostBroker -Force -ErrorAction SilentlyContinue
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+      - run: python scripts/windows_app_smoke.py (Get-Item dist\*-setup.exe).FullName --screenshots output/windows
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots-${{ matrix.os }}
+          path: output/windows

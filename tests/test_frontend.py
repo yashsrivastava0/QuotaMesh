@@ -1,123 +1,150 @@
-"""Task-page contracts, safe feedback, and isolated demo edge cases."""
+"""The dashboard page is private and strict; the demo is isolated and shows the real flow."""
 
+import os
 import re
-from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import httpx
 import pytest
 
 from quotamesh.app import create_app
-from quotamesh.demo import GUIDES, SCENARIOS, configure_demo
+from quotamesh.demo import create_demo
+from quotamesh.envfile import parse_env
 from quotamesh.routes.dashboard import PAGES
-from quotamesh.wallet import snapshot
+from quotamesh.routes.library import snapshot
 
 
-async def test_task_pages_are_authenticated_local_and_versioned(tmp_path):
+def client_for(app):
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver")
+
+
+async def test_pages_are_private_versioned_and_safe_under_a_strict_policy(tmp_path):
+    """Only external scripts and one JSON data block; nothing inline, nothing from elsewhere."""
     app = create_app(
         tmp_path,
         httpx.MockTransport(lambda r: pytest.fail("Pages must not probe providers")),
         allow_test_host=True,
     )
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://testserver"
-    ) as client:
+    app.state.library.add_secret(
+        name="</script><b>x", value="Tr0ub4dor&3", username=None, note=None, owner=None
+    )
+    async with client_for(app) as client:
         for path in PAGES:
             assert (await client.get(path)).status_code == 401
         await client.get("/bootstrap", params={"token": app.state.bootstrap_token})
-        for path, (page, _, _) in PAGES.items():
+        for path in PAGES:
             response = await client.get(path)
-            assert response.status_code == 200
-            assert f'data-page="{page}"' in response.text
-            assert response.text.count('aria-current="page"') == 1
-            for asset in re.findall(r'(?:src|href)="(/static/[^\"]+)"', response.text):
+            html = response.text
+            assert response.status_code == 200 and html.count('aria-current="page"') == 1
+            assert response.headers["cache-control"] == "no-store"
+            policy = response.headers["content-security-policy"]
+            assert "script-src 'self';" in policy and "unsafe" not in policy
+            for tag in re.findall(r"<script\b[^>]*>", html, re.IGNORECASE):
+                assert re.search(r'\bsrc="/static/', tag) or 'type="application/json"' in tag, tag
+            assert not re.search(r"<[^>]*\sstyle\s*=|<[^>]*\son[a-z]+\s*=", html, re.IGNORECASE)
+            assert "<style" not in html and "javascript:" not in html
+            assert "</script><b>" not in html and "Tr0ub4dor" not in html
+            for asset in re.findall(r'(?:src|href)="(/static/[^\"]+)"', html):
                 assert re.search(r"\?v=[a-f0-9]{12}$", asset)
                 assert (await client.get(asset)).status_code == 200
-        assert 'id="credential-form"' not in (await client.get("/connect")).text
-        assert 'id="test-form"' not in (await client.get("/access")).text
-        assert (await client.get("/profiles?profile=missing")).status_code == 404
 
 
-async def test_configuration_field_errors_do_not_echo_inputs(tmp_path):
-    app = create_app(tmp_path, allow_test_host=True)
-    auth = {"Authorization": "Bearer " + app.state.local_key}
-    secret = "do-not-echo-this-secret\n"
+async def test_the_browser_stays_signed_in_after_a_restart(tmp_path):
+    first = create_app(tmp_path, allow_test_host=True)
+    async with client_for(first) as client:
+        response = await client.get("/bootstrap", params={"token": first.state.bootstrap_token})
+        assert "max-age=" in response.headers["set-cookie"].lower()
+        cookies = client.cookies
+    token = first.state.session_token
+    first.state.store.close()
+    assert token.encode() not in b"".join(p.read_bytes() for p in tmp_path.glob("*.db*"))
+    second = create_app(tmp_path, allow_test_host=True)
+    async with client_for(second) as client:
+        client.cookies = cookies
+        assert (await client.get("/")).status_code == 200
+
+
+def test_bundled_scripts_avoid_html_injection_inline_styles_and_storage():
+    static = Path(__file__).parents[1] / "src" / "quotamesh" / "ui" / "static"
+    scripts = sorted(static.rglob("*.js"))
+    assert {"core.js", "app.js", "home.js", "keys.js"} <= {path.name for path in scripts}
+    for path in scripts:
+        text = path.read_text(encoding="utf-8")
+        for forbidden in (
+            "innerHTML",
+            "outerHTML",
+            "insertAdjacentHTML",
+            "document.write",
+            "eval(",
+            "new Function",
+            "localStorage",
+            "sessionStorage",
+            "indexedDB",
+            ".style.",
+            "setAttribute('style'",
+        ):
+            assert forbidden not in text, (path.name, forbidden)
+
+
+def test_asset_digest_is_computed_once_per_file_version(tmp_path, monkeypatch):
+    from quotamesh.routes import dashboard
+
+    static = tmp_path / "static"
+    static.mkdir()
+    asset = static / "probe.js"
+    asset.write_text("'use strict';", encoding="utf-8")
+    monkeypatch.setattr(dashboard, "UI", tmp_path)
+    dashboard._asset_digest.cache_clear()
+    first = dashboard.asset_url("probe.js")
+    assert re.fullmatch(r"/static/probe\.js\?v=[a-f0-9]{12}", first)
+    assert dashboard.asset_url("probe.js") == first
+    assert dashboard._asset_digest.cache_info().hits == 1
+    asset.write_text("'use strict'; // changed", encoding="utf-8")
+    assert dashboard.asset_url("probe.js") != first
+    dashboard._asset_digest.cache_clear()
+
+
+@pytest.fixture
+def demo(tmp_path):
+    app = create_demo(tmp_path.resolve(), 8788)
+    yield app
+    app.state.store.close()
+
+
+def test_demo_shows_every_state_and_a_connected_project(demo):
+    state = snapshot(demo)
+    assert state["demo"] and state["settings"]["autostart"] is None
+    assert {"working", "no_credit", "limited", "unchecked"} <= {k["state"] for k in state["keys"]}
+    projects = {project["name"]: project for project in state["projects"]}
+    assert set(projects) == {"online-shop", "research-agent", "client-site", "blog"}
+    assert projects["blog"]["owner"] is None  # so Home asks who pays
+    agent = projects["research-agent"]
+    assert {c["service"] for c in agent["connections"]} == {"gemini", "anthropic"}
+    assert agent["usage"]["cost_usd"] > 0 and agent["usage"]["unknown_cost"] == 0
+    assert {"empty", "connected", "switched"} <= {event["kind"] for event in state["events"]}
+
+
+def test_demo_keys_are_made_when_it_starts(demo, tmp_path):
+    source = Path(create_demo.__code__.co_filename).read_text(encoding="utf-8")
+    env = parse_env((tmp_path / "Projects/client-site/server/.env").read_bytes())
+    for entry in env.entries.values():
+        value = entry.value.reveal()
+        assert value not in source and value[-12:] not in source
+
+
+async def test_demo_stays_inside_its_own_folder(demo, tmp_path):
+    other = tmp_path / "real-project"
+    other.mkdir()
+    (other / ".env").write_text("OPENAI_API_KEY=untouched\n", encoding="utf-8")
+    demo.state.session_token = "demo-session"
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+        transport=httpx.ASGITransport(app=demo), base_url="http://127.0.0.1:8788"
     ) as client:
-        response = await client.post(
-            "/api/credentials",
-            headers=auth,
-            json={
-                "provider_id": "custom",
-                "plan_type": "not-a-plan",
-                "secret_value": secret,
-                "base_url": "http://127.0.0.1:8799/v1",
-            },
-        )
-        assert response.status_code == 400
-        assert "do-not-echo" not in response.text
-        assert "input" not in response.text and "ctx" not in response.text
-        fields = response.json()["error"]["fields"]
-        assert any(f["path"] == ["plan_type"] for f in fields)
-        response = await client.post(
-            "/api/profiles",
-            headers=auth,
-            json={"slug": "Invalid Slug", "name": "Example", "targets": []},
-        )
-        assert response.status_code == 400
-        assert any(f["path"] == ["slug"] for f in response.json()["error"]["fields"])
-        assert "Invalid Slug" not in response.text
-
-
-@pytest.mark.parametrize(
-    "scenario,reason",
-    [
-        ("expired", "expired"),
-        ("missing-env", "missing_secret"),
-        ("accounting", "accounting_unavailable"),
-    ],
-)
-async def test_demo_explanations_offer_actions_without_upstream_calls(tmp_path, scenario, reason):
-    app = create_app(
-        tmp_path,
-        httpx.MockTransport(lambda r: pytest.fail("Explain must not generate")),
-        allow_test_host=True,
-    )
-    app.state.demo_mode = True
-    app.state.demo_base_url = "http://127.0.0.1:8799/v1"
-    configure_demo(app, app.state.demo_base_url, scenario)
-    auth = {"Authorization": "Bearer " + app.state.local_key}
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://testserver"
-    ) as client:
-        data = (await client.get("/api/explain", headers=auth)).json()
-        decision = next(d for d in data["decisions"] if d["skip_reason"] == reason)
-        assert decision["recovery_action"]["label"]
-        assert decision["recovery_action"]["credential_id"] == decision["credential_id"]
-        assert not app.state.store.recent_attempts()
-        assert "fake-" not in str(data["profile"])
-
-
-def test_demo_guides_and_reset_are_complete_and_isolated(tmp_path):
-    app = create_app(tmp_path)
-    assert set(GUIDES) == set(SCENARIOS)
-    for scenario in SCENARIOS:
-        configure_demo(app, "http://127.0.0.1:8799/v1", scenario)
-        assert app.state.demo_scenario == scenario
-        assert GUIDES[scenario]
-    configure_demo(app, "http://127.0.0.1:8799/v1", "large")
-    assert len(app.state.store.safe_routing(datetime.now(UTC))["credentials"]) == 38
-    configure_demo(app, "http://127.0.0.1:8799/v1", "empty")
-    assert not app.state.store.safe_routing(datetime.now(UTC))["credentials"]
-    assert not app.state.store.profiles()
-
-
-async def test_expiry_boundary_uses_controlled_time(tmp_path):
-    app = create_app(tmp_path, allow_test_host=True)
-    configure_demo(app, "http://127.0.0.1:8799/v1", "expired")
-    anchor = datetime(2026, 10, 7, 12, tzinfo=UTC)
-    app.state.store.edit_credential(1, {"trial_expires_at": anchor.isoformat()})
-    assert not snapshot(app.state.store, anchor - timedelta(seconds=1))["buckets"]["TRIAL_CREDIT"][
-        0
-    ]["keys"][0]["expired"]
-    assert snapshot(app.state.store, anchor)["buckets"]["TRIAL_CREDIT"][0]["keys"][0]["expired"]
+        client.cookies.set("qm_session_8788", "demo-session")
+        for path in (str(other), str(tmp_path / "Projects" / ".." / "real-project")):
+            refused = await client.post("/api/folders", json={"paths": [path]})
+            assert refused.status_code == 400
+            assert "sample folder" in refused.json()["error"]["message"]
+        assert (await client.post("/api/settings", json={"autostart": True})).status_code == 400
+    assert [f["path"] for f in demo.state.library.folders()] == [str(tmp_path / "Projects")]
+    assert os.environ["QUOTAMESH_KEYCHAIN"] == "off"

@@ -1,5 +1,7 @@
 # Phase three: Capacity Wallet and Project Profiles
 
+> **History.** This describes version 0.2, the AI gateway, which 0.3.0 replaced. See the [README](../README.md).
+
 Task: phase-three. Read all 65 pages of the v0.3 product PDF; repository ROADMAP.md
 consolidates the PDF's foundation/pass-through stages into five deliverable phases.
 Phase three is the wallet/profile milestone, not the entire MVP.

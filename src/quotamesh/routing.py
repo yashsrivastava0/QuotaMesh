@@ -1,4 +1,4 @@
-"""Runtime snapshot adapter around the pure candidate function."""
+"""Choose a key for an old ``qm/<name>`` route, and explain why none is usable."""
 
 import hashlib
 import os
@@ -6,14 +6,69 @@ from datetime import UTC, datetime
 
 from quotamesh.engine.select import candidates, quota_key
 
+# Why a key was skipped, and what to do about it.
+REASONS = {
+    "no_credentials": ("No key is saved for this service.", "add_key", "Add a key"),
+    "disabled": ("The route or this key is turned off.", "turn_on", "Turn the key on"),
+    "expired": ("This key's expiry date has passed.", "replace_key", "Replace the key"),
+    "invalid": ("The service rejected this key.", "replace_key", "Replace the key"),
+    "unusable": (
+        "The account has no credit or is not allowed.",
+        "check_account",
+        "Add credit to the account",
+    ),
+    "trial_blocked": (
+        "This route does not allow trial keys.",
+        "connect_project",
+        "Connect the project in the dashboard instead",
+    ),
+    "paid_blocked": (
+        "This route does not allow paid keys.",
+        "connect_project",
+        "Connect the project in the dashboard instead",
+    ),
+    "missing_secret": (
+        "The environment variable for this key is not set.",
+        "set_variable",
+        "Set the variable, or paste the key in the dashboard",
+    ),
+    "cooldown": ("This key is rate limited for this model.", "wait", "Wait until recovery_at"),
+    "exhausted": ("This key's quota is used up.", "wait", "Wait until recovery_at"),
+    "degraded": ("The service or model failed a moment ago.", "wait", "Wait until recovery_at"),
+    "cap_reached": (
+        "The route reached its spending limit.",
+        "wait",
+        "Wait for the next UTC day or month",
+    ),
+    "unknown_price": (
+        "A spending limit needs both token prices.",
+        "connect_project",
+        "Connect the project in the dashboard instead",
+    ),
+    "unknown_spend": (
+        "The cost of an earlier request is unknown, so the limit cannot be measured.",
+        "wait",
+        "Wait for the next UTC day or month",
+    ),
+    "accounting_unavailable": (
+        "Paid use could not be recorded, so paid keys are paused.",
+        "check_storage",
+        "Free some disk space, then restart QuotaMesh",
+    ),
+}
+
+
+def explained(decision):
+    """One decision with its reason in words, for the caller of a blocked route."""
+    reason = REASONS.get(decision["skip_reason"])
+    if reason is None:
+        return decision | {"explanation": "This key can be used.", "recovery_action": None}
+    text, code, label = reason
+    return decision | {"explanation": text, "recovery_action": {"code": code, "label": label}}
+
 
 def decision_snapshot(app, slug="default"):
-    snapshot = runtime_snapshot(app, slug)
-    return snapshot["decisions"], snapshot["profile"], snapshot["credentials"]
-
-
-def runtime_snapshot(app, slug="default"):
-    """Read one state/clock snapshot; callers must never serialize its credentials."""
+    """Decisions, the route and its keys at one moment. Never serialize the keys."""
     now = datetime.now(UTC)
     profile, targets, credentials, states, usage = app.state.store.routing_snapshot(now, slug)
     for credential in credentials:
@@ -60,11 +115,4 @@ def runtime_snapshot(app, slug="default"):
         for decision in decisions:
             if decision["plan_type"] in {"PAID", "UNKNOWN"}:
                 decision.update(eligible=False, skip_reason="accounting_unavailable")
-    return {
-        "evaluated_at": now.isoformat(),
-        "decisions": decisions,
-        "profile": profile,
-        "targets": targets,
-        "usage": usage,
-        "credentials": {c["id"]: c for c in credentials},
-    }
+    return decisions, profile, {c["id"]: c for c in credentials}

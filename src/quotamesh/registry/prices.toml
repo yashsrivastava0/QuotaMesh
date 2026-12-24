@@ -1,0 +1,251 @@
+# Pay-as-you-go list prices in US dollars per million tokens, used to estimate what a key has spent.
+#
+# A model that is not listed here gets no estimate: QuotaMesh then shows its tokens only.
+# cached = read from the prompt cache; written / written_hour = stored for 5 minutes / 1 hour.
+# above + long = the prices for the whole request once its input is larger than this many tokens.
+# changes + then = prices that the service has announced from that day on.
+
+# --- https://platform.claude.com/docs/en/about-claude/pricing, read 2026-12-23
+
+[prices.anthropic."claude-fable-5-2"]
+input = 8
+cached = 0.2
+output = 40
+written = 10
+written_hour = 16
+
+[prices.anthropic."claude-fable-5-1"]
+input = 10
+cached = 0.25
+output = 50
+written = 12.5
+written_hour = 20
+
+[prices.anthropic."claude-fable-5"]
+input = 10
+cached = 1
+output = 50
+written = 12.5
+written_hour = 20
+
+[prices.anthropic."claude-opus-5-6 claude-opus-5-5"]
+input = 4
+cached = 0.2
+output = 20
+written = 5
+written_hour = 8
+
+[prices.anthropic."claude-opus-5 claude-opus-4-8 claude-opus-4-7 claude-opus-4-6 claude-opus-4-5"]
+input = 5
+cached = 0.5
+output = 25
+written = 6.25
+written_hour = 10
+
+[prices.anthropic."claude-sonnet-5-6 claude-sonnet-5-5"]
+input = 2
+cached = 0.1
+output = 10
+written = 2.5
+written_hour = 4
+
+[prices.anthropic."claude-sonnet-5"]
+input = 2
+cached = 0.2
+output = 10
+written = 2.5
+written_hour = 4
+
+[prices.anthropic."claude-sonnet-4-6 claude-sonnet-4-5"]
+input = 3
+cached = 0.3
+output = 15
+written = 3.75
+written_hour = 6
+
+[prices.anthropic."claude-haiku-5-5"]
+input = 0.1
+cached = 0.01
+output = 0.5
+written = 0.125
+written_hour = 0.2
+above = 100000
+long = { input = 0.5, cached = 0.05, output = 2.5, written = 0.625, written_hour = 1 }
+
+[prices.anthropic."claude-haiku-4-5"]
+input = 1
+cached = 0.1
+output = 5
+written = 1.25
+written_hour = 2
+
+# --- https://developers.openai.com/api/docs/pricing, read 2026-12-23
+
+[prices.openai."gpt-6.3-astra gpt-6.2-astra"]
+input = 8
+output = 40
+cached = 0.4
+above = 272000
+long = { input = 16, cached = 0.8, output = 60 }
+
+[prices.openai."gpt-6.2-sol gpt-6.1-sol"]
+input = 2
+output = 10
+cached = 0.1
+above = 272000
+long = { input = 4, cached = 0.2, output = 15 }
+
+[prices.openai."gpt-6-sol"]
+input = 2
+output = 10
+cached = 0.2
+above = 272000
+long = { input = 4, cached = 0.4, output = 15 }
+
+[prices.openai."gpt-6.1-terra"]
+input = 1
+output = 5
+cached = 0.05
+above = 272000
+long = { input = 2, cached = 0.1, output = 7.5 }
+
+[prices.openai."gpt-6-astra"]
+input = 10
+output = 50
+cached = 1
+above = 272000
+long = { input = 20, cached = 2, output = 75 }
+
+[prices.openai."gpt-6-luna"]
+input = 0.1
+output = 0.5
+cached = 0.01
+above = 272000
+long = { input = 0.2, cached = 0.02, output = 0.75 }
+
+[prices.openai."gpt-5.6-sol gpt-5.5"]
+input = 5
+output = 30
+cached = 0.5
+above = 272000
+long = { input = 10, cached = 1, output = 45 }
+
+[prices.openai."gpt-5.6-terra"]
+input = 2
+output = 12
+cached = 0.2
+above = 272000
+long = { input = 4, cached = 0.4, output = 18 }
+
+[prices.openai."gpt-5.6-luna"]
+input = 0.2
+output = 1.2
+cached = 0.02
+above = 272000
+long = { input = 0.4, cached = 0.04, output = 1.8 }
+
+[prices.openai."gpt-5.5-pro gpt-5.4-pro"]
+input = 30
+output = 180
+above = 272000
+long = { input = 60, output = 270 }
+
+[prices.openai."gpt-5.4"]
+input = 2.5
+output = 15
+cached = 0.25
+above = 272000
+long = { input = 5, cached = 0.5, output = 22.5 }
+
+[prices.openai."gpt-5.4-mini"]
+input = 0.75
+output = 4.5
+cached = 0.075
+
+[prices.openai."gpt-5.4-nano"]
+input = 0.2
+output = 1.25
+cached = 0.02
+
+[prices.openai."gpt-5.2"]
+input = 1.75
+output = 14
+cached = 0.175
+
+[prices.openai."gpt-5.2-pro"]
+input = 21
+output = 168
+
+[prices.openai."gpt-5.1"]
+input = 1.25
+output = 10
+cached = 0.125
+
+[prices.openai."gpt-4.1"]
+input = 2
+output = 8
+cached = 0.5
+
+[prices.openai."gpt-4.1-mini"]
+input = 0.4
+output = 1.6
+cached = 0.1
+
+[prices.openai."gpt-4o"]
+input = 2.5
+output = 10
+cached = 1.25
+
+[prices.openai."gpt-4o-mini"]
+input = 0.15
+output = 0.6
+cached = 0.075
+
+[prices.openai."text-embedding-3-small"]
+input = 0.02
+output = 0
+
+[prices.openai."text-embedding-3-large"]
+input = 0.13
+output = 0
+
+# --- https://aistudio.google.com/docs/pricing (paid tier), read 2026-12-23
+
+[prices.gemini."gemini-4-carbon"]
+input = 4
+cached = 0.2
+output = 20
+
+[prices.gemini."gemini-4-neon"]
+input = 3
+cached = 0.15
+output = 15
+
+[prices.gemini."gemini-4-hydrogen gemini-helium"]
+input = 1.5
+cached = 0.075
+output = 7.5
+
+[prices.gemini."gemini-3.8-flash gemini-3.6-flash"]
+input = 0.75
+cached = 0.075
+output = 3.75
+changes = "2027-01-01"
+then = { input = 1.5, cached = 0.15, output = 7.5 }
+
+[prices.gemini."gemini-3.5-flash-lite"]
+input = 0.3
+cached = 0.03
+output = 2.5
+
+[prices.gemini."gemini-3.1-pro-preview"]
+input = 2
+cached = 0.2
+output = 12
+above = 200000
+long = { input = 4, cached = 0.4, output = 18 }
+
+[prices.gemini."gemini-3.1-flash-lite"]
+input = 0.25
+cached = 0.025
+output = 1.5

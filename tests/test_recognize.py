@@ -1,0 +1,168 @@
+"""Which variables are secrets, and whose. Every value here is synthetic."""
+
+from __future__ import annotations
+
+import pytest
+
+from quotamesh.envfile import assignments
+from quotamesh.recognize import addresses, entropy, label_for, recognize, words
+from quotamesh.scan import read_pasted
+from quotamesh.services import services
+
+HEX = "0123456789abcdef"
+MIXED = "aB3dE5gH7jK9mN1pQ4rS6tV8wX0yZ2cF" * 4  # synthetic, high-entropy filler
+
+
+def fake(prefix: str, length: int, alphabet: str = MIXED) -> str:
+    """Built at run time, so secret scanners do not mistake the test file for a leak."""
+    return prefix + (alphabet * (length // len(alphabet) + 1))[:length]
+
+
+CLAUDE = fake("sk-ant-" + "api03-", 93) + "AA"
+OPENAI = fake("sk-" + "proj-", 100)
+GOOGLE = fake("AI" + "za", 35)
+
+
+@pytest.mark.parametrize(
+    "name,value,expected",
+    [
+        # The value alone is enough, whatever the variable is called.
+        ("MY_THING", CLAUDE, "anthropic"),
+        ("OPENAI_API_KEY", CLAUDE, "anthropic"),
+        ("X", OPENAI, "openai"),
+        ("KEY1", fake("sk-" + "or-v1-", 64, HEX), "openrouter"),
+        ("ANYTHING", GOOGLE, "gemini"),
+        ("GEMINI_API_KEY_3", fake("AQ" + ".", 50), "gemini"),
+        ("A", fake("gsk" + "_", 52), "groq"),
+        ("A", fake("tvly" + "-dev-", 32), "tavily"),
+        ("A", fake("fc" + "-", 32, HEX), "firecrawl"),
+        ("A", fake("sk" + "_live_", 30), "stripe"),
+        ("A", fake("sk" + "_", 48, HEX), "elevenlabs"),
+        ("A", fake("gh" + "p_", 36), "github"),
+        ("A", fake("SG" + ".", 22) + "." + fake("", 43), "sendgrid"),
+        ("A", fake("xox" + "b-", 40), "slack"),
+        # One Google format, told apart by the name.
+        ("GOOGLE_MAPS_API_KEY", GOOGLE, "google_api"),
+        ("NEXT_PUBLIC_FIREBASE_API_KEY", GOOGLE, "google_api"),
+        # Unmarked values need the name.
+        ("SERPER_API_KEY", fake("", 40, HEX), "serper"),
+        ("COMPANY_DEEPSEEK_KEY", fake("sk-", 32, HEX), "deepseek"),
+        ("VITE_MISTRAL_API_KEY", fake("", 32), "mistral"),
+        ("HUGGING_FACE_TOKEN", fake("", 34), "huggingface"),
+        ("AWS_SECRET_ACCESS_KEY", fake("", 40), "aws"),
+        ("elevenLabsApiKey", fake("", 32, HEX), "elevenlabs"),
+        ("DATABASE_URL", "postgresql+asyncpg://app:Tr0ub4dor@db.example.com:5432/main", "database"),
+        ("MONGO", "mongodb+srv://app:Tr0ub4dor@cluster0.example.net/x", "database"),
+        ("SMTP_PASSWORD", "Tr0ub4dor&3", "password"),
+        ("JWT_SECRET", fake("", 48), "app_secret"),
+        ("SECRET_KEY", fake("django-insecure-", 50), "app_secret"),
+        ("ACME_API_KEY", fake("", 40), "unknown"),
+    ],
+)
+def test_secrets_are_attributed_to_their_service(name, value, expected):
+    assert recognize(name, value).service == expected
+
+
+@pytest.mark.parametrize(
+    "name,value",
+    [
+        ("PORT", "3000"),
+        ("LOG_LEVEL", "debug"),
+        ("NODE_ENV", "production"),
+        ("OPENAI_MODEL", "gpt-4.1-nano-2025-04-14"),
+        ("ANTHROPIC_BASE_URL", "https://api.anthropic.com"),
+        ("API_KEY_HEADER", "x-api-key-for-requests"),
+        ("ACCESS_TOKEN_EXPIRE_MINUTES", "1440"),
+        ("JWT_ALGORITHM", "HS256"),
+        ("AWS_REGION", "ap-south-1"),
+        ("AWS_ACCESS_KEY_ID", "AKIA" + "ABCDEFGHIJKLMNOP"),
+        ("STRIPE_PUBLISHABLE_KEY", fake("pk_live_", 24)),
+        ("OPENAI_API_KEY", "your_openai_api_key_here"),
+        ("OPENAI_API_KEY", "sk-xxxxxxxxxxxxxxxxxxxx"),
+        ("GEMINI_API_KEY", "<paste your key>"),
+        ("GEMINI_API_KEY", "${GOOGLE_API_KEY}"),
+        ("API_TOKEN", "op://vault/item/field"),
+        ("DB_PASSWORD", "postgres"),
+        ("DATABASE_URL", "postgres://postgres:postgres@localhost:5432/dev"),
+        ("DATABASE_URL", "sqlite:///./app.db"),
+        ("KEY_PATH", "./certs/private-server.key"),
+        ("PRIMARY_KEY", "id"),
+        ("QUOTAMESH", fake("sk-qm-", 32)),
+        # A Claude subscription sign-in is not an API key and must never be collected.
+        ("CLAUDE_CODE_OAUTH_TOKEN", fake("sk-ant-" + "oat01-", 90)),
+    ],
+)
+def test_settings_placeholders_and_public_values_are_ignored(name, value):
+    assert recognize(name, value) is None
+
+
+def test_a_neighbouring_address_corrects_a_misleading_name():
+    key = fake("sk-", 32, HEX)
+    env = [("OPENAI_API_KEY", key), ("OPENAI_BASE_URL", "https://api.deepseek.com/v1")]
+    assert recognize("OPENAI_API_KEY", key).service == "openai"
+    assert recognize("OPENAI_API_KEY", key, addresses(env)).service == "deepseek"
+    env = [("LLM_API_KEY", key), ("LLM_BASE_URL", "https://api.moonshot.ai/v1")]
+    assert recognize("LLM_API_KEY", key, addresses(env)).service == "moonshot"
+
+
+def test_labels_keep_what_the_variable_name_adds():
+    claude = recognize("X", CLAUDE)
+    assert label_for("ANTHROPIC_API_KEY", claude) == "Claude"
+    assert label_for("COMPANY_ANTHROPIC_KEY", claude) == "Claude · Company"
+    assert label_for("CLAUDE_KEY_RAHUL_2", claude) == "Claude · Rahul"
+    assert label_for("JWT_SECRET", recognize("JWT_SECRET", fake("", 48))) == "JWT_SECRET"
+    assert words("NEXT_PUBLIC_SUPABASE_KEY") == ("SUPABASE", "KEY")
+    assert entropy("aaaa") == 0 and entropy("abcd") == 2
+
+
+def test_env_reader_handles_multiline_repeats_and_comments():
+    text = (
+        "A=one\n"
+        "# OLD_KEY=two\n"
+        "# this is prose = not a variable\n"
+        'PEM="-----BEGIN PRIVATE KEY-----\nline\n-----END PRIVATE KEY-----"\n'
+        "RAW=-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----\n"
+        'OPEN="never closed\n'
+        "A=three\n"
+    )
+    rows = list(assignments(text))
+    assert [(r.name, r.line, r.end_line, r.commented) for r in rows] == [
+        ("A", 1, 1, False),
+        ("OLD_KEY", 2, 2, True),
+        ("PEM", 4, 6, False),
+        ("RAW", 7, 9, False),
+        ("OPEN", 10, 10, False),
+        ("A", 11, 11, False),
+    ]
+    assert rows[2].value.reveal().count("\n") == 2 and rows[4].problem
+    assert rows[3].value.reveal().endswith("-----END RSA PRIVATE KEY-----")
+
+
+@pytest.mark.parametrize(
+    "text,services_found",
+    [
+        (CLAUDE, ["anthropic"]),
+        ("  export TAVILY_API_KEY=" + fake("tvly" + "-", 32) + "  ", ["tavily"]),
+        ("SERPER=" + fake("", 40, HEX), ["unknown"]),
+        (fake("", 40), ["unknown"]),
+        (f"PORT=1\nA={CLAUDE}\nB={OPENAI}\n", ["anthropic", "openai"]),
+    ],
+)
+def test_pasting_accepts_a_key_a_line_or_a_file(text, services_found):
+    assert [f.match.service for f in read_pasted(text).found] == services_found
+
+
+def test_pasting_a_placeholder_explains_itself():
+    assert "placeholder" in read_pasted("your-api-key-here").problem
+    assert not read_pasted("PORT=1\nDEBUG=true").found
+
+
+def test_catalogue_checks_are_dated_https_and_documented():
+    assert len(services()) >= 35
+    for item in services().values():
+        assert item.check is None or (
+            item.check.verified and item.check.docs.startswith("https://")
+        )
+        assert not item.manage_url or item.manage_url.startswith("https://")
+    # Services without a documented check must not pretend to have one.
+    assert services()["serper"].check is None and services()["xai"].check is None

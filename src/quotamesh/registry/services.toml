@@ -1,0 +1,569 @@
+# What QuotaMesh recognises, and what it can find out about each kind of key.
+#
+# value    patterns that identify a value on their own; they are matched against the whole value
+# needs_name  the pattern is shared by several services, so the variable name must agree too
+# names    words in a variable name that point at the service, in order (HUGGING_FACE)
+# hosts    API hosts; a neighbouring *_BASE_URL on one of these identifies an unclear key
+# username the sibling variable that belongs to the secret (AWS access key ID, Twilio SID)
+# check    how to test a key. Only documented endpoints; `docs` and `verified` say where and when.
+#            kind = "read"     a free request that proves the key is accepted
+#            kind = "generate" also needs a one-token request, because the service reports an
+#                              empty balance only when something is generated
+#            remaining / used+limit = where the balance is in the reply; unit says what it counts
+# proxy    services a connected project can reach through QuotaMesh. `base_env` is the variable
+#          the official SDKs read; `base_path` is what they expect in it after the host.
+#
+# Patterns for Anthropic, OpenAI, Google, AWS, GitHub, GitLab, Hugging Face, Perplexity, npm,
+# DigitalOcean and Databricks are adapted from Gitleaks (https://github.com/gitleaks/gitleaks),
+# MIT License, Copyright (c) 2019 Zachary Rice. See THIRD_PARTY_NOTICES.md.
+
+# --- AI ----------------------------------------------------------------------------------------
+
+[services.anthropic]
+name = "Claude"
+category = "ai"
+value = ['sk-ant-api\d{2}-[\w-]{20,}']
+names = ["ANTHROPIC", "CLAUDE"]
+hosts = ["api.anthropic.com"]
+manage_url = "https://platform.claude.com/settings/billing"
+[services.anthropic.check]
+kind = "generate"
+url = "https://api.anthropic.com/v1/models"
+auth = "bearer"
+headers = { anthropic-version = "2023-06-01" }
+generate_url = "https://api.anthropic.com/v1/messages"
+models = ["haiku", "sonnet"]
+docs = "https://platform.claude.com/docs/en/api/models/list"
+verified = "2026-12-23"
+[services.anthropic.proxy]
+upstream = "https://api.anthropic.com"
+base_env = "ANTHROPIC_BASE_URL"
+base_path = ""
+
+[services.anthropic_admin]
+name = "Claude Admin"
+category = "ai"
+value = ['sk-ant-admin\d{2}-[\w-]{20,}']
+manage_url = "https://platform.claude.com/settings/admin-keys"
+
+[services.openai]
+name = "OpenAI"
+category = "ai"
+value = ['sk-(?:proj|svcacct|None)-[\w-]{20,}', 'sk-[A-Za-z0-9]{20}T3BlbkFJ[A-Za-z0-9]{20}']
+names = ["OPENAI"]
+hosts = ["api.openai.com"]
+manage_url = "https://platform.openai.com/settings/organization/billing"
+[services.openai.check]
+kind = "generate"
+url = "https://api.openai.com/v1/models"
+auth = "bearer"
+generate_url = "https://api.openai.com/v1/chat/completions"
+models = ["luna", "nano", "mini"]
+docs = "https://developers.openai.com/api/docs/api-reference/models/list"
+verified = "2026-10-16"
+[services.openai.proxy]
+upstream = "https://api.openai.com"
+base_env = "OPENAI_BASE_URL"
+base_path = "/v1"
+
+[services.openai_admin]
+name = "OpenAI Admin"
+category = "ai"
+value = ['sk-admin-[\w-]{20,}']
+manage_url = "https://platform.openai.com/settings/organization/admin-keys"
+
+# One Google key format covers many products; only a telling variable name sets them apart.
+[services.google_api]
+name = "Google API"
+category = "cloud"
+value = ['AIza[\w-]{35}']
+needs_name = true
+names = ["MAPS", "PLACES", "FIREBASE", "YOUTUBE", "CSE", "GOOGLE_SEARCH", "CUSTOM_SEARCH", "RECAPTCHA"]
+manage_url = "https://console.cloud.google.com/apis/credentials"
+
+[services.gemini]
+name = "Gemini"
+category = "ai"
+value = ['AIza[\w-]{35}', 'AQ\.[\w-]{20,}']
+names = ["GEMINI", "GOOGLE_API", "GOOGLE_GENAI", "GOOGLE_AI", "GOOGLE_GENERATIVE_AI", "GENAI"]
+hosts = ["generativelanguage.googleapis.com"]
+manage_url = "https://aistudio.google.com/apikey"
+free_tier = true
+[services.gemini.check]
+kind = "read"
+url = "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1"
+auth = "x-goog-api-key"
+docs = "https://aistudio.google.com/api-reference/models"
+verified = "2026-10-16"
+[services.gemini.proxy]
+upstream = "https://generativelanguage.googleapis.com"
+base_env = "GOOGLE_GEMINI_BASE_URL"
+base_path = ""
+
+[services.openrouter]
+name = "OpenRouter"
+category = "ai"
+value = ['sk-or-v1-[a-f0-9]{40,}']
+names = ["OPENROUTER", "OPEN_ROUTER"]
+hosts = ["openrouter.ai"]
+manage_url = "https://openrouter.ai/settings/credits"
+[services.openrouter.check]
+kind = "read"
+url = "https://openrouter.ai/api/v1/key"
+auth = "bearer"
+remaining = "data.limit_remaining"
+limit = "data.limit"
+unit = "usd"
+docs = "https://openrouter.ai/docs/api-reference/limits"
+verified = "2026-12-23"
+[services.openrouter.proxy]
+upstream = "https://openrouter.ai"
+
+[services.groq]
+name = "Groq"
+category = "ai"
+value = ['gsk_[A-Za-z0-9]{30,}']
+names = ["GROQ"]
+hosts = ["api.groq.com"]
+manage_url = "https://console.groq.com/keys"
+free_tier = true
+[services.groq.check]
+kind = "read"
+url = "https://api.groq.com/openai/v1/models"
+auth = "bearer"
+docs = "https://console.groq.com/docs/api-reference#models-list"
+verified = "2026-12-23"
+[services.groq.proxy]
+upstream = "https://api.groq.com"
+
+[services.mistral]
+name = "Mistral"
+category = "ai"
+names = ["MISTRAL"]
+hosts = ["api.mistral.ai"]
+manage_url = "https://console.mistral.ai/api-keys"
+[services.mistral.check]
+kind = "read"
+url = "https://api.mistral.ai/v1/models"
+auth = "bearer"
+docs = "https://docs.mistral.ai/api/endpoint/models"
+verified = "2026-12-23"
+[services.mistral.proxy]
+upstream = "https://api.mistral.ai"
+
+[services.deepseek]
+name = "DeepSeek"
+category = "ai"
+names = ["DEEPSEEK", "DEEP_SEEK"]
+hosts = ["api.deepseek.com"]
+manage_url = "https://platform.deepseek.com/top_up"
+[services.deepseek.check]
+kind = "read"
+url = "https://api.deepseek.com/user/balance"
+auth = "bearer"
+remaining = "balance_infos.0.total_balance"
+unit_field = "balance_infos.0.currency"
+unit = "usd"
+docs = "https://api-docs.deepseek.com/api/get-user-balance"
+verified = "2026-12-23"
+[services.deepseek.proxy]
+upstream = "https://api.deepseek.com"
+
+[services.moonshot]
+name = "Moonshot (Kimi)"
+category = "ai"
+names = ["MOONSHOT", "KIMI"]
+hosts = ["api.moonshot.ai"]
+manage_url = "https://platform.moonshot.ai/console/account"
+[services.moonshot.check]
+kind = "read"
+url = "https://api.moonshot.ai/v1/users/me/balance"
+auth = "bearer"
+remaining = "data.available_balance"
+unit = "usd"
+docs = "https://platform.moonshot.ai/docs/api/balance"
+verified = "2026-12-23"
+[services.moonshot.proxy]
+upstream = "https://api.moonshot.ai"
+
+[services.nim]
+name = "NVIDIA NIM"
+category = "ai"
+value = ['nvapi-[\w-]{40,}']
+names = ["NVIDIA", "NIM"]
+hosts = ["integrate.api.nvidia.com"]
+manage_url = "https://build.nvidia.com/settings/api-keys"
+[services.nim.proxy]
+upstream = "https://integrate.api.nvidia.com"
+
+[services.xai]
+name = "xAI (Grok)"
+category = "ai"
+value = ['xai-[A-Za-z0-9]{40,}']
+names = ["XAI", "GROK"]
+hosts = ["api.x.ai", "api.grok.com"]
+manage_url = "https://console.x.ai"
+[services.xai.proxy]
+upstream = "https://api.x.ai"
+
+[services.cerebras]
+name = "Cerebras"
+category = "ai"
+value = ['csk-[A-Za-z0-9]{30,}']
+names = ["CEREBRAS"]
+hosts = ["api.cerebras.ai"]
+manage_url = "https://cloud.cerebras.ai"
+[services.cerebras.proxy]
+upstream = "https://api.cerebras.ai"
+
+[services.perplexity]
+name = "Perplexity"
+category = "ai"
+value = ['pplx-[A-Za-z0-9]{40,}']
+names = ["PERPLEXITY", "PPLX"]
+hosts = ["api.perplexity.ai"]
+manage_url = "https://www.perplexity.ai/settings/api"
+
+[services.cohere]
+name = "Cohere"
+category = "ai"
+names = ["COHERE"]
+hosts = ["api.cohere.com", "api.cohere.ai"]
+manage_url = "https://dashboard.cohere.com/api-keys"
+
+[services.huggingface]
+name = "Hugging Face"
+category = "ai"
+value = ['hf_[A-Za-z0-9]{30,}']
+names = ["HUGGINGFACE", "HUGGING_FACE", "HUGGINGFACEHUB", "HF"]
+hosts = ["huggingface.co", "router.huggingface.co"]
+manage_url = "https://huggingface.co/settings/tokens"
+[services.huggingface.check]
+kind = "read"
+url = "https://huggingface.co/api/whoami-v2"
+auth = "bearer"
+docs = "https://huggingface.co/docs/hub/api"
+verified = "2026-12-23"
+
+[services.replicate]
+name = "Replicate"
+category = "ai"
+value = ['r8_[A-Za-z0-9]{30,}']
+names = ["REPLICATE"]
+manage_url = "https://replicate.com/account/api-tokens"
+[services.replicate.check]
+kind = "read"
+url = "https://api.replicate.com/v1/account"
+auth = "bearer"
+docs = "https://replicate.com/docs/reference/http#account.get"
+verified = "2026-12-23"
+
+[services.elevenlabs]
+name = "ElevenLabs"
+category = "ai"
+value = ['sk_[a-f0-9]{48}']
+names = ["ELEVENLABS", "ELEVEN_LABS", "ELEVEN", "XI"]
+manage_url = "https://elevenlabs.io/app/settings/api-keys"
+[services.elevenlabs.check]
+kind = "read"
+url = "https://api.elevenlabs.io/v1/user/subscription"
+auth = "xi-api-key"
+used = "character_count"
+limit = "character_limit"
+resets = "next_character_count_reset_unix"
+unit = "characters"
+docs = "https://elevenlabs.io/docs/api-reference/user/subscription/get"
+verified = "2026-12-23"
+
+[services.langsmith]
+name = "LangSmith"
+category = "ai"
+value = ['lsv2_(?:pt|sk)_[a-f0-9]{32}_[a-f0-9]{10}']
+names = ["LANGSMITH", "LANGCHAIN"]
+manage_url = "https://smith.langchain.com/settings"
+
+# --- Search and scraping -------------------------------------------------------------------------
+
+[services.tavily]
+name = "Tavily"
+category = "search"
+value = ['tvly-[\w-]{20,}']
+names = ["TAVILY"]
+manage_url = "https://app.tavily.com"
+[services.tavily.check]
+kind = "read"
+url = "https://api.tavily.com/usage"
+auth = "bearer"
+used = "account.plan_usage"
+limit = "account.plan_limit"
+unit = "credits"
+docs = "https://docs.tavily.com/documentation/api-reference/endpoint/usage"
+verified = "2026-12-23"
+
+# serper.dev documents no account or credit endpoint (checked 2026-12-23), so there is no check.
+[services.serper]
+name = "Serper"
+category = "search"
+names = ["SERPER"]
+manage_url = "https://serper.dev/dashboard"
+
+[services.serpapi]
+name = "SerpApi"
+category = "search"
+names = ["SERPAPI", "SERP_API"]
+manage_url = "https://serpapi.com/dashboard"
+[services.serpapi.check]
+kind = "read"
+url = "https://serpapi.com/account.json"
+auth = "query:api_key"
+remaining = "total_searches_left"
+limit = "searches_per_month"
+unit = "searches"
+docs = "https://serpapi.com/account-api"
+verified = "2026-12-23"
+
+[services.firecrawl]
+name = "Firecrawl"
+category = "search"
+value = ['fc-[a-f0-9]{32}']
+names = ["FIRECRAWL"]
+manage_url = "https://www.firecrawl.dev/app/billing"
+[services.firecrawl.check]
+kind = "read"
+url = "https://api.firecrawl.dev/v2/team/credit-usage"
+auth = "bearer"
+remaining = "data.remainingCredits"
+limit = "data.planCredits"
+unit = "credits"
+docs = "https://docs.firecrawl.dev/api-reference/endpoint/credit-usage"
+verified = "2026-12-23"
+
+[services.exa]
+name = "Exa"
+category = "search"
+names = ["EXA"]
+manage_url = "https://dashboard.exa.ai"
+
+[services.brave]
+name = "Brave Search"
+category = "search"
+names = ["BRAVE"]
+manage_url = "https://api-dashboard.search.brave.com"
+
+# --- Cloud and databases -------------------------------------------------------------------------
+
+[services.aws]
+name = "AWS"
+category = "cloud"
+names = ["AWS_SECRET_ACCESS", "AWS_SECRET"]
+username = "AWS_ACCESS_KEY_ID"
+manage_url = "https://console.aws.amazon.com/iam/home#/security_credentials"
+[services.aws.check]
+kind = "aws"
+url = "https://sts.amazonaws.com/"
+auth = "aws-sigv4"
+docs = "https://docs.aws.amazon.com/STS/latest/APIReference/API_GetCallerIdentity.html"
+verified = "2026-12-23"
+
+[services.google_cloud]
+name = "Google Cloud service account"
+category = "cloud"
+names = ["GOOGLE_SERVICE_ACCOUNT", "GCP_SERVICE_ACCOUNT", "GOOGLE_PRIVATE", "FIREBASE_PRIVATE"]
+manage_url = "https://console.cloud.google.com/iam-admin/serviceaccounts"
+
+[services.google_oauth]
+name = "Google sign-in"
+category = "cloud"
+value = ['GOCSPX-[\w-]{20,}']
+names = ["GOOGLE_CLIENT", "GOOGLE_OAUTH"]
+manage_url = "https://console.cloud.google.com/apis/credentials"
+
+[services.azure]
+name = "Azure"
+category = "cloud"
+names = ["AZURE"]
+manage_url = "https://portal.azure.com"
+
+[services.cloudflare]
+name = "Cloudflare"
+category = "cloud"
+names = ["CLOUDFLARE", "CF"]
+manage_url = "https://dash.cloudflare.com/profile/api-tokens"
+
+[services.digitalocean]
+name = "DigitalOcean"
+category = "cloud"
+value = ['do[opr]_v1_[a-f0-9]{64}']
+names = ["DIGITALOCEAN", "DIGITAL_OCEAN"]
+manage_url = "https://cloud.digitalocean.com/account/api/tokens"
+
+[services.vercel]
+name = "Vercel"
+category = "cloud"
+names = ["VERCEL"]
+manage_url = "https://vercel.com/account/tokens"
+
+[services.supabase]
+name = "Supabase"
+category = "database"
+value = ['sbp_[a-f0-9]{40}', 'sb_secret_[\w-]{20,}']
+names = ["SUPABASE"]
+manage_url = "https://supabase.com/dashboard"
+
+[services.pinecone]
+name = "Pinecone"
+category = "database"
+value = ['pcsk_[\w-]{30,}']
+names = ["PINECONE"]
+manage_url = "https://app.pinecone.io"
+
+[services.qdrant]
+name = "Qdrant"
+category = "database"
+names = ["QDRANT"]
+manage_url = "https://cloud.qdrant.io"
+
+[services.databricks]
+name = "Databricks"
+category = "database"
+value = ['dapi[a-f0-9]{32}(?:-\d)?']
+names = ["DATABRICKS"]
+
+[services.database]
+name = "Database"
+category = "database"
+
+# --- Payments, messaging, developer tools --------------------------------------------------------
+
+[services.stripe]
+name = "Stripe"
+category = "payments"
+value = ['(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}', 'whsec_[A-Za-z0-9+/=]{20,}']
+names = ["STRIPE"]
+manage_url = "https://dashboard.stripe.com/apikeys"
+
+[services.razorpay]
+name = "Razorpay"
+category = "payments"
+names = ["RAZORPAY"]
+username = "RAZORPAY_KEY_ID"
+manage_url = "https://dashboard.razorpay.com/app/keys"
+
+[services.sendgrid]
+name = "SendGrid"
+category = "messaging"
+value = ['SG\.[\w-]{16,}\.[\w-]{30,}']
+names = ["SENDGRID"]
+manage_url = "https://app.sendgrid.com/settings/api_keys"
+[services.sendgrid.check]
+kind = "read"
+url = "https://api.sendgrid.com/v3/user/credits"
+auth = "bearer"
+remaining = "remain"
+limit = "total"
+unit = "emails"
+docs = "https://www.twilio.com/docs/sendgrid/api-reference/users-api/retrieve-your-credit-balance"
+verified = "2026-12-23"
+
+[services.resend]
+name = "Resend"
+category = "messaging"
+value = ['re_[A-Za-z0-9_]{20,}']
+names = ["RESEND"]
+manage_url = "https://resend.com/api-keys"
+[services.resend.check]
+kind = "read"
+url = "https://api.resend.com/domains?limit=1"
+auth = "bearer"
+# A sending-only key is valid but may not list domains.
+accepted = ["restricted_api_key"]
+docs = "https://resend.com/docs/api-reference/errors"
+verified = "2026-12-23"
+
+[services.twilio]
+name = "Twilio"
+category = "messaging"
+names = ["TWILIO"]
+username = "TWILIO_ACCOUNT_SID"
+manage_url = "https://console.twilio.com"
+
+[services.slack]
+name = "Slack"
+category = "messaging"
+value = ['xox[abeoprs]-[\w-]{10,}', 'xapp-[\w-]{10,}', 'https://hooks\.slack\.com/services/\S+']
+names = ["SLACK"]
+manage_url = "https://api.slack.com/apps"
+
+[services.discord]
+name = "Discord"
+category = "messaging"
+value = ['https://(?:\w+\.)?discord(?:app)?\.com/api/webhooks/\S+']
+names = ["DISCORD"]
+manage_url = "https://discord.com/developers/applications"
+
+[services.telegram]
+name = "Telegram"
+category = "messaging"
+value = ['\d{8,10}:[\w-]{35}']
+names = ["TELEGRAM"]
+manage_url = "https://t.me/BotFather"
+
+[services.github]
+name = "GitHub"
+category = "developer"
+value = ['gh[pousr]_[A-Za-z0-9]{36,}', 'github_pat_\w{60,}']
+names = ["GITHUB", "GH"]
+manage_url = "https://github.com/settings/tokens"
+[services.github.check]
+kind = "read"
+url = "https://api.github.com/user"
+auth = "bearer"
+docs = "https://docs.github.com/en/rest/users/users#get-the-authenticated-user"
+verified = "2026-12-23"
+
+[services.gitlab]
+name = "GitLab"
+category = "developer"
+value = ['glpat-[\w.-]{20,}']
+names = ["GITLAB"]
+manage_url = "https://gitlab.com/-/user_settings/personal_access_tokens"
+
+[services.npm]
+name = "npm"
+category = "developer"
+value = ['npm_[A-Za-z0-9]{36}']
+names = ["NPM"]
+manage_url = "https://www.npmjs.com/settings/~/tokens"
+
+[services.notion]
+name = "Notion"
+category = "developer"
+value = ['ntn_[A-Za-z0-9]{40,}']
+names = ["NOTION"]
+manage_url = "https://www.notion.so/profile/integrations"
+
+[services.cloudinary]
+name = "Cloudinary"
+category = "cloud"
+value = ['cloudinary://\d+:[\w-]+@[\w-]+']
+names = ["CLOUDINARY"]
+manage_url = "https://console.cloudinary.com"
+
+# --- Everything else -------------------------------------------------------------------------------
+
+[services.private_key]
+name = "Private key"
+category = "other"
+value = ['-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]+']
+
+[services.password]
+name = "Password"
+category = "password"
+
+[services.app_secret]
+name = "App secret"
+category = "app"
+
+[services.unknown]
+name = "Unknown"
+category = "other"

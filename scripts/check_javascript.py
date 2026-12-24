@@ -5,8 +5,20 @@ import subprocess
 from pathlib import Path
 
 
+def find_node():
+    """Node from PATH, or the copy that comes with the optional Playwright package."""
+    if node := shutil.which("node"):
+        return node
+    try:
+        import playwright
+    except ImportError:
+        return None
+    driver = Path(playwright.__file__).parent / "driver"
+    return next((str(p) for p in (driver / "node.exe", driver / "node") if p.exists()), None)
+
+
 def main():
-    node = shutil.which("node")
+    node = find_node()
     if not node:
         raise SystemExit("Install Node.js to run JavaScript syntax checks.")
     files = sorted((Path(__file__).resolve().parents[1] / "src/quotamesh/ui/static").rglob("*.js"))

@@ -1,0 +1,250 @@
+"""Safe, minimal ``.env`` parsing.
+
+Values are wrapped in :class:`Secret` and never appear in warnings, errors or reprs.
+There is no interpolation or command substitution, so a file can never execute or expand
+anything. Quoted values and PEM blocks may span lines.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+
+MAX_BYTES = 64 * 1024
+MAX_LINES = 1000
+MAX_VALUE = 16384
+MAX_JOINED_LINES = 100  # a quoted value or PEM block never spans more than this
+
+_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_PLACEHOLDER = re.compile(
+    r"(?i)^(?:your[_\-\s].*|<.*>|\[.*\]|changeme|change[_\-]me|replace[_\-]?me.*|x{3,}"
+    r"|\.{3,}|todo|placeholder|none|null|empty|sk-\.\.\.|sk-x+)$"
+)
+
+# Provider key names recognised for import. Numbered suffixes (GEMINI_API_KEY_2) let
+# one provider contribute several keys to a pool.
+PROVIDER_PREFIXES = {
+    "OPENAI": "openai",
+    "GEMINI": "gemini",
+    "GOOGLE": "gemini",
+    "GROQ": "groq",
+    "NVIDIA": "nim",
+    "ANTHROPIC": "anthropic",
+    "XAI": "xai",
+    "OPENROUTER": "openrouter",
+    "CEREBRAS": "cerebras",
+    "MISTRAL": "mistral",
+}
+_PROVIDER_NAME = re.compile(r"^(" + "|".join(PROVIDER_PREFIXES) + r")_API_KEY(?:_([1-9][0-9]?))?$")
+
+# Suggestions only: the user confirms each plan. Paid and unknown plans stay blocked
+# until a profile explicitly allows paid use.
+SUGGESTED_PLANS = {
+    "openai": "PAID",
+    "gemini": "FREE",
+    "groq": "FREE",
+    "nim": "TRIAL_CREDIT",
+}
+
+
+class EnvFileError(ValueError):
+    """Unreadable input. Messages never include file content."""
+
+
+class Secret:
+    """A value that does not print itself."""
+
+    __slots__ = ("_value",)
+
+    def __init__(self, value: str):
+        self._value = value
+
+    def reveal(self) -> str:
+        return self._value
+
+    @property
+    def fingerprint(self) -> str:
+        return hashlib.sha256(self._value.encode()).hexdigest()[:8]
+
+    def __len__(self) -> int:
+        return len(self._value)
+
+    def __repr__(self) -> str:
+        return f"Secret(len={len(self._value)}, fp={self.fingerprint})"
+
+    __str__ = __repr__
+
+
+@dataclass(frozen=True)
+class EnvEntry:
+    name: str
+    value: Secret
+    line: int
+
+
+@dataclass(frozen=True)
+class Assignment:
+    """One ``NAME=value`` in file order, including commented-out and repeated ones."""
+
+    name: str
+    value: Secret | None
+    line: int
+    end_line: int
+    commented: bool = False
+    problem: str | None = None
+
+
+@dataclass(frozen=True)
+class ParsedEnv:
+    entries: dict[str, EnvEntry] = field(default_factory=dict)
+    warnings: list[tuple[int, str]] = field(default_factory=list)
+
+
+def provider_for(name: str) -> str | None:
+    """Return the provider id for a recognised key variable name."""
+    match = _PROVIDER_NAME.fullmatch(name)
+    return PROVIDER_PREFIXES[match.group(1)] if match else None
+
+
+def suggested_plan(provider_id: str | None) -> str:
+    return SUGGESTED_PLANS.get(provider_id or "", "UNKNOWN")
+
+
+def is_placeholder(value: str) -> bool:
+    text = value.strip()
+    return not text or bool(_PLACEHOLDER.fullmatch(text))
+
+
+def _value(raw: str) -> tuple[str | None, str | None]:
+    """Parse the text after ``=``. Returns (value, problem)."""
+    if raw[:1] == '"':
+        chars, escaped = [], False
+        for index, char in enumerate(raw[1:], start=1):
+            if escaped:
+                chars.append(char if char in '"\\' else "\\" + char)
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                rest = raw[index + 1 :]
+                break
+            else:
+                chars.append(char)
+        else:
+            return None, "Unterminated double-quoted value"
+        value = "".join(chars)
+    elif raw[:1] == "'":
+        end = raw.find("'", 1)
+        if end < 0:
+            return None, "Unterminated single-quoted value"
+        value, rest = raw[1:end], raw[end + 1 :]
+    else:
+        match = re.search(r"\s#", raw)
+        return (raw[: match.start()] if match else raw).rstrip(), None
+    if rest.strip() and not rest.lstrip().startswith("#"):
+        return None, "Unexpected text after a quoted value"
+    return value, None
+
+
+def decode(content: str | bytes) -> str:
+    """Return bounded text. Raises :class:`EnvFileError` for unreadable input."""
+    if isinstance(content, bytes):
+        if len(content) > MAX_BYTES:
+            raise EnvFileError("The file is larger than 64 KiB")
+        try:
+            content = content.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            raise EnvFileError("The file is not UTF-8 text") from None
+    elif len(content.encode("utf-8", "surrogatepass")) > MAX_BYTES:
+        raise EnvFileError("The file is larger than 64 KiB")
+    content = content.removeprefix("\ufeff")
+    if len(content.splitlines()) > MAX_LINES:
+        raise EnvFileError("The file has more than 1000 lines")
+    return content
+
+
+def _joined(lines: list[str], index: int, raw: str) -> tuple[str | None, int]:
+    """Extend a quoted value or PEM block over the following lines, when it really closes."""
+    following = lines[index + 1 : index + 1 + MAX_JOINED_LINES]
+    if raw[:1] in {'"', "'"}:
+        text = raw
+        for offset, line in enumerate(following, start=1):
+            text += "\n" + line
+            if raw[0] in line:
+                value, problem = _value(text)
+                # Any problem means the quote was simply left open; keep lines separate.
+                return (None if problem else value), index + offset
+    elif raw.startswith("-----BEGIN") and "-----END" not in raw:
+        text = raw
+        for offset, line in enumerate(following, start=1):
+            text += "\n" + line.strip()
+            if line.strip().startswith("-----END"):
+                return text, index + offset
+    return None, index
+
+
+def assignments(content: str | bytes) -> Iterator[Assignment]:
+    """Yield every assignment with its line span; commented-out ones are flagged."""
+    lines = decode(content).splitlines()
+    index = -1
+    while (index := index + 1) < len(lines):
+        number, text = index + 1, lines[index].strip()
+        if not text:
+            continue
+        commented = text.startswith("#")
+        if commented:
+            text = text.lstrip("#").lstrip()
+        if text.startswith(("export ", "export\t")):
+            text = text[7:].lstrip()
+        name, separator, raw = text.partition("=")
+        name, raw = name.strip(), raw.strip()
+        if commented:
+            # Prose in comments is ignored; only something shaped like NAME=value counts.
+            if separator and _NAME.fullmatch(name) and raw:
+                value, problem = _value(raw)
+                if not problem and len(value) <= MAX_VALUE and value.isprintable():
+                    yield Assignment(name, Secret(value), number, number, commented=True)
+            continue
+        if not separator:
+            yield Assignment("", None, number, number, problem="Expected NAME=value")
+            continue
+        if not _NAME.fullmatch(name):
+            yield Assignment("", None, number, number, problem="Invalid variable name")
+            continue
+        value, problem = _value(raw)
+        end = index
+        if problem or raw.startswith("-----BEGIN"):
+            joined, end = _joined(lines, index, raw)
+            if joined is None:
+                end = index
+            else:
+                value, problem = joined, None
+        if problem is None and any(
+            (ord(char) < 32 and not (char in "\n\t" and end > index)) or ord(char) == 127
+            for char in value
+        ):
+            problem = "Value contains control characters"
+        elif problem is None and len(value) > MAX_VALUE:
+            problem = "Value is too long"
+        yield Assignment(name, None if problem else Secret(value), number, end + 1, problem=problem)
+        index = end
+
+
+def parse_env(content: str | bytes) -> ParsedEnv:
+    """Parse ``.env`` text. Raises :class:`EnvFileError` only for unreadable input."""
+    parsed = ParsedEnv()
+    for item in assignments(content):
+        if item.commented:
+            continue
+        if item.problem:
+            parsed.warnings.append((item.line, item.problem + "; line ignored"))
+            continue
+        if item.name in parsed.entries:
+            previous = parsed.entries[item.name].line
+            parsed.warnings.append(
+                (item.line, f"Duplicate of line {previous}; the later value is used")
+            )
+        parsed.entries[item.name] = EnvEntry(item.name, item.value, item.line)
+    return parsed

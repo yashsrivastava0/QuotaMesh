@@ -1,8 +1,15 @@
-"""Isolated, provider-free browser journeys, layout checks, and failure injection."""
+"""Walk through the dashboard in a real browser, the way a new user would.
+
+Sample projects, made-up keys and stand-in services: nothing leaves the computer.
+
+    python scripts/browser_smoke.py --screenshots output/browser
+
+CHROMIUM_PATH chooses another browser than the one Playwright installs.
+"""
 
 import argparse
-import json
 import os
+import re
 import socket
 import threading
 import time
@@ -10,369 +17,369 @@ from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import httpx
 import uvicorn
-from playwright.sync_api import Error as BrowserError
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
+# Set before the first vault opens: a test must not touch the computer's credential store.
+os.environ["QUOTAMESH_KEYCHAIN"] = "off"
+
+from quotamesh import autostart
 from quotamesh.app import create_app
-from quotamesh.demo import app as fake_app
-from quotamesh.demo import configure_demo
+from quotamesh.demo import StandIns, create_demo, write_projects
+from quotamesh.envfile import parse_env
+from quotamesh.security import mint_bootstrap_token
+
+PAGES = {"Home": "/", "Keys": "/keys", "Projects": "/projects", "Settings": "/settings"}
+SIZES = {"desktop": (1280, 860), "phone": (390, 800)}
+
+
+def free_port():
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
 
 
 @contextmanager
-def local_server(demo):
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
-    with TemporaryDirectory(prefix="quotamesh-browser-") as directory:
-        app = create_app(Path(directory))
-        origin = f"http://127.0.0.1:{port}"
-        app.mount("/fake", fake_app)
-        if demo:
-            app.state.demo_mode = True
-            app.state.demo_base_url = origin + "/fake/v1"
-            configure_demo(app, app.state.demo_base_url, "wallet")
-        server = uvicorn.Server(
-            uvicorn.Config(app, host="127.0.0.1", port=port, access_log=False, log_level="error")
-        )
-        thread = threading.Thread(target=server.run, daemon=True)
-        thread.start()
-        try:
-            for _ in range(100):
-                if server.started:
-                    break
-                time.sleep(0.05)
-            assert server.started, "Local test server did not start"
-            yield app, origin
-        finally:
-            server.should_exit = True
-            thread.join(timeout=10)
+def serve(app, port):
+    """Run the app on a real port and give a one-time sign-in link."""
+    config = uvicorn.Config(app, host="127.0.0.1", port=port, access_log=False, log_level="error")
+    server = uvicorn.Server(config)
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    try:
+        for _ in range(200):
+            if server.started:
+                break
+            time.sleep(0.05)
+        assert server.started, "The local test server did not start"
+        yield f"http://127.0.0.1:{port}/bootstrap?token={mint_bootstrap_token(app)}"
+    finally:
+        server.should_exit = True
+        thread.join(timeout=10)
 
 
-def ready(page):
-    page.wait_for_function(
-        "!document.querySelector('#page-load-status').textContent.includes('Loading') && !document.querySelector('[aria-busy=true]')"
-    )
-
-
-def go(page, origin, path, profile="default"):
-    page.goto(f"{origin}{path}?profile={profile}")
-    ready(page)
-
-
-def send(page):
-    page.locator("#test-form button[type=submit]").click()
-    page.wait_for_function(
-        "!document.querySelector('#test-form button[type=submit]').disabled && document.querySelector('#test-summary').textContent.includes('HTTP')"
-    )
-    return page.locator("#test-summary").inner_text()
-
-
-def load(page, origin, scenario):
-    go(page, origin, "/route")
-    page.locator("#demo-form [name=scenario]").select_option(scenario)
-    page.locator("#demo-form button").click()
-    page.wait_for_url("**/route?profile=default&scenario=*")
-    ready(page)
-    assert page.locator("#demo-instructions").inner_text()
-
-
-def onboarding(context):
-    with local_server(False) as (app, origin):
-        page = context.new_page()
-        page.goto(f"{origin}/bootstrap?token={app.state.bootstrap_token}")
-        ready(page)
-        assert "Start with API access" in page.locator("#journey-status").inner_text()
-        go(page, origin, "/access")
-        form = page.locator("#credential-form")
-        form.locator("[name=provider_id]").select_option("custom")
-        form.locator("[name=plan_type]").select_option("FREE")
-        form.locator("[name=secret_value]").fill("fake-200:onboarding")
-        form.locator("[name=base_url]").fill(origin + "/fake/v1")
-        page.locator("#save-check").click()
-        page.wait_for_function(
-            "document.querySelectorAll('#credential-list .credential').length === 1 && !document.querySelector('#save-check').disabled"
-        )
-        assert form.locator("[name=secret_value]").input_value() == ""
-        assert not app.state.store.recent_attempts(), "Listing must not generate"
-        page.locator("#setup-model").fill("fake-free")
-        page.locator("#setup-form button").click()
-        page.wait_for_url("**/route?profile=default")
-        ready(page)
-        assert "Next:" in page.locator("#explain-summary").inner_text()
-        assert "HTTP 200" in send(page)
-        go(page, origin, "/connect")
-        assert origin + "/v1" in page.locator("#integration-code").inner_text()
-        go(page, origin, "/activity")
-        assert page.locator(".request-trace").count() == 1
-        page.close()
-
-
-def journeys(page, app, origin, screenshots, metrics):
-    for path, name in [
-        ("/", "overview"),
-        ("/access", "access"),
-        ("/profiles", "profiles"),
-        ("/route", "route"),
-        ("/connect", "connect"),
-        ("/activity", "activity"),
-        ("/help", "help"),
-        ("/help/doctor", "doctor"),
-        ("/help/catalog", "catalog"),
-    ]:
-        requests = []
-
-        def record(request, requests=requests):
-            if "/api/" in request.url and request.method == "GET":
-                requests.append(request.url.split("/api/")[1].split("?")[0])
-
-        page.on("request", record)
-        start = time.perf_counter()
-        go(page, origin, path)
-        metrics[name] = {
-            "get_requests": requests[:],
-            "ready_ms": round((time.perf_counter() - start) * 1000),
-        }
-        page.remove_listener("request", record)
-        assert len(requests) <= 2, (path, requests)
-        assert page.locator("nav a[aria-current=page]").count() == 1
-        assert not page.locator(".panel-state.failed").count(), path
-        for width in (1440, 768, 390):
-            page.set_viewport_size({"width": width, "height": 900})
-            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (
-                path,
-                width,
-            )
-            if screenshots:
-                page.screenshot(path=str(screenshots / f"{name}-{width}.png"), full_page=True)
-        page.set_viewport_size({"width": 1440, "height": 900})
-        # 200% desktop zoom is represented by half the CSS viewport dimensions.
-        page.set_viewport_size({"width": 720, "height": 450})
-        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), path
-        page.set_viewport_size({"width": 1440, "height": 900})
-        page.locator(".skip-link").focus()
-        assert page.locator(".skip-link").evaluate("e => e.getBoundingClientRect().top >= 0")
-
-    go(page, origin, "/profiles", "paid-backup")
-    assert page.locator("#profile-slug").input_value() == "paid-backup"
-    page.locator("#new-profile").click()
-    assert page.locator("#targets .target-row").count() == 1
-    assert not page.locator("[name=allow_paid]").is_checked()
-    assert not page.locator("[name=allow_unknown_price]").is_checked()
-    assert page.locator("[name=paid_daily_cap_usd]").input_value() == ""
-    assert page.locator("[name=max_attempts]").input_value() == "5"
-    page.locator("#profile-name").fill("Browser project")
-    page.locator("#profile-slug").fill("browser-project")
-    page.locator("[data-field=model]").fill("fake-free")
-    page.locator("[data-field=credential_id]").select_option("2")
-    page.locator("nav").get_by_role("link", name="Connect", exact=True).click()
-    assert page.locator("#leave-dialog").is_visible()
-    page.locator("#leave-stay").click()
-    assert page.locator("#profile-name").input_value() == "Browser project"
-    page.locator("nav").get_by_role("link", name="Connect", exact=True).click()
-    page.locator("#leave-save").click()
-    page.wait_for_url("**/connect?profile=browser-project")
-    ready(page)
-    go(page, origin, "/connect", "browser-project")
-    assert "qm/browser-project" in page.locator("#integration-code").inner_text()
-    for client in ("python", "node", "curl", "opencode", "env"):
-        page.locator("#integration-client").select_option(client)
-        assert page.locator("#integration-code").inner_text()
-    page.locator("#copy-integration").click()
-    assert page.locator("#copy-status").inner_text() in {
-        "Copied.",
-        "Text selected. Press Ctrl+C or Command+C to copy.",
+def values(path):
+    return {
+        name: entry.value.reveal() for name, entry in parse_env(path.read_bytes()).entries.items()
     }
-    page.locator("#profile-select").select_option("free-app")
-    page.wait_for_url("**/connect?profile=free-app")
-    ready(page)
-    page.go_back()
-    ready(page)
-    assert "qm/browser-project" in page.locator("#integration-alias").inner_text()
-    go(page, origin, "/profiles", "browser-project")
-    page.locator("#delete-profile").click()
-    page.locator("#delete-profile").click()
-    page.wait_for_function("document.querySelector('#profile-slug').value === 'default'")
 
-    go(page, origin, "/help/doctor")
-    count = len(app.state.store.recent_attempts())
-    page.locator("#doctor-form button[type=submit]").click()
-    page.wait_for_function(
-        "document.querySelector('#doctor-status').textContent.includes('listing ok') && !document.querySelector('#doctor-form button[type=submit]').disabled"
-    )
-    assert len(app.state.store.recent_attempts()) == count
-    page.locator("#doctor-mode").select_option("generation")
-    page.locator("#doctor-credential").select_option("3")
-    page.locator("#doctor-consent").check()
-    page.locator("#doctor-form button[type=submit]").click()
-    page.wait_for_function(
-        "document.querySelector('#doctor-status').textContent.includes('paid blocked')"
-    )
-    assert len(app.state.store.recent_attempts()) == count
 
-    for scenario, status, attempts in [
-        ("fallback", 200, 2),
-        ("paid-guard", 429, 2),
-        ("paid-cap", 200, 3),
-        ("shared-quota", 429, 1),
-        ("error-first", 200, 2),
-        ("midstream", 200, 1),
-        ("success", 200, 1),
-        ("expired", 200, 1),
-        ("invalid", 200, 2),
-        ("missing-env", 200, 1),
-        ("unknown-cost", 200, 3),
-        ("accounting", 429, 2),
-    ]:
-        load(page, origin, scenario)
-        summary = send(page)
-        assert f"HTTP {status}" in summary and f"{attempts} upstream attempt" in summary, (
-            scenario,
-            summary,
-        )
-        if scenario == "midstream":
-            assert "Stream error" in page.locator("#test-output").inner_text()
-        if scenario == "unknown-cost":
-            assert (
-                "HTTP 503" in send(page) or "HTTP 429" in page.locator("#test-summary").inner_text()
+class Walk:
+    """One browser tab, with its problems and screenshots."""
+
+    def __init__(self, page, shots=None, pause=0.0):
+        self.page, self.shots, self.pause, self.problems = page, shots, pause, []
+        self.expected = 0  # failed requests a step causes on purpose
+        page.set_default_timeout(20_000)
+        page.on("console", self._console)
+        page.on("pageerror", lambda error: self.problems.append(str(error)))
+
+    def _console(self, message):
+        if message.type not in ("error", "warning"):
+            return
+        if self.expected and "Failed to load resource" in message.text:
+            self.expected -= 1
+            return
+        self.problems.append(message.text)
+
+    def shot(self, name, full=True):
+        if self.shots:
+            self.page.wait_for_timeout(250)  # let transitions end
+            self.page.screenshot(path=self.shots / f"{name}.png", full_page=full)
+        time.sleep(self.pause)
+
+    def go(self, name):
+        self.page.get_by_role("navigation", name="Main").get_by_text(name, exact=True).click()
+        expect(self.page.locator("h1")).to_have_text(name)
+
+    def button(self, name, inside=None, exact=True):
+        return (inside or self.page).get_by_role("button", name=name, exact=exact)
+
+    @property
+    def dialog(self):
+        return self.page.locator("dialog[open]").last
+
+    def says(self, text):
+        expect(self.page.locator("#toast")).to_contain_text(text)
+
+
+def find_keys(walk, folder):
+    """First run: choose a folder, see what is in it, say who pays."""
+    page = walk.page
+    expect(page.locator("h1")).to_have_text("Where are your projects?")
+    walk.shot("01-first-run")
+    walk.button("Another folder…").click()
+    page.get_by_label("Folder path").fill(str(folder))
+    walk.button("Go").click()
+    walk.button("online-shop").wait_for()
+    walk.button("Use this folder").click()
+    expect(page.get_by_role("checkbox", name=folder.name)).to_be_checked()
+    walk.button("Find my keys").click()
+    expect(page.get_by_text("16 keys in 4 projects", exact=True)).to_be_visible()
+    expect(page.locator(".stat.no_credit")).to_contain_text("1")
+    for project, owner in (("online-shop", "Company"), ("client-site", "Company")):
+        page.get_by_label(f"Who pays for {project}").select_option(owner)
+        expect(page.get_by_label(f"Who pays for {project}")).to_have_count(0)
+    # A name that is not in the list yet.
+    page.get_by_label("Who pays for research-agent").select_option(label="Someone else…")
+    page.get_by_label("Who pays for research-agent").fill("Asha")
+    page.keyboard.press("Enter")
+    expect(page.get_by_label("Who pays for research-agent")).to_have_count(0)
+    expect(page.get_by_text(re.compile("Claude.* has no credit")).first).to_be_visible()
+    walk.shot("02-home")
+
+
+def write_another_key(walk, env):
+    """The simple repair: put a working key of the same owner into the file."""
+    walk.button("Use another key").first.click()
+    expect(walk.dialog.locator(".lines")).to_be_visible()
+    walk.shot("03-use-another-key", full=False)
+    old = values(env)["ANTHROPIC_API_KEY"]
+    walk.button("Change the files").click()
+    walk.says("Changed 1 file")
+    assert values(env)["ANTHROPIC_API_KEY"] != old
+    return old
+
+
+def connect_and_undo(walk, project, env):
+    """Connect once; the app then gets a working key without a change. Undo restores the file."""
+    page, before = walk.page, env.read_bytes()
+    walk.go("Projects")
+    walk.button(f"Connect {project}").click()
+    expect(walk.dialog.locator(".lines").first).to_be_visible()
+    walk.shot("04-connect", full=False)
+    walk.button("Save recovery file, then connect").click()
+    for field in walk.dialog.locator("input[type=password]").all():
+        field.fill("correct horse battery")
+    with page.expect_download() as download:
+        walk.button("Save file").click()
+    assert download.value.suggested_filename.endswith(".qmr")
+    walk.says(f"{project} is connected")
+    card = page.locator(".project").filter(has=page.get_by_role("heading", name=project))
+    expect(card.locator(".linked")).to_be_visible()
+    settings = values(env)
+    assert settings["ANTHROPIC_API_KEY"].startswith("sk-qm-")
+    response = httpx.post(
+        settings["ANTHROPIC_BASE_URL"] + "/v1/messages",
+        headers={"x-api-key": settings["ANTHROPIC_API_KEY"]},
+        json={"model": "claude-sonnet-5-6", "max_tokens": 20, "messages": []},
+        trust_env=False,
+    )
+    assert response.status_code == 200, response.text
+    expect(card).to_contain_text("1 request")
+    walk.shot("05-connected")
+    walk.button(f"Undo Connect for {project}").click()
+    walk.button("Undo Connect", walk.dialog).click()
+    expect(card.locator(".linked")).to_have_count(0)
+    assert env.read_bytes() == before, "Undo must give back the identical file"
+
+
+def recharge(walk, services):
+    """An empty key works again as soon as a check sees its credit."""
+    walk.go("Keys")
+    walk.page.get_by_label("Any status").select_option("no_credit")
+    row = walk.page.locator(".key-row .key-main")
+    expect(row).to_have_count(1)
+    row.click()
+    walk.shot("06-key", full=False)
+    services.empty.clear()
+    walk.button("Check now").click()
+    walk.says("works")
+    walk.button("Close", walk.dialog).click()
+    walk.go("Home")
+    expect(walk.page.get_by_text(re.compile("Claude.* has credit again"))).to_be_visible()
+
+
+def look_after_keys(walk, secret):
+    """Search, reveal, credit, add a password, and an error that says what happened."""
+    page = walk.page
+    walk.go("Keys")
+    page.get_by_label("Any status").select_option("")
+    page.locator("h1").click()
+    page.keyboard.press("/")
+    page.keyboard.type("stripe")
+    expect(page.locator(".key-row")).to_have_count(1)
+    assert secret not in page.content()
+    page.locator(".key-row .key-main").click()
+    walk.button("Reveal").click()
+    expect(walk.dialog.locator("code.secret")).to_have_text(secret)
+    walk.button("Hide").click()
+    expect(walk.dialog.locator("code.secret")).not_to_have_text(secret)
+    walk.button("Close", walk.dialog).click()
+    page.get_by_label("Search keys").fill("openai")
+    page.locator(".key-row .key-main").click()
+    page.get_by_label("Credit in dollars").fill("20")
+    walk.button("Set credit").click()
+    expect(walk.dialog.get_by_text("$20.00 left")).to_be_visible()
+    walk.button("Close", walk.dialog).click()
+    walk.button("Add key").click()
+    walk.button("Password or other secret").click()
+    page.get_by_label("Name", exact=True).fill("Hosting login")
+    page.get_by_label("User name").fill("admin")
+    page.get_by_label("Password or secret").fill("Tr0ub4dor&3")
+    walk.button("Save", walk.dialog).click()
+    expect(page.locator("dialog[open]")).to_have_count(0)
+    page.get_by_label("Search keys").fill("")
+    expect(page.get_by_text("Hosting login")).to_be_visible()
+    walk.shot("07-keys")
+    walk.go("Settings")
+    page.route("**/api/settings", lambda route: route.fulfill(status=500, json={}))
+    walk.expected = 1
+    page.get_by_label("Check keys automatically").click()
+    expect(page.locator("#toast.bad")).to_be_visible()
+    page.unroute("**/api/settings")
+
+
+def check_pages(walk, label):
+    """Every page fits the window and has one heading, at desktop and phone width."""
+    for size, (width, height) in SIZES.items():
+        walk.page.set_viewport_size({"width": width, "height": height})
+        for name in PAGES:
+            walk.go(name)
+            assert walk.page.locator("h1").count() == 1
+            sizes = walk.page.evaluate("[document.documentElement.scrollWidth, innerWidth]")
+            assert sizes[0] <= sizes[1], (name, size, sizes)
+            walk.shot(f"{label}-{size}-{name.lower()}")
+
+
+def first_run_journey(browser, shots, pause=0.0, **options):
+    services = StandIns()
+    with TemporaryDirectory(prefix="quotamesh-browser-", ignore_cleanup_errors=True) as directory:
+        root = Path(directory).resolve()
+        folder = root / "Projects"
+        write_projects(folder, services)
+        app = create_app(root / "data", httpx.MockTransport(services), background=True)
+        env = folder / "online-shop/backend/.env"
+        stripe = values(folder / "online-shop/.env")["STRIPE_SECRET_KEY"]
+        with serve(app, free_port()) as link:
+            context = browser.new_context(
+                viewport=dict(zip(("width", "height"), SIZES["desktop"], strict=True)), **options
             )
-        if scenario == "paid-cap":
-            assert "HTTP 200" in send(page)
-            assert "HTTP 429" in send(page)
+            walk = Walk(context.new_page(), shots, pause)
+            stranger = httpx.get(re.sub(r"/bootstrap.*", "/keys", link), trust_env=False)
+            assert stripe not in stranger.text and '"keys"' not in stranger.text
+            walk.page.goto(link)
+            find_keys(walk, folder)
+            original = write_another_key(walk, env)
+            env.write_text(env.read_text().replace(values(env)["ANTHROPIC_API_KEY"], original))
+            connect_and_undo(walk, "online-shop", env)
+            recharge(walk, services)
+            look_after_keys(walk, stripe)
+            if not pause:
+                check_pages(walk, "own")
+            assert not walk.problems, walk.problems
+            video = walk.page.video
+            context.close()
+            return video
 
-    load(page, origin, "large")
-    go(page, origin, "/access")
-    assert page.locator("#credential-list .credential").count() == 38
-    page.set_viewport_size({"width": 390, "height": 844})
-    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-    page.set_viewport_size({"width": 1440, "height": 900})
-    credential = page.locator("#credential-list .credential").last
-    credential.get_by_role("button", name="Edit / rotate").click()
-    page.locator("[name=label]").fill("Browser label <img src=x onerror=alert(1)>")
-    page.locator("#credential-form button[type=submit]").click()
-    page.wait_for_function(
-        "document.querySelector('#credential-list').textContent.includes('Browser label <img')"
-    )
-    assert not page.locator("img").count()
-    assert page.locator("[name=secret_value]").input_value() == ""
-    credential.get_by_role("button", name="Delete", exact=True).click()
-    credential.get_by_role("button", name="Confirm deletion").click()
-    page.wait_for_function(
-        "document.querySelectorAll('#credential-list .credential').length === 37"
-    )
-    page.locator("#preview-env").click()
-    page.wait_for_function("document.querySelectorAll('#environment-results input').length === 5")
-    assert "OPENAI_API_KEY" in page.locator("#environment-results").inner_text()
-    assert not page.evaluate("localStorage.length || sessionStorage.length")
 
-    # Simulate a failed wallet request: the route/setup panel must still render.
-    load(page, origin, "wallet")
-    page.route(
-        "**/api/wallet",
-        lambda route: route.fulfill(
-            status=503,
-            content_type="application/json",
-            body='{"error":{"message":"Synthetic wallet outage"}}',
-        ),
-    )
-    go(page, origin, "/")
-    assert "Synthetic wallet outage" in page.locator("#wallet .panel-state.failed").inner_text()
-    assert "qm/default is saved" in page.locator("#journey-status").inner_text()
-    page.unroute("**/api/wallet")
-    page.locator("#wallet").get_by_role("button", name="Retry").click()
-    page.wait_for_function("document.querySelector('#wallet').dataset.stale === 'false'")
-    assert not page.locator(".panel-state.failed:visible").count()
-    go(page, origin, "/route")
-    page.route(
-        "**/api/explain*",
-        lambda route: route.fulfill(
-            status=200, content_type="text/html", body="Malformed response"
-        ),
-    )
-    page.locator("#refresh").click()
-    page.wait_for_function("document.querySelector('#decisions').dataset.stale === 'true'")
-    assert "Local request failed" in page.locator("#decisions .panel-state.failed").inner_text()
-    assert "requests and" in page.locator("#spend-note").inner_text()
-    page.unroute("**/api/explain*")
+class DesktopDialogs:
+    """Stands in for a desktop app's native dialogs and clipboard."""
 
-    page.goto(origin + "/#connect")
-    page.wait_for_url("**/connect?profile=default")
-    ready(page)
-    for marker in ("fake-paid", "fake-200", '"secret_value":'):
-        assert marker not in page.content()
-    page.route(
-        "**/api/integrations*",
-        lambda route: route.fulfill(
-            status=401,
-            content_type="application/json",
-            body='{"error":{"message":"Local authorization required"}}',
-        ),
-    )
-    page.reload()
-    ready(page)
-    assert "session expired" in page.locator(".panel-state.failed").inner_text()
-    page.unroute("**/api/integrations*")
+    system = "windows"
+    folder = save = copied = None
+
+    def choose_folder(self):
+        return self.folder
+
+    def choose_save_file(self, name):
+        return self.save
+
+    def copy(self, text):
+        self.copied = text
+
+    def restore(self):
+        self.asked = True
+
+
+def desktop_journey(browser, shots):
+    """The same pages inside the desktop app: nothing to choose first, and native dialogs."""
+    services = StandIns()
+    with TemporaryDirectory(prefix="quotamesh-browser-", ignore_cleanup_errors=True) as directory:
+        root = Path(directory).resolve()
+        home = root / "home"
+        write_projects(home / "Developer", services)
+        (home / "work").mkdir()
+        app = create_app(root / "data", httpx.MockTransport(services), background=True)
+        dialogs = app.state.desktop = DesktopDialogs()
+        assert app.state.library.add_usual_folders(home) == 2
+        env = home / "Developer/online-shop/backend/.env"
+        before = env.read_bytes()
+        with serve(app, free_port()) as link:
+            context = browser.new_context(viewport={"width": 1180, "height": 800})
+            walk = Walk(context.new_page(), shots)
+            page = walk.page
+            page.goto(link)
+            expect(page.get_by_text("16 keys in 4 projects", exact=True)).to_be_visible()
+            page.get_by_label("Who pays for online-shop").select_option("Company")
+            expect(page.get_by_label("Who pays for online-shop")).to_have_count(0)
+            walk.shot("app-home")
+            walk.go("Projects")
+            walk.button("Connect online-shop").click()
+            walk.button("Save recovery file, then connect").click()
+            for field in walk.dialog.locator("input[type=password]").all():
+                field.fill("correct horse battery")
+            walk.button("Save file").click()
+            walk.says("Nothing was saved")
+            assert env.read_bytes() == before, "Connect needs a recovery file that exists"
+            dialogs.save = root / "keys.qmr"
+            walk.button("Save file").click()
+            walk.says("online-shop is connected")
+            assert dialogs.save.stat().st_size and env.read_bytes() != before
+            walk.go("Keys")
+            page.get_by_label("Search keys").fill("stripe")
+            walk.button("Copy", exact=False).click()
+            walk.says("Copied")
+            assert (
+                dialogs.copied == values(home / "Developer/online-shop/.env")["STRIPE_SECRET_KEY"]
+            )
+            assert dialogs.copied not in page.content()
+            walk.go("Settings")
+            dialogs.folder = str(root / "elsewhere")
+            (root / "elsewhere").mkdir()
+            walk.button("Add folder").click()
+            expect(page.get_by_text(dialogs.folder, exact=True)).to_be_visible()
+            walk.button("Restore from a file").click()
+            expect(page.locator("[aria-busy]")).to_have_count(0)
+            assert dialogs.asked
+            walk.shot("app-settings")
+            assert not walk.problems, walk.problems
+            context.close()
+
+
+def demo_journey(browser, app, port, shots):
+    with serve(app, port) as link:
+        context = browser.new_context(color_scheme="dark")
+        walk = Walk(context.new_page(), shots)
+        walk.page.goto(link)
+        expect(walk.page.get_by_text("research-agent switched to")).to_be_visible()
+        check_pages(walk, "demo-dark")
+        assert not walk.problems, walk.problems
+        context.close()
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--browser-executable", default=os.environ.get("CHROMIUM_PATH"))
-    parser.add_argument("--screenshots", default=os.environ.get("QM_SCREENSHOTS"))
-    args = parser.parse_args()
-    output = Path(args.screenshots) if args.screenshots else Path("output/frontend-browser")
-    output.mkdir(parents=True, exist_ok=True)
-    screenshots = output if args.screenshots else None
-    report = {"pages": {}, "checks": []}
-    with sync_playwright() as playwright:
-        try:
-            browser = playwright.chromium.launch(executable_path=args.browser_executable)
-        except BrowserError as exc:
-            raise SystemExit(
-                "Browser could not start. Run `python -m playwright install chromium`, or pass --browser-executable with the Chrome/Edge executable path.\n"
-                + str(exc).splitlines()[0]
-            ) from None
-        context = browser.new_context(viewport={"width": 1440, "height": 900})
-        errors = []
-        context.on(
-            "page", lambda page: page.on("pageerror", lambda error: errors.append(str(error)))
-        )
-        context.tracing.start(screenshots=True, snapshots=True)
-        try:
-            onboarding(context)
-            report["checks"].append(
-                "first-run setup, listing without generation, connection, and history"
-            )
-            with local_server(True) as (app, origin):
-                page = context.new_page()
-                page.goto(f"{origin}/bootstrap?token={app.state.bootstrap_token}")
-                ready(page)
-                journeys(page, app, origin, screenshots, report["pages"])
-                report["checks"].extend(
-                    [
-                        "nine pages and responsive layout",
-                        "profile CRUD, defaults, dirty Save/Stay, context and back navigation",
-                        "credential edits, deletion, privacy and environment preview",
-                        "Doctor listing and paid guard",
-                        "12 routing and streaming scenarios",
-                        "partial outage, retry, malformed response and session expiry",
-                    ]
-                )
-                page.close()
-            assert not errors, errors
-            report["javascript_errors"] = errors
-            report["result"] = "passed"
-            context.tracing.stop()
-        except Exception:
-            context.tracing.stop(path=str(output / "failure-trace.zip"))
-            if context.pages:
-                context.pages[-1].screenshot(path=str(output / "failure.png"), full_page=True)
-            report["result"] = "failed"
-            raise
-        finally:
-            (output / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
-            context.close()
+    parser.add_argument("--screenshots", type=Path, help="write screenshots to this folder")
+    shots = parser.parse_args().screenshots
+    if shots:
+        shots.mkdir(parents=True, exist_ok=True)
+    # Never change what starts with the computer this runs on.
+    autostart.enabled, autostart.switch = lambda: False, lambda *_: None
+    with TemporaryDirectory(prefix="quotamesh-browser-", ignore_cleanup_errors=True) as directory:
+        port = free_port()
+        demo = create_demo(Path(directory).resolve(), port)
+        with sync_playwright() as playwright:
+            path = os.environ.get("CHROMIUM_PATH")
+            browser = playwright.chromium.launch(executable_path=path)
+            first_run_journey(browser, shots)
+            print("First run, use another key, connect, undo, recharge, keys, settings: passed")
+            desktop_journey(browser, shots)
+            print("Desktop app: first scan, recovery file, copy, folder dialog: passed")
+            demo_journey(browser, demo, port, shots)
+            print("Demo, dark and phone layouts: passed")
             browser.close()
-    print(json.dumps(report))
 
 
 if __name__ == "__main__":

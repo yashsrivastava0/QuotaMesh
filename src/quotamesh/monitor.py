@@ -1,0 +1,112 @@
+"""Keeps the library current while QuotaMesh runs.
+
+Known files are compared by modification time every few seconds, which costs one ``stat`` each.
+Whole folders are walked less often, to notice new projects. Keys are checked when their time
+comes: see :mod:`quotamesh.check` for how often that is.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import time
+
+from starlette.concurrency import run_in_threadpool
+
+from quotamesh.check import run_all
+
+FILES_EVERY = 10
+FOLDERS_EVERY = 600
+CHECKS_EVERY = 5
+logger = logging.getLogger("quotamesh")
+
+
+def scan(app, identifiers: list[int] | None = None) -> dict[str, int]:
+    """Scan the given folders, or all of them, publishing progress for the dashboard."""
+    library, feed = app.state.library, app.state.activity
+    totals = {"files": 0, "keys": 0, "new": 0, "ms": 0}
+    with library.scan_lock:
+        folders = [f for f in library.folders() if identifiers is None or f["id"] in identifiers]
+        try:
+            for folder in folders:
+                app.state.scan = {"folder": folder["path"], "files": 0, "keys": 0}
+                feed.changed()
+
+                def progress(files: int, keys: int, path=folder["path"]) -> None:
+                    app.state.scan = {"folder": path, "files": files, "keys": keys}
+
+                for name, value in library.scan_folder(folder["id"], progress).items():
+                    totals[name] += value
+        finally:
+            app.state.scan = None
+            feed.changed()
+    return totals
+
+
+def fingerprint(path: str) -> tuple[int, int] | None:
+    try:
+        info = os.stat(path)
+    except OSError:
+        return None
+    return info.st_mtime_ns, info.st_size
+
+
+class FileWatch:
+    """Remembers what each known file looked like and re-reads the ones that changed."""
+
+    def __init__(self, library):
+        self.library = library
+        self.seen: dict[str, tuple[int, int] | None] = {}
+
+    def check(self) -> int:
+        changed = 0
+        known = self.library.known_files()
+        for path in known:
+            current = fingerprint(path)
+            if path in self.seen and self.seen[path] != current or current is None:
+                with self.library.scan_lock:
+                    self.library.scan_file(path)
+                changed += 1
+            self.seen[path] = current
+        for path in set(self.seen) - set(known):
+            del self.seen[path]
+        return changed
+
+
+async def check_due(app) -> int:
+    library = app.state.library
+    if not await run_in_threadpool(library.checks_on):
+        return 0
+    due = await run_in_threadpool(library.due_checks)
+    await run_all(app, due)
+    return len(due)
+
+
+async def watch_checks(app) -> None:
+    while True:
+        try:
+            await check_due(app)
+        except Exception as exc:  # noqa: BLE001 - one bad round must not end the checks
+            logger.warning("Key check failed: %s", type(exc).__name__)
+        await asyncio.sleep(CHECKS_EVERY)
+
+
+async def watch_folders(app) -> None:
+    """Background loop. One failure is logged by type and never stops the next round."""
+    watch = FileWatch(app.state.library)
+    scanned = None
+    while True:
+        try:
+            if scanned is None or time.monotonic() - scanned > FOLDERS_EVERY:
+                await run_in_threadpool(scan, app)
+                scanned = time.monotonic()
+            if await run_in_threadpool(watch.check):
+                app.state.activity.changed()
+        except Exception as exc:  # noqa: BLE001 - one bad round must not end the watcher
+            logger.warning("Folder check failed: %s", type(exc).__name__)
+        await asyncio.sleep(FILES_EVERY)
+
+
+async def run(app) -> None:
+    await asyncio.gather(watch_folders(app), watch_checks(app))

@@ -7,14 +7,10 @@ from typing import Any
 
 
 def quota_key(credential: dict[str, Any]) -> str:
-    # Namespace user groups by provider; missing groups conservatively share provider capacity.
+    # Keys usually come from different accounts, so each has its own limits unless the user
+    # grouped them. Two keys of one account then cost at most one extra rate-limited attempt.
     return (
-        credential["provider_id"]
-        + ":"
-        + (
-            credential.get("quota_group")
-            or (str(credential["id"]) if credential["provider_id"] == "groq" else "default")
-        )
+        credential["provider_id"] + ":" + (credential.get("quota_group") or str(credential["id"]))
     )
 
 
@@ -27,7 +23,12 @@ def candidates(profile, targets, credentials, states, usage, now, degraded=None)
                 c
                 for c in credentials
                 if c["provider_id"] == target["provider_id"]
-                and (target["credential_id"] is None or c["id"] == target["credential_id"])
+                # Found or pasted keys have an owner; an old pool must not start spending them.
+                and (
+                    c.get("source", "manual") in {"manual", "recovery"}
+                    if target["credential_id"] is None
+                    else c["id"] == target["credential_id"]
+                )
             ],
             key=lambda c: (c["priority"], c["id"]),
         )

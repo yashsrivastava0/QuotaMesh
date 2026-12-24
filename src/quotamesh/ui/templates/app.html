@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>{{ title }} · QuotaMesh</title>
+  <link rel="icon" href="{{ asset_url('favicon.svg') }}" type="image/svg+xml">
+  <link rel="stylesheet" href="{{ asset_url('app.css') }}">
+  {% for name in ['core', 'connect', 'keys', 'home', 'projects', 'settings', 'app'] %}
+  <script src="{{ asset_url(name + '.js') }}" defer></script>
+  {% endfor %}
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="rail">
+  <a class="brand" href="/"><span class="logo" aria-hidden="true">Q</span>QuotaMesh</a>
+  <nav aria-label="Main">
+    {% for path, name in pages.items() %}
+    <a href="{{ path }}"{% if request.url.path == path %} aria-current="page"{% endif %}><span>{{ name }}</span><span class="badge" data-badge="{{ name|lower }}" hidden></span></a>
+    {% endfor %}
+  </nav>
+  <p class="rail-note" id="live" role="status"></p>
+</header>
+<main id="main" tabindex="-1">
+  <noscript><p class="notice bad">Turn on JavaScript to use this page. The commands <code>quotamesh list</code> and <code>quotamesh scan</code> work without it.</p></noscript>
+</main>
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+<script type="application/json" id="state">{{ state|tojson }}</script>
+</body>
+</html>

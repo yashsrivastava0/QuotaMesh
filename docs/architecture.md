@@ -1,155 +1,176 @@
-# Final MVP architecture (v0.1.0)
+# Architecture
 
-One local FastAPI/Uvicorn process owns the gateway, dashboard, shared HTTPX client, and
-SQLite store. No service dependencies or frontend build. Named project profiles contain ordered provider/model targets with optional pinned keys.
-`qm/default` remains compatible; `qm/<slug>` resolves the corresponding profile.
+QuotaMesh is one local Python process (FastAPI and Uvicorn) on `127.0.0.1`. It holds the
+dashboard, the proxy for connected projects, the background checks and one SQLite database. The
+dashboard is plain HTML, CSS and JavaScript with no build step and no third-party assets.
 
-## Functional core and shell
+When this document and the code differ, the code is right.
 
-- `engine/select.py` enumerates eligibility and skip reasons from explicit snapshots.
-  It performs no network, environment, database, or clock reads.
-- `engine/classify.py` inspects transient status/header/body evidence and calculates
-  credential, quota, model-access, or temporary-provider outcomes. Error text is not stored.
-- `routing.py` resolves secrets' presence and current persisted/runtime state, then invokes
-  that same selector for live routing, status, and dry runs. Paid-accounting failure appears
-  consistently in all three paths.
-- `routes/gateway.py` authenticates, parses raw request JSON, recomputes candidates before
-  every upstream call, changes only model, and handles bounded attempts/deadlines. Generic
-  bad requests are terminal; context-length failures move to the next configured target.
-- `routes/dashboard.py` validates local configuration and offers the browser management and
-  explicit test surface. `/api/test` invokes the same gateway handler without exposing the
-  generated bearer key in HTML. Foreign-origin writes are rejected before that handler.
-- `routes/wallet.py` and `credentials.py` provide strict profile/credential CRUD, write-only
-  rotation and metadata usage/history APIs. `wallet.py` groups shared ownership, expiry,
-  allocations and observed state without probes or fabricated quota. `usage.py` aggregates
-  attempts into per-day/profile/key/provider/model/plan rollups with cost evidence counts.
-- `store.py` owns short SQLite transactions, versioned additive migration, write-only
-  secrets, metadata attempts, persistent quota state, and durable daily paid spend.
-- `ui/` renders nine task pages with shared helpers and a current-page JavaScript module;
-  no third-party assets or direct provider calls. The home wallet leads with owned
-  capacity; profile context follows navigation. Independent panel reads provide retry
-  and stale feedback, and draft navigation is guarded. Content-digest asset URLs avoid
-  stale scripts. Test response text is transient browser output, not database history.
-- `demo.py` supplies synthetic error/response scenarios. The CLI's demo uses a temporary
-  store and mounted loopback fake upstream; scenario resets cannot touch normal user data.
+## Code map
 
-## State boundaries
+| File in `src/quotamesh/` | Job |
+| --- | --- |
+| `scan.py`, `recognize.py`, `envfile.py`, `services.py`, `registry/services.toml` | Find files, read them, recognise about 55 services from data |
+| `vault.py`, `recovery.py` | Encryption, the master key, the recovery file |
+| `store.py` | SQLite schema (version 6), migrations, attempts and usage totals |
+| `library.py` | Keys, projects, owners, folders, credit, events: what the dashboard shows |
+| `check.py`, `monitor.py` | One check per service, balances, and when to repeat them |
+| `routes/proxy.py`, `metering.py`, `registry/prices.toml` | Connected projects: choose, switch, forward, count tokens and dollars |
+| `wiring.py`, `envwrite.py`, `autostart.py` | Connect, Undo, Use another key, start with Windows |
+| `routes/library.py`, `routes/dashboard.py`, `routes/session.py`, `security.py`, `ui/` | Dashboard API, page shell, sign-in |
+| `routes/gateway.py`, `routing.py`, `engine/` | The older `/v1/chat/completions` with `qm/<name>` models |
+| `desktop.py`, `macos.py`, `windows.py`, `instance.py`, `routes/desktop.py` | The [Mac](mac-app.md) and [Windows](windows-app.md) apps: window, native dialogs and clipboard |
+| `cli.py`, `demo.py` | Commands; sample projects with made-up keys and stand-in services |
 
-| State | Scope | Lifetime |
+`engine/classify.py` is shared: both the checks and the proxy use it to read what a refusal means.
+
+## Finding keys
+
+- Only inside folders the user added, or that a desktop app added on its first start. A whole drive is refused, and folders cannot overlap.
+- Read: `.env`, `.env.*`, `*.env`, `.envrc`, `.dev.vars`, `.streamlit/secrets.toml` and JSON files
+  named like service accounts. Files over 64 KiB are skipped.
+- Skipped: templates (`.env.example` and similar), links, `node_modules`, `.git`, virtual
+  environments and build folders. The walk goes 10 levels deep.
+- A file belongs to its Git repository, or else to the topmost project-like folder, so
+  `frontend/.env` and `backend/.env` are one project.
+- Recognition order: the value's own pattern, the variable name, a neighbouring address such as
+  `LLM_BASE_URL`, then general words such as SECRET or PASSWORD. Ordinary settings such as `PORT`
+  and placeholders are ignored.
+- An address found in a file only helps to name a service. A key is never sent to it.
+- Claude subscription sign-in tokens (`sk-ant-oat…` and similar) are ignored on purpose.
+- The same value in several files is one key with several places. A key that disappears from a
+  file is marked as gone, not deleted. A removed key is not added again by the next scan.
+- While QuotaMesh runs, known files are looked at every 10 seconds and folders are scanned again
+  every 10 minutes.
+
+## Vault
+
+- Each saved value is sealed with AES-256-GCM under one random master key. Values are compared by
+  a keyed digest, so the database holds nothing that can be matched against a known key.
+- The master key is in the operating system's credential store, or in a file only the current user
+  can read. `QUOTAMESH_KEYCHAIN=off` forces the file.
+- A master key is never regenerated for an existing vault. If it is missing, opening fails and
+  asks for the recovery file.
+- The recovery file holds the master key and every saved key, plus what connected projects need,
+  encrypted with a key derived from a passphrase (scrypt).
+
+## Checking keys
+
+- 18 services have a check, described as data in `services.toml` with a documentation link and a
+  date. Redirects are never followed with a key.
+- Claude and OpenAI show an empty balance only when asked to generate, so QuotaMesh asks for one
+  token: for new keys, for keys that are not working and when the user presses Check. The daily
+  look at a working key is free. Settings can turn the paid request, or all checks, off.
+- A reply that is not clear changes nothing about the key.
+
+| State | Shown as | Next check |
 | --- | --- | --- |
-| Invalid / unusable credential | Concrete credential | SQLite; explicit recovery |
-| Cooldown / evidenced exhaustion | Provider + quota group + model | SQLite; reset timestamp or manual reset |
-| Model-access 403 | Credential + model | Memory; 30 seconds |
-| Model-not-found 404 / network / 5xx | Provider + model | Memory; 30 seconds |
-| Paid caps | Selected profile, UTC day/month | Durable daily rollups; independent of history |
-| Accounting incomplete | Process + safety marker | Paid fails closed across restart |
+| `working` | Working | 24 hours, or 6 hours if the service reports a balance |
+| `no_credit` | No credit | 30 minutes |
+| `limited` | Rate limited | 30 minutes |
+| `rejected`, `blocked` | Rejected, Blocked | 24 hours |
+| unclear reply | (unchanged) | 15 minutes |
 
-Default grouping is conservative, except Groq's separate project-specific key defaults
-from the PDF. Users must identify shared project boundaries; labels cannot create capacity.
-A late success does not clear a still-active shared cooldown from an overlapping request.
-After recovery, a successful request resets the strike ladder.
+Passwords and other secrets without a service are "Saved" and never checked.
 
-Schema v3 preserves phase-one/two credentials, targets, attempts and existing paid totals. Legacy paid costs
-without evidence are marked unknown. Daily paid accounting is updated in the same
-transaction as its attempt row and detailed usage rollup. Missing usage/cost is never silently zeroed; known rejected
-provider requests carry a local zero-cost inference, while uncertain transport/protocol
-outcomes remain unknown. Declared-free success can also infer local zero, never a provider
-measurement. Source counts distinguish missing USD observations from explicit reported zero.
+## Switching keys
 
-## Identity, ownership and history
+A connected project calls `/px/<service>/<path>`.
 
-Profiles have immutable unique slugs, including archived ones. Their numeric identities
-and paid totals remain after deletion. Default cannot be deleted. Credential deletion
-removes the secret record and archives metadata, preventing ID reuse; pins guard deletion
-and provider changes. Editing metadata keeps the secret unless rotation is explicit.
-A credential revision check prevents an old in-flight 401 from invalidating a rotated key.
-Rotation resets credential invalidity without clearing shared quota or spend.
+1. Its token is read from `Authorization: Bearer`, `x-api-key`, `x-goog-api-key`, `api-key` or
+   `?key=`.
+2. The candidates are the project's own keys, then other keys of the same owner. Never another
+   owner's key. A project without an owner gets none.
+3. The request is forwarded with the same method, path, query and body. Only the key changes.
+   Cookies, `Origin` and `Referer` are not sent on. Requests are limited to 64 MB.
+4. The next key is tried only for a key problem: rejected, no credit, wrong location, rate limit,
+   daily quota or no access to the model. A bad request goes back as it is. An unreachable service
+   gives 502 without trying other keys.
+5. It switches only before any part of the answer has been passed on. For a stream, the first
+   event is read before anything is sent.
+6. A key known to be blocked is tried again at most once a minute, two per request, so a recharge
+   or early reset is noticed by the next call. A project's only key is always tried.
+7. Rate limits are remembered per key and model.
+8. When no key can answer, the error has the shape the service's SDK expects: 429 with
+   `retry-after`, 402 (no credit or spending limit) or 401. The header `x-quotamesh-key` names the
+   key that answered.
 
-Wallet ownership is provider + quota group, with conservative defaults. Starting credit
-is taken once for a shared group; conflicting manual values, unknown costs or incomplete
-legacy coverage prevent a numeric remaining estimate. Archived siblings' observed costs
-remain included in their group. Provider changes retain historical rollups without
-attributing another provider's old traffic to the new source. Group/plan edits are manual
-reclassification, not proof of independent quota. Outside-gateway usage is invisible.
+Home reports a switch only when it lasts (empty, rejected, blocked or daily quota), not for a
+short rate limit.
 
-Request traces use UUIDs and ordered attempts with captured profile/key labels and plan
-metadata. Cursors paginate complete request groups even when concurrent attempts interleave.
-History is limited to 30 days/50,000 rows; daily rollups remain. Upgrades backfill retained
-v1/v2 detail once and explicitly label missing earlier coverage. Pure API rejects/no-capacity
-responses without upstream attempts do not increment routed-request observation counts.
+One change is made to a request on purpose: a streamed OpenAI chat call without `stream_options`
+gets `"stream_options":{"include_usage":true}`, and the extra usage-only event is removed from the
+reply.
 
-## Streaming and cost
+## Tokens and dollars
 
-The first valid SSE response event (including role-only) is the commitment point. Comments
-are retained but do not commit; error/malformed-first events can fall back. After commitment,
-raw bytes remain on that provider, interruption is an SSE error, and cancellation closes the
-upstream. Usage inspection is bounded to small events and only stores token/cost metadata.
-No unsupported stream-usage field is injected. Missing `[DONE]` is a failure.
+`metering.py` reads only counts, the model name and a reported cost from each reply. Prices come
+from `registry/prices.toml`, dated 2026-12-23. A model that is not listed, or a call billed by
+other rules, has no dollar amount. Entered credit counts down from these amounts. A project's daily
+and monthly limits (UTC) are checked before each call; calls already running can go over.
 
-Caps check observed local spend before selection. In-flight final cost can overshoot; no
-provider-side billing guarantee is claimed. With a cap, unknown price/spend blocks paid
-routing unless explicitly overridden. Manual token prices require provider usage to estimate
-cost. An explicit USD cost field takes precedence over local estimates. Arbitrary credits or
-undocumented cost units are not converted to dollars.
+## Connecting
 
-## Explain/Connect and diagnostics
+- Every change is planned and shown first. Applying it needs the version of the shown plan, so a
+  file that changed in between is never edited blindly. All files are written, or none.
+- A file is replaced in one step, and only the edited lines change.
+- Undo restores the saved lines, newest change first. Lines changed by hand are left and named.
+- Connect refuses until a recovery file exists that contains the keys.
+- Only Claude, OpenAI and Gemini have a standard address variable. Other switchable services need
+  an address line that is already in the file.
+- Left alone, with the reason shown: files for deployed versions, variables that end up in the
+  browser, files other than `.env`, and Gemini packages without an address setting.
+- Undo keeps the project token valid, so programs that are still running keep working.
 
-`routing.runtime_snapshot` reads policy, targets, quota state, spend and one evaluation time.
-`connect.explain` decorates those exact candidate decisions with explanations and cap
-evidence; raw credential records never enter its public response. Recovery means the
-earliest known timed block, not guaranteed eligibility once another policy condition applies.
+## Storage
 
-Connection templates use the actual local origin plus `/v1` and `qm/<slug>`. Keys stay in
-client environment references. OpenCode uses the Chat Completions-compatible SDK transport.
-Discovered upstream models are suggestions only; the public models endpoint advertises
-callable profile aliases, never arbitrary discovered IDs that bypass profile policy.
+Schema version 6, in `quotamesh.db` in the data folder.
 
-Doctor runs only after an authenticated action. Listing is one bounded request (10 seconds,
-1 MiB, up to 1,000 printable IDs); it follows no redirects and never falls back to generation.
-Listing-level rate limits do not create generation-model cooldowns. Explicit generation
-narrows the existing gateway pipeline to one saved target/key and one upstream attempt,
-with the same caps, state transitions and metadata accounting. Browser cancellation stops
-the diagnostic task and closes upstream work. No completion/error body enters diagnostics.
+| Table | Holds |
+| --- | --- |
+| `credentials` | Every kind of secret: service, owner, state, credit |
+| `secrets` | The encrypted value, or a variable name |
+| `project_profiles` | Projects (path, owner, token) and the older `qm/` profiles |
+| `folders`, `sightings` | Watched folders; which key is in which file and line |
+| `connections` | The encrypted original lines, for Undo |
+| `events` | Found, empty, recharged, switched, connected |
+| `attempts`, `usage_rollups`, `daily_usage` | One row per upstream call (no content), and totals |
+| `quota_state`, `settings` | Rate limits; user settings |
 
-Schema v4 transactionally adds the latest check per credential/mode, including timestamps,
-sanitized outcomes, latency, discovered IDs and optional request ID. Revision/endpoint guards
-prevent old checks from overwriting rotated or deleted credentials. Rotation/provider/endpoint
-changes clear discovery. Observations become visibly stale after 24 hours; they never promise quota.
+Older databases upgrade in one step at start. Plain-text keys are encrypted, checked, then
+overwritten on disk. Detailed call rows are kept for 30 days or 50,000 rows; totals are kept.
+SQLite runs in WAL mode with `synchronous=NORMAL`. One running QuotaMesh owns a data folder.
 
-Environment import inspects an allowlist in the server process, returns presence and names
-only, and stores references as UNKNOWN unless a plan is explicitly supplied. No file scanning,
-provider call, target creation or paid permission accompanies import. The Access Catalog is
-dated link/notes data, independent of candidate selection and pricing.
+## Dashboard API
 
-`ActivityFeed` publishes metadata only after attempt persistence. Up to 64 subscribers have
-64-item queues; overflow sends a refresh hint. SSE reconnect requests a fresh snapshot,
-disconnects clean up subscribers, and keepalives make no provider calls. Frontend refreshes
-preserve draft targets and reject stale responses after profile switches.
+All on `127.0.0.1`, with the browser session or the local key (`quotamesh key`) as bearer token.
 
-## Trust boundaries and limits
+| Address | Purpose |
+| --- | --- |
+| `GET /api/state`, `GET /events` | Everything the pages show; a signal when something changed |
+| `POST /api/folders`, `DELETE /api/folders/{id}`, `POST /api/scan`, `GET /api/browse` | Folders and scanning |
+| `POST /api/keys`, `POST /api/secrets`, `PATCH` and `DELETE /api/keys/{id}` | Paste keys, save a password, change, remove |
+| `POST /api/keys/{id}/check`, `POST /api/check` | Check one or all |
+| `POST /api/keys/{id}/reveal`, `POST /api/recovery` | Browser session only |
+| `GET` and `POST /api/keys/{id}/replace` | Show, then write another key |
+| `PATCH /api/projects/{id}`, `POST /api/projects/owner` | Owner and spending limits |
+| `GET` and `POST /api/projects/{id}/connect`, `POST /api/projects/{id}/disconnect` | Show, connect, undo |
+| `POST /api/settings`, `POST /api/session/link` | Settings; a one-time link for `quotamesh open` |
 
-The loopback, Host/origin, bootstrap/session, local bearer, HTTPS endpoint, redirect, bounded
-request body, and metadata-only privacy boundaries remain from phase one. SQLite secrets
-are plaintext with best-effort filesystem restrictions; environment references avoid storing
-raw provider keys in SQLite. No background probes, telemetry, or body logging.
+## Older `qm/<name>` routes
 
-Only Chat Completions is supported. Custom/preset API behavior is synthetic-fixture tested;
-live account/model verification requires the user's authorized keys. See the
-[phase-four implementation](phase-four-plan.md) for verification and assumptions, and the
-[roadmap](../ROADMAP.md) for phase boundaries.
+`POST /v1/chat/completions` and `GET /v1/models` still work with the profiles saved by version 0.2.
+They can no longer be edited. Profiles without a fixed key use only keys that were added by hand or
+restored, never scanned ones, so adding a folder cannot change what an old app spends. If a paid
+call cannot be recorded, paid use pauses.
 
-## Final release additions
+## Trust boundaries
 
-Schema v5 adds nullable first-response timing to attempts/rollups and bounded,
-allowlisted rate observations guarded by credential revision and endpoint. These
-are passive metadata only, stale after at most 60 seconds or an earlier reset.
-Initial setup atomically creates default with paid off; existing target replacement
-requires normal profile editing. Duplicate access is rejected at add/rotation/import;
-legacy effective-key aliases share observed blocks and are never retried in one
-request. OS-held process locking protects each data directory during app lifespan.
-
-The frontend caches static catalog/snippet data and preserves expandable evidence
-and traces. No new runtime dependencies were introduced. The MIT 0.1.0 distributions
-are verified through real uvx processes outside the checkout. Platform CI and OIDC
-publishing are separate from live-provider readiness. The final testing guide records
-MVP coverage and documented exclusions; release evidence records actual results.
+- Loopback only. Other `Host` names, foreign `Origin` and cross-site writes are refused.
+- The dashboard needs a session from a one-time link. The session cookie is `HttpOnly`,
+  `SameSite=Strict`, named per port and lasts 180 days. Pages have a strict content policy.
+- Secret values reach a page only when the user presses Reveal or Copy.
+- Logs and history never hold secrets, prompts, replies or authorization headers.
+- Anyone who can act as the same operating-system user can read the vault. This is not a defence
+  against that.
+- No telemetry. The only outside calls are key checks and the calls of connected projects.
