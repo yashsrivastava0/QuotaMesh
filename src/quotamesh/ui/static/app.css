@@ -117,6 +117,7 @@ main > .stack { gap: 16px; }
 .button.danger { color: var(--bad); }
 .button.quiet { border-color: transparent; background: none; color: var(--muted); }
 .button.quiet:hover { background: var(--raised); color: var(--text); }
+.button.phone { display: none; }
 .button.large { min-height: 44px; padding: 0 22px; font-size: 1rem; }
 .button:disabled { opacity: .55; cursor: default; }
 .button.small { min-height: 28px; padding: 0 10px; font-size: .8rem; font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
@@ -289,7 +290,10 @@ progress::-moz-progress-bar { background: var(--accent); }
   .rail-note { margin: 0 0 0 auto; padding: 0; }
   .page-head { flex-wrap: wrap; }
   .page-head > div:first-child { flex: 1 1 130px; }
-  .toolbar .filters { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .button.phone { display: inline-flex; }
+  .toolbar > input { flex-basis: 160px; }
+  .toolbar .filters { display: none; width: 100%; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .toolbar .filters.shown { display: grid; }
   .toolbar .filters select { width: 100%; }
   main { padding-top: 24px; }
   .key-main, .project .key-main { grid-template-columns: 34px minmax(0, 1fr) auto; }

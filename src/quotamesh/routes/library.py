@@ -86,7 +86,8 @@ def snapshot(app) -> dict:
             ),
             key=lambda s: s["name"].lower(),
         ),
-        "kinds": CATEGORIES,
+        # A list, because the page sorts the names of an object and loses this order.
+        "kinds": [{"id": kind, "name": name} for kind, name in CATEGORIES.items()],
         "scan": app.state.scan,
         "checking": sorted(app.state.checking),
         "settings": {

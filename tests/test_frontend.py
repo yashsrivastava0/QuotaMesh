@@ -176,6 +176,17 @@ def test_what_needs_attention_comes_in_order_of_urgency():
     ]
 
 
+async def test_the_page_starts_with_the_types_in_their_own_order(tmp_path):
+    app = create_app(tmp_path, allow_test_host=True)
+    async with client_for(app) as client:
+        await client.get("/bootstrap", params={"token": app.state.bootstrap_token})
+        html = (await client.get("/keys")).text
+        first = json.loads(re.search(r'id="state">(.*?)</script>', html, re.DOTALL)[1])
+        later = (await client.get("/api/state")).json()
+    assert first["kinds"] == later["kinds"]
+    assert [first["kinds"][0]["id"], first["kinds"][-1]["id"]] == ["ai", "id"]
+
+
 def test_asset_digest_is_computed_once_per_file_version(tmp_path, monkeypatch):
     from quotamesh.routes import dashboard
 

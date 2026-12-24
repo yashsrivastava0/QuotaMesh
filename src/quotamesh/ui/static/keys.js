@@ -4,7 +4,7 @@
   const EMPTY = {text: '', state: '', owner: '', kind: '', tag: ''};
   const filter = {...EMPTY};
   const ORDER = ['rejected', 'expired', 'no_credit', 'blocked', 'limited', 'working', 'unchecked', 'stored', 'off'];
-  let list, count, controls, bar, group = 'kind';
+  let list, count, clear, controls, lists, bar, tools, group = 'kind';
   let picked = null; // the ids ticked while selecting several keys
 
   // --- Add ---------------------------------------------------------------------------------------
@@ -74,7 +74,7 @@
   QM.openKey = id => {
     const body = h('div', {class: 'stack'});
     const dialog = QM.dialog('Key', body, 'drawer');
-    open = {id, body, dialog, revealed: null};
+    open = {id, body, dialog, revealed: null, more: false};
     dialog.addEventListener('close', () => { open = null; });
     drawKey();
   };
@@ -85,8 +85,13 @@
     if (!key) { open.dialog.close(); return; }
     if (QM.busy(open.body)) return;
     const save = changes => QM.act(null, () => QM.api(`/api/keys/${key.id}`, changes, 'PATCH'), 'Saved');
+    // Saved text is no draft any more. If saving fails it stays one.
+    const send = async (field, changes) => {
+      field.dataset.done = 'true';
+      if (!await save(changes)) delete field.dataset.done;
+    };
     const text = (label, name, props = {}, tag = 'input') => {
-      const control = h(tag, {name, type: tag === 'input' ? 'text' : undefined, value: key[name] || '', autocomplete: 'off', ...props, onchange: () => { control.dataset.done = 'true'; save({[name]: control.value}); }});
+      const control = h(tag, {name, type: tag === 'input' ? 'text' : undefined, value: key[name] || '', autocomplete: 'off', ...props, onchange: () => send(control, {[name]: control.value})});
       return QM.field(label, control);
     };
     open.dialog.querySelector('h2').textContent = key.label;
@@ -114,11 +119,19 @@
       !item.gone && item.browser && h('em', {class: 'warn'}, 'sent to every visitor’s browser'));
 
     const amount = h('input', {type: 'number', min: 0, step: '0.01', inputmode: 'decimal', placeholder: '20.00', 'aria-label': 'Credit in dollars'});
-    // A saved moment is the end of its last day, so the day before it is the one to show.
-    const lastDay = key.expires_at && new Date(new Date(key.expires_at) - (key.expires_source === 'entered' ? 1000 : 0)).toISOString().slice(0, 10);
-    const expires = h('input', {type: 'date', value: lastDay || '', onchange: () => { expires.dataset.done = 'true'; save({expires: expires.value || null}); }});
-    const services = h('select', {name: 'service', onchange: () => { services.dataset.done = 'true'; save({service: services.value}); }},
+    const expires = h('input', {name: 'expires', type: 'date', value: key.expires_at ? QM.lastDay(key.expires_at).toLocaleDateString('sv') : '', onchange: () => send(expires, {expires: expires.value || null})});
+    const services = h('select', {name: 'service'},
       QM.state.services.filter(item => item.id !== 'private_key').map(item => h('option', {value: item.id, selected: item.id === key.service}, item.name)));
+    QM.onChoice(services, () => send(services, {service: services.value}));
+
+    const broken = QM.BROKEN.includes(key.state), unknown = key.service === 'unknown';
+    const project = broken && QM.working(key).length > 0 && QM.canConnectKey(key);
+    const credit = key.state !== 'stored' && h('section', null, h('h3', null, 'Credit'), QM.creditBlock(key),
+      key.credit?.source !== 'service' && h('form', {class: 'inline', onsubmit: event => { event.preventDefault(); if (amount.value !== '') send(amount, {credit_usd: Number(amount.value)}); }},
+        h('span', {class: 'prefix'}, '$'), amount, h('button', {class: 'button'}, key.credit?.source === 'entered' ? 'Update' : 'Set credit'),
+        key.credit?.source === 'entered' && button('Clear', () => save({credit_usd: null}))));
+    const ends = key.kind !== 'id' && QM.field('Expires', expires, {value: 'Read from the key itself.', service: `Reported by ${key.service_name}.`}[key.expires_source]);
+    const service = QM.field('Service', services);
 
     QM.fill(open.body,
       h('div', {class: 'key-head'}, tile(key), h('div', null, h('span', {class: 'muted'}, [key.service_name, QM.account(key)].filter(Boolean).join(' · ')), status(key)),
@@ -128,26 +141,28 @@
       key.reused > 0 && h('p', {class: 'notice'}, `The same password is saved for ${QM.count(key.reused, 'other login')}. One leak opens all of them.`),
       key.limited.length ? h('p', {class: 'notice'}, 'Rate limited: ', key.limited.map((limit, index) => [index ? ', ' : '', limit.model === '*' ? 'all models' : limit.model, ' until ', new Date(limit.until).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'})])) : '',
       h('div', {class: 'secret-row'}, value, reveal, button('Copy', event => QM.copyKey(key, event.currentTarget), 'primary')),
-      key.service === 'unknown' && h('p', {class: 'notice'}, 'QuotaMesh could not tell which service this belongs to. Choose it below.'),
-      key.state !== 'stored' && h('section', null, h('h3', null, 'Credit'), QM.creditBlock(key),
-        key.credit?.source !== 'service' && h('form', {class: 'inline', onsubmit: event => { event.preventDefault(); if (amount.value !== '') { amount.blur(); save({credit_usd: Number(amount.value)}); } }},
-          h('span', {class: 'prefix'}, '$'), amount, h('button', {class: 'button'}, key.credit?.source === 'entered' ? 'Update' : 'Set credit'),
-          key.credit?.source === 'entered' && button('Clear', () => save({credit_usd: null}))),
-      ),
+      unknown && [h('p', {class: 'notice'}, 'QuotaMesh could not tell which service this belongs to. Choose it here.'), service],
+      key.credit && credit,
       h('section', null, h('h3', null, places.length || key.elsewhere.length ? 'Used in' : 'Not used in any project'),
         h('ul', {class: 'places'}, places.map(place), key.elsewhere.map(item => h('li', null,
           h('strong', null, `${item.project} on ${item.device}`), h('span', null, item.file), h('code', null, item.name))), gone.map(place)),
-        places.some(item => !item.connected && !item.commented && !item.code) && QM.siblings(key).length > 0 && h('div', {class: 'actions'}, button('Use another key there', () => QM.replaceKey(key)))),
-      key.kind !== 'id' && accountOf(key, save, text),
-      h('section', {class: 'stack'}, h('h3', null, 'Details'),
+        h('div', {class: 'actions'},
+          QM.replaceable(key) && QM.siblings(key).length > 0 && button('Use another key there', () => QM.replaceKey(key)),
+          project && button(`Connect ${project.name}`, event => QM.connect(project, event.currentTarget)),
+          broken && key.manage_url && QM.external(key.state === 'no_credit' ? 'Add credit' : 'Get a new key', key.manage_url, 'button'))),
+      key.kind !== 'id' && accountOf(key, text),
+      key.expires_at && ends,
+      h('div', {class: 'field'}, h('span', null, 'Tags'), QM.tagPicker(key.tags, tags => save({tags}))),
+      key.kind !== 'id' && h('div', {class: 'field'}, h('span', null, 'Who pays'), QM.ownerSelect(key.owner, owner => save({owner}))),
+      h('details', {open: open.more, ontoggle: event => { if (open) open.more = event.target.open; }}, h('summary', null, 'More'), h('div', {class: 'stack'},
         text('Name', 'label', {maxlength: 100, required: true}),
-        h('div', {class: 'field'}, h('span', null, 'Tags'), QM.tagPicker(key.tags, tags => save({tags}))),
-        key.kind !== 'id' && h('div', {class: 'field'}, h('span', null, 'Who pays'), QM.ownerSelect(key.owner, owner => save({owner}))),
-        QM.field('Service', services),
-        key.kind !== 'id' && QM.field('Expires', expires, {value: 'Read from the key itself.', service: `Reported by ${key.service_name}.`}[key.expires_source]),
-        text('Note', 'note', {rows: 2, maxlength: 500}, 'textarea')),
+        !unknown && service,
+        !key.expires_at && ends,
+        text('Note', 'note', {rows: 2, maxlength: 500}, 'textarea'),
+        passwordOf(key, send),
+        !key.credit && credit)),
       h('div', {class: 'actions'},
-        button('Share…', () => QM.shareKeys([key])),
+        button('Share…', event => QM.shareKeys([key], event.currentTarget)),
         !places.length && button('Enter a new value', () => newValue(key)),
         key.kind !== 'id' && button(key.enabled ? 'Turn off' : 'Turn on', event => QM.act(event.currentTarget, () => QM.api(`/api/keys/${key.id}`, {enabled: !key.enabled}, 'PATCH'))),
         button('Remove', async event => {
@@ -159,22 +174,31 @@
     if (!open.dialog.contains(document.activeElement)) open.dialog.querySelector('.close').focus();
   }
 
-  // Whose account the key belongs to: what the service says, the email and the password to sign in.
-  function accountOf(key, save, text) {
-    const isLogin = ['password', 'app'].includes(key.kind);
-    const password = h('input', {type: 'password', autocomplete: 'new-password', placeholder: 'Password', 'aria-label': `Password of the ${key.service_name} account`});
+  const isLogin = key => ['password', 'app'].includes(key.kind);
+
+  // The password to sign in to the key's account. Once saved it is an entry of its own.
+  function passwordOf(key, send) {
+    if (key.kind === 'id' || isLogin(key) || key.login) return '';
+    const password = h('input', {type: 'password', autocomplete: 'new-password', 'aria-label': `Password of the ${key.service_name} account`});
+    return h('form', {class: 'field', onsubmit: event => { event.preventDefault(); if (password.value) send(password, {password: password.value}); }},
+      h('span', null, 'Password of this account'), h('span', {class: 'inline'}, password, h('button', {class: 'button'}, 'Save password')));
+  }
+
+  // Whose account the key belongs to: what the service says, the email and the way to sign in.
+  function accountOf(key, text) {
     const said = key.account && [key.account.name, key.account.email].filter(Boolean).join(' · ');
     return h('section', {class: 'stack'}, h('h3', null, 'Account'),
       said && h('p', null, h('strong', null, said), h('span', {class: 'muted'}, `, says ${key.service_name}`)),
       text('Email', 'email', {maxlength: 200, type: 'email', placeholder: key.account?.email || 'name@example.com'}),
-      (isLogin || key.username) && text('User name or ID', 'username', {maxlength: 200}),
+      (isLogin(key) || key.username) && text('User name or ID', 'username', {maxlength: 200}),
       key.kind === 'password' && text('Website', 'site', {maxlength: 300, placeholder: 'example.com'}),
-      key.site && h('p', null, h('a', {href: key.site, target: '_blank', rel: 'noreferrer'}, `Open ${key.site.replace(/^https?:\/\//, '')}`)),
-      !isLogin && (key.login
-        ? h('p', null, 'Password saved as ', h('button', {type: 'button', class: 'link', onclick: () => { open.id = key.login.id; open.revealed = null; drawKey(); }}, key.login.label), '.')
-        : h('form', {class: 'inline', onsubmit: event => { event.preventDefault(); if (password.value) { password.blur(); save({password: password.value}); } }},
-          password, h('button', {class: 'button'}, 'Save password'))),
-      key.manage_url && h('p', null, h('a', {href: key.manage_url, target: '_blank', rel: 'noreferrer'}, `Open your ${key.service_name} account`)));
+      key.site && h('p', null, QM.external(`Open ${key.site.replace(/^https?:\/\//, '')}`, key.site)),
+      !isLogin(key) && key.login && h('p', null, 'Password saved as ', h('button', {type: 'button', class: 'link', onclick: () => {
+        Object.assign(open, {id: key.login.id, revealed: null});
+        open.body.replaceChildren(); // nothing typed for this key belongs to the other one
+        drawKey();
+      }}, key.login.label), '.'),
+      key.manage_url && h('p', null, QM.external(`Open your ${key.service_name} account`, key.manage_url)));
   }
 
   function newValue(key) {
@@ -248,13 +272,15 @@
     device: {name: 'By device', of: key => [QM.current(key).length && 'This device', ...new Set(key.elsewhere.map(place => place.device))], none: 'Only saved'},
   };
 
+  let boxes = 0;
   function row(key) {
     const used = QM.usedIn(key);
     const places = used.length ? used : [...new Set(key.elsewhere.map(place => `${place.project} on ${place.device}`))];
     const who = key.kind === 'id' ? key.hint : key.username || QM.account(key) || key.hint;
+    const box = `pick-${key.id}-${++boxes}`; // a key can be in several groups
     return h('li', {class: 'key-row' + (key.state === 'off' ? ' off' : '')},
-      picked && h('input', {type: 'checkbox', checked: picked.has(key.id), 'aria-label': `Select ${key.label}`, onchange: event => { picked[event.target.checked ? 'add' : 'delete'](key.id); drawBar(); }}),
-      h('button', {type: 'button', class: 'key-main', onclick: () => QM.openKey(key.id)},
+      picked && h('input', {type: 'checkbox', id: box, checked: picked.has(key.id), 'aria-label': `Select ${key.label}`, onchange: event => { picked[event.target.checked ? 'add' : 'delete'](key.id); draw(); }}),
+      h(...(picked ? ['label', {class: 'key-main', for: box}] : ['button', {type: 'button', class: 'key-main', 'data-id': `key-${key.id}`, onclick: () => QM.openKey(key.id)}]),
         tile(key),
         h('span', {class: 'key-name'}, h('strong', null, key.label), h('span', {class: 'muted'}, who)),
         h('span', {class: 'cell'}, status(key)),
@@ -278,7 +304,7 @@
       h('select', {'aria-label': 'Group', onchange: event => { event.target.dataset.done = 'true'; group = event.target.value; draw(); }},
         Object.entries(GROUPS).map(([value, {name}]) => h('option', {value, selected: value === group}, name))),
       choice('state', 'Any status', [...special, ...ORDER.filter(state => states.has(state)).map(state => [state, states.get(state)])]),
-      choice('kind', 'Any type', Object.entries(kinds).filter(([kind]) => keys.some(key => key.kind === kind))),
+      choice('kind', 'Any type', kinds.filter(({id}) => keys.some(key => key.kind === id)).map(({id, name}) => [id, name])),
       owners.length > 0 && choice('owner', 'Any owner', [...owners.map(name => [name, name]), ['-', 'No owner']]),
       tags.length > 0 && choice('tag', 'Any tag', tags.map(tag => [tag, tag])));
   }
@@ -293,6 +319,9 @@
     const secrets = QM.secrets().length, ids = keys.length - secrets;
     const total = QM.count(secrets, 'key') + (ids ? ` and ${QM.count(ids, 'ID')}` : '');
     count.textContent = keys.every(matches) ? total : `${shown.length} of ${total}`;
+    clear.hidden = !shown.length || !Object.values(filter).some(Boolean);
+    const chosen = Object.entries(filter).filter(([name, value]) => value && name !== 'text').length;
+    lists.textContent = chosen ? `Filter (${chosen})` : 'Filter';
     drawBar();
     if (!keys.length) {
       list.replaceChildren(h('div', {class: 'empty'}, h('h2', null, 'No keys yet'),
@@ -304,7 +333,8 @@
       list.replaceChildren(h('div', {class: 'empty'}, h('h2', null, 'Nothing matches'), button('Clear filters', () => QM.showKeys({}))));
       return;
     }
-    const {of, none} = GROUPS[group], groups = new Map();
+    const soonest = filter.state === 'ending', once = soonest && group === 'kind';
+    const {of, none} = once ? {of: () => ['Expires soon']} : GROUPS[group], groups = new Map();
     for (const key of shown) {
       const names = of(key).filter(Boolean);
       for (const name of names.length ? names : [LAST]) {
@@ -312,13 +342,13 @@
         groups.get(name).push(key);
       }
     }
-    const order = Object.values(kinds);
+    const order = kinds.map(kind => kind.name), folded = kinds.find(kind => kind.id === 'id').name;
     const sorted = [...groups].sort(([a], [b]) => (group === 'kind' ? order.indexOf(a) - order.indexOf(b) : a.localeCompare(b)));
     QM.fill(list, sorted.map(([name, rows]) => {
-      rows.sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state) || a.service_name.localeCompare(b.service_name) || a.label.localeCompare(b.label));
+      rows.sort((a, b) => (soonest && QM.byEnd(a, b)) || ORDER.indexOf(a.state) - ORDER.indexOf(b.state) || a.service_name.localeCompare(b.service_name) || a.label.localeCompare(b.label));
       const heading = [name === LAST ? none : name, h('span', {class: 'muted'}, String(rows.length))];
       const content = h('ul', {class: 'rows'}, rows.map(row));
-      return name === kinds.id && !filter.text && !filter.kind && !filter.tag
+      return name === folded && !filter.text && !filter.kind && !filter.tag
         ? h('details', {class: 'group', open: idsOpen, ontoggle: event => { idsOpen = event.target.open; }}, h('summary', null, h('h2', null, heading)), content)
         : h('section', {class: 'group'}, h('h2', null, heading), content);
     }));
@@ -338,9 +368,10 @@
     if (!picked || QM.busy(bar)) return;
     for (const id of picked) if (!QM.key(id)) picked.delete(id);
     const keys = [...picked].map(QM.key);
+    const shown = new Set(visible()), hidden = keys.filter(key => !shown.has(key)).length;
     const ids = [...picked], some = keys.length > 0;
     const change = (changes, message = 'Saved') => QM.act(null, () => QM.api('/api/keys/change', {ids, ...changes}), message);
-    QM.fill(bar, h('strong', {role: 'status'}, some ? `${keys.length} selected` : 'Tick the keys you want'),
+    QM.fill(tools, h('strong', {role: 'status'}, some ? `${keys.length} selected${hidden ? `, ${hidden} not shown` : ''}` : 'Tick the keys you want'),
       h('div', {class: 'actions'},
         button('All shown', () => { for (const key of visible()) picked.add(key.id); draw(); }, 'quiet'),
         some && [
@@ -350,7 +381,7 @@
           button('Copy as .env', event => QM.copyEnv(keys, event.currentTarget)),
           button('Remove', async event => {
             const control = event.currentTarget;
-            const sure = await QM.confirm(`Remove ${QM.count(keys.length, 'entry', 'entries')}?`, 'They are deleted from QuotaMesh only. Your project files keep them, and the next scan will leave them out.', 'Remove');
+            const sure = await QM.confirm(`Remove ${QM.count(keys.length, 'entry', 'entries')}?`, `${QM.names(keys)}. They are deleted from QuotaMesh only. Your project files keep them, and the next scan will leave them out.`, 'Remove');
             if (sure) await QM.act(control, () => QM.api('/api/keys/remove', {ids}), result => (result.kept.length ? `Removed ${result.removed}. ${result.kept.join(' ')}` : `Removed ${result.removed}`));
           }, 'danger'),
         ],
@@ -380,16 +411,23 @@
     mount(root) {
       const search = h('input', {type: 'search', value: filter.text, placeholder: 'Search by service, project, email, tag…', 'aria-label': 'Search keys', id: 'search',
         oninput: () => { filter.text = search.value; draw(); }});
-      count = h('p', {class: 'muted', role: 'status'});
+      count = h('span', {role: 'status'});
+      clear = h('button', {type: 'button', class: 'link', hidden: true, onclick: () => QM.showKeys({})}, 'Clear filters');
       controls = h('div', {class: 'filters'});
       list = h('div');
-      bar = h('div', {class: 'bar', hidden: true});
+      // On a phone the lists wait behind this button. The style sheet hides it elsewhere.
+      lists = button('Filter', () => {
+        const on = controls.classList.toggle('shown');
+        lists.setAttribute('aria-expanded', String(on));
+      }, 'phone', {'aria-expanded': 'false'});
+      tools = h('div', {class: 'tools'});
+      bar = h('div', {class: 'bar', hidden: true}, tools);
       picked = null;
-      root.append(h('div', {class: 'page-head'}, h('div', null, h('h1', null, 'Keys'), count), h('div', {class: 'actions'},
+      root.append(h('div', {class: 'page-head'}, h('div', null, h('h1', null, 'Keys'), h('p', {class: 'muted'}, count, ' ', clear)), h('div', {class: 'actions'},
         button('Select', () => select(!picked)),
         button('Check all', event => QM.act(event.currentTarget, () => QM.api('/api/check', {}), result => `Checked ${QM.count(result.checked, 'key')}`)),
         button('Add key', QM.addKey, 'primary'))),
-        h('div', {class: 'toolbar'}, search, controls), list, bar);
+        h('div', {class: 'toolbar'}, search, lists, controls), list, bar);
     },
     update() { drawControls(); draw(); },
   };
