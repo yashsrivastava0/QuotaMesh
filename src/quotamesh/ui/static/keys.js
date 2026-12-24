@@ -122,7 +122,7 @@
       !item.gone && item.browser && h('em', {class: 'warn'}, 'sent to every visitor’s browser'));
 
     const amount = h('input', {type: 'number', min: 0, step: '0.01', inputmode: 'decimal', placeholder: '20.00', 'aria-label': 'Credit in dollars'});
-    const expires = h('input', {name: 'expires', type: 'date', value: key.expires_at ? QM.lastDay(key.expires_at).toLocaleDateString('sv') : '', onchange: () => send(expires, {expires: expires.value || null})});
+    const expires = QM.dateInput('expires', key.expires_at, input => send(input, {expires: input.value || null}));
     const services = h('select', {name: 'service'},
       QM.state.services.filter(item => item.id !== 'private_key').map(item => h('option', {value: item.id, selected: item.id === key.service}, item.name)));
     QM.onChoice(services, () => send(services, {service: services.value}));

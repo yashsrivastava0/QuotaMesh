@@ -65,6 +65,7 @@ back from Settings, or by itself when it changes. The number in the menu leaves 
 - **Keyboard:** `/` jumps to search. Dialogs close with Escape. Buttons and fields have labels.
   Focus returns to the same control after a redraw or a closed dialog, or to the row that took its
   place. In a list such as "Who pays" the arrow keys choose, and Enter or leaving it saves.
+- **Typed dates** count when the field is left or Enter is pressed, never digit by digit.
 - **Back** closes whatever is open above the page.
 - **Double clicks** count once: a button rests until its dialog is there.
 - **Dates:** `QM.lastDay` gives the last day a key works, for every place that shows or counts it.

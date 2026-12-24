@@ -252,10 +252,7 @@
 
   // --- Parts of a key's panel -------------------------------------------------------------------------------
 
-  const dateField = (label, name, moment, send, note) => {
-    const input = h('input', {type: 'date', name, value: moment ? QM.lastDay(moment).toLocaleDateString('sv') : '', onchange: () => send(input, {[name]: input.value || ''})});
-    return QM.field(label, input, note);
-  };
+  const dateField = (label, name, moment, send, note) => QM.field(label, QM.dateInput(name, moment, input => send(input, {[name]: input.value})), note);
   const later = (days, from = Date.now()) => new Date(new Date(from).setHours(12, 0, 0, 0) + days * DAY).toLocaleDateString('sv');
 
   // What is worth knowing about this key, above everything else in its panel.
@@ -354,8 +351,9 @@
         if (made.state === 'rejected') { QM.toast(`${key.service_name} rejected this key. Copy it again, completely.`, true); return; }
         await lines(made.id, true);
       }}, h('ol', {class: 'steps'},
-        h('li', null, h('p', null, login ? 'Make a new password.' : 'Make a new key. Do not delete the old one yet, so nothing stops working.'),
-          !login && key.manage_url && QM.external(`Open the keys of ${key.service_name}`, key.manage_url, 'button')),
+        h('li', null, h('p', null, key.kind === 'app' ? 'Make a new value.' : login ? 'Make a new password.' : 'Make a new key. Do not delete the old one yet, so nothing stops working.'),
+          !login && key.manage_url && QM.external(`Open the keys of ${key.service_name}`, key.manage_url, 'button'),
+          key.kind === 'app' && button('Make one', () => { value.type = 'text'; value.value = QM.random(); })),
         h('li', null, QM.field('Paste it here', value), user && QM.field('Its user name or ID', user))),
       h('div', {class: 'actions end'}, button('Cancel', () => dialog.close()), h('button', {class: 'button primary'}, key.checkable ? 'Check it and show the lines' : 'Show the lines')));
     };

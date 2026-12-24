@@ -774,11 +774,13 @@ def care_journey(browser, app, port, shots):
         walk.dialog.locator("h2").click()
         walk.says("Saved")
         walk.dialog.get_by_text("More", exact=True).click()
-        walk.dialog.get_by_label("Remind me to change it on").fill("2027-06-01")
+        # Digit by digit, as a person types it: the year is not saved before it is complete.
+        walk.dialog.get_by_label("Remind me to change it on").focus()
+        page.keyboard.type("05052027", delay=60)
         walk.dialog.locator("h2").click()
         walk.says("Saved")
         claude = next(k for k in library.all_keys() if k["label"] == "Claude (2)")
-        assert claude["sign_in"] == "Google" and claude["renew_at"].startswith("2027-06-0")
+        assert claude["sign_in"] == "Google" and claude["renew_at"].startswith("2027-05-0")
         assert claude["paid_at"]
         walk.shot("26-key-dates", full=False)
         walk.button("Close", walk.dialog).click()

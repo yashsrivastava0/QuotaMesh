@@ -269,6 +269,22 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
     select.addEventListener('blur', () => { if (waiting) finish(true); });
   };
 
+  // A typed date changes at every digit of the year. It counts once Enter is pressed or the field is
+  // left; a date picked from the calendar counts at once.
+  QM.dateInput = (name, moment, commit) => {
+    let typing = false, waiting = false;
+    const input = h('input', {type: 'date', name, max: '9999-12-31', value: moment ? QM.lastDay(moment).toLocaleDateString('sv') : ''});
+    const finish = () => { if (waiting) { waiting = false; commit(input); } };
+    input.addEventListener('pointerdown', () => { typing = false; });
+    input.addEventListener('keydown', event => {
+      typing = true;
+      if (event.key === 'Enter') finish();
+    });
+    input.addEventListener('change', () => { waiting = true; if (!typing) finish(); });
+    input.addEventListener('blur', finish);
+    return input;
+  };
+
   const owners = () => [...new Set(['Company', 'Mine', ...QM.state.owners])];
 
   // "Someone else…" swaps the list for a text box, so a new name needs no separate screen.
