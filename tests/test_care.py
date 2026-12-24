@@ -244,6 +244,14 @@ def test_a_variable_of_the_whole_computer_wins_over_the_file(library, code, home
     ]
 
 
+def test_a_terminal_that_loaded_the_file_is_no_conflict(library, code, monkeypatch):
+    write(code / "shop/.env", f"STRIPE_SECRET_KEY={STRIPE_TEST}\n")
+    write(code / "shop/.env.production", f"STRIPE_SECRET_KEY={STRIPE}\n")
+    monkeypatch.setenv("STRIPE_SECRET_KEY", STRIPE_TEST)
+    scan(library, code)
+    assert project(library)["checkup"]["overridden"] == []
+
+
 def test_live_and_test_keys_in_the_wrong_file(library, code):
     write(code / "shop/.env.local", f"STRIPE_SECRET_KEY={STRIPE}\n")
     scan(library, code)

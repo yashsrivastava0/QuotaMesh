@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import secrets
+import shutil
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -185,6 +187,40 @@ def add_other_device(library: Library, directory: Path) -> None:
     join_device(library, device, collect_device(other))
 
 
+def add_everyday_trouble(library: Library, folder: Path) -> None:
+    """What happens to files and keys over time, for the check-up and for changing keys."""
+    env, example = folder / "blog/.env.local", folder / "online-shop/backend/.env.example"
+    database = f"postgresql://blog:{made_up('', 16)}@db.example.com/blog"
+    env.write_text(
+        f"DATABASE_URL={database}\nNEXTAUTH_SECRET={made_up('', 40)}\nPREVIEW_SECRET={made_up('', 24)}\n",
+        encoding="utf-8",
+    )
+    # A new checkout of the same repository, without its .env files.
+    checkout = folder / "online-shop-new-design"
+    shutil.copytree(folder / "online-shop/.git", checkout / ".git")
+    (checkout / ".env.example").write_text("PORT=3000\nDATABASE_URL=\n", encoding="utf-8")
+    library.scan_folder(library.folders()[0]["id"])
+    # A program wrote its own file over the old one, and a colleague added a variable.
+    env.write_text("NEXT_PUBLIC_THEME=dark\n", encoding="utf-8")
+    example.write_text("ANTHROPIC_API_KEY=\nSERPER_API_KEY=\nRESEND_API_KEY=\n", encoding="utf-8")
+    later = (folder / "online-shop/backend/.env").stat().st_mtime + 3600
+    os.utime(example, (later, later))
+    library.scan_folder(library.folders()[0]["id"])
+    old = library.add_secret(
+        name="Tavily, old key",
+        value=made_up("tvly" + "-", 32),
+        username=None,
+        note=None,
+        owner="Mine",
+    )
+    library.update_key(old, {"replaced": True})
+    claude = next(
+        k for k in library.all_keys() if k["service"] == "anthropic" and k["owner"] == "Mine"
+    )
+    soon = (datetime.now(UTC) + timedelta(days=20)).date().isoformat()
+    library.update_key(claude["id"], {"credit_usd": 20, "credit_ends": soon})
+
+
 async def _prepare(app: FastAPI, port: int) -> None:
     """Scan, check and connect one project, and let it make a few requests."""
     library, site = app.state.library, f"http://127.0.0.1:{port}"
@@ -195,6 +231,7 @@ async def _prepare(app: FastAPI, port: int) -> None:
     office = [k["id"] for k in library.all_keys() if k["owner"] == "Company"]
     library.update_keys(office, {"add_tags": ["Office"]})
     add_other_device(library, app.state.demo_folder.parent)
+    add_everyday_trouble(library, app.state.demo_folder)
     for key in library.checkable():
         # One at a time: the limit on parallel checks must first be used by the server's own loop.
         await run_check(app, key)
@@ -225,5 +262,6 @@ def create_demo(directory: Path, port: int) -> FastAPI:
     write_projects(projects, services)
     app = create_app(directory / "data", httpx.MockTransport(services), background=True)
     app.state.demo_folder = projects
+    app.state.library.environment = {}  # real variables have no place among made-up projects
     asyncio.run(_prepare(app, port))
     return app

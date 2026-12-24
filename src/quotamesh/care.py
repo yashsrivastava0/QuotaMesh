@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
@@ -176,18 +176,14 @@ def _touched(root: Path, files: Iterable[str]) -> str | None:
     return datetime.fromtimestamp(max(days), UTC).date().isoformat() if days else None
 
 
-def _elsewhere(files: dict[str, str]) -> list[str]:
+def _elsewhere(files: dict[str, str], environment: Mapping[str, str]) -> list[str]:
     """Secrets that this computer's own environment sets to something else, and which so win."""
-    return sorted(
-        {
-            name
-            for text in files.values()
-            for name, value in checkup.values(text).items()
-            if checkup.is_secret_name(name)
-            and value
-            and os.environ.get(name, value) not in {"", value}
-        }
-    )
+    own: dict[str, set[str]] = {}
+    for text in files.values():
+        for name, value in checkup.values(text).items():
+            if value and checkup.is_secret_name(name):
+                own.setdefault(name, set()).add(value)
+    return sorted(name for name in own if environment.get(name) not in {None, "", *own[name]})
 
 
 def overview(library, project: dict[str, Any], found: Iterable[Path]) -> dict[str, Any]:
@@ -213,7 +209,7 @@ def overview(library, project: dict[str, Any], found: Iterable[Path]) -> dict[st
             for odd in checkup.odd_values(text)
         ],
         "lost": _lost(library, project, files),
-        "overridden": _elsewhere(files),
+        "overridden": _elsewhere(files, library.environment),
         "open": exposed(root, files),
         "baked": checkup.baked(root, files),
         "deployed": checkup.deployed(root),

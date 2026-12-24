@@ -136,6 +136,18 @@ def test_demo_shows_accounts_ids_tags_and_another_device(demo):
     assert not state["sync"]["folder"]
 
 
+def test_demo_shows_a_check_up_and_a_replaced_key(demo):
+    state = snapshot(demo)
+    found = {project["name"]: project["checkup"] for project in state["projects"]}
+    assert found["blog"]["lost"][0]["accident"]
+    assert found["online-shop"]["missing"][0]["needed"] == ["RESEND_API_KEY"]
+    assert found["online-shop"]["open"] and found["online-shop"]["deployed"][0]["on"] == "Vercel"
+    assert not any(checkup["overridden"] for checkup in found.values())
+    assert [folder["name"] for folder in state["waiting"]] == ["online-shop-new-design"]
+    keys = {key["label"]: key for key in state["keys"]}
+    assert keys["Tavily, old key"]["replaced_at"] and keys["Claude (3)"]["credit_ends_at"]
+
+
 def test_demo_keys_are_made_when_it_starts(demo, tmp_path):
     source = Path(create_demo.__code__.co_filename).read_text(encoding="utf-8")
     env = parse_env((tmp_path / "Projects/client-site/server/.env").read_bytes())

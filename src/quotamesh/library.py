@@ -15,7 +15,7 @@ import sys
 import threading
 import time
 from collections import Counter, defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import suppress
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -164,6 +164,7 @@ class Library:
     def __init__(self, store: Store):
         self.store = store
         self.scan_lock = threading.Lock()  # one scan at a time, from any caller
+        self.environment: Mapping[str, str] = os.environ  # wins over .env files in most programs
 
     # --- Folders and scanning -------------------------------------------------------------
 
