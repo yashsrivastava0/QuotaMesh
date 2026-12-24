@@ -14,7 +14,14 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from quotamesh.envfile import Assignment, EnvFileError, assignments, contents, is_placeholder
+from quotamesh.envfile import (
+    Assignment,
+    EnvFileError,
+    assignments,
+    contents,
+    is_placeholder,
+    text_of,
+)
 from quotamesh.recognize import FAKE, PASSWORD_WORDS, SECRET_WORDS, service_for_name, words
 from quotamesh.scan import MAX_CODE, SKIPPED, TEMPLATE_WORDS, file_kind, is_code
 
@@ -147,12 +154,18 @@ def mended(name: str, value: str) -> str:
     return value.strip().strip(CURLY).strip().removeprefix(name + "=").strip().strip("\"'")
 
 
-def quoted(value: str) -> str:
-    """How a value is written into a ``.env`` file so that every program reads it alike."""
-    if value and re.fullmatch(r"[\w./:@%+,=~^!?&;|()\[\]{}<>*-]+", value):
+def quoted(value: str, shell: bool = False) -> str:
+    """How a value is written into a ``.env`` file so that every program reads it alike.
+
+    ``shell`` is for lines with ``export``, where ``&`` and the like would end the value.
+    """
+    plain = r"[\w./:@%+,=^-]+" if shell else r"[\w./:@%+,=~^!?&;|()\[\]{}<>*-]+"
+    if value and re.fullmatch(plain, value):
         return value
+    if value.startswith("-----BEGIN") and "\\n" in value and '"' not in value:
+        return f'"{value}"'  # only there do programs make line breaks of the written ones
     if "'" not in value and "\n" not in value:
-        return f"'{value}'" if "$" in value or '"' in value or "\\" in value else f'"{value}"'
+        return f"'{value}'" if re.search(r'[$"\\`]', value) else f'"{value}"'
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
@@ -178,7 +191,7 @@ def missing(root: Path, files: dict[str, str], templates: Iterable[Path]) -> lis
     result = []
     for template in sorted(templates):
         try:
-            wanted = values(contents(template).decode("utf-8-sig"))
+            wanted = values(text_of(template))
         except (OSError, ValueError):
             continue
         folder = os.path.relpath(template.parent, root).replace("\\", "/")
@@ -359,8 +372,8 @@ HOSTS = {
 
 def _small(path: Path) -> str:
     try:
-        return path.read_text(encoding="utf-8", errors="replace")[:200_000]
-    except OSError:
+        return contents(path, MAX_CODE).decode("utf-8", "replace")[:200_000]
+    except (OSError, EnvFileError):
         return ""
 
 
@@ -516,7 +529,7 @@ def undefined(code: Code, files: dict[str, str], templates: Iterable[Path] = ())
     known = {name for text in files.values() for item in parse(text) if (name := item.name)}
     for template in templates:
         try:
-            known |= {item.name for item in parse(contents(template).decode("utf-8-sig"))}
+            known |= {item.name for item in parse(text_of(template))}
         except (OSError, ValueError):
             continue
     return [

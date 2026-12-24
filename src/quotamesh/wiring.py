@@ -101,6 +101,9 @@ def _show(line: int, old: str | None, new: str, secrets: Iterable[tuple[str, str
         name, sign, rest = text.partition("=")
         value = envwrite.pair(text)[1]
         value = next((secret for secret, _ in secrets if secret in rest), value)
+        if value not in rest or not value and rest.strip(" \t\"'"):
+            # Written with escapes, or not readable at all: nothing of it may be shown.
+            return name + sign + dict(secrets).get(value, "…")
         before, value, after = rest.partition(value) if value else ("", "", rest)
         comment = re.search(r"\s*(?:#|;|//)\s*\S.*", after)
         after = after[: comment.start()] + "  # …" if comment else after
@@ -506,7 +509,8 @@ def _with_value(kind: str, line: str, name: str, before: str, after: str) -> str
     plain = rest.replace(before, after, 1)
     quoted = rest.replace(before, f"'{after}'", 1)
     bare = rest.lstrip()[:1] not in {'"', "'", "`"}
-    if kind == "env" and bare and re.search(r"[\s#'\"\\$`]", after):
+    special = r"[^\w./:@%+,=^-]" if _prefix(line).strip() else r"[\s#'\"\\$`]"
+    if kind == "env" and bare and re.search(special, after):
         plain = quoted
     for new in (plain, quoted):
         found = _rows(kind, [start + separator + new])

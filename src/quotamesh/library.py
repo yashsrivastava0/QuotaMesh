@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from quotamesh import care, envwrite, gitinfo, tools
-from quotamesh.checkup import mode
+from quotamesh.checkup import mode, quoted
 from quotamesh.config import registry
 from quotamesh.engine.select import quota_key
 from quotamesh.envfile import MAX_VALUE, Secret, suggested_plan
@@ -1626,10 +1626,7 @@ class Library:
                     pairs.insert(0, (known.username, key["username"]))
                 for variable, text in pairs:
                     used.add(variable)
-                    if re.search(r"[\s#'\"\\$`]", text):
-                        escaped = text.replace("\\", "\\\\").replace('"', '\\"')
-                        text = f'"{escaped}"' if "'" in text or "\n" in text else f"'{text}'"
-                    lines.append(f"{variable}={text}")
+                    lines.append(f"{variable}={quoted(text)}")
         return "\n".join(lines) + "\n"
 
     def remove_key(self, identifier: int, at: str | None = None) -> None:

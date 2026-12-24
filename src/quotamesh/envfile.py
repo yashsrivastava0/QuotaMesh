@@ -89,6 +89,11 @@ def decoded(content: bytes) -> tuple[str, str | None]:
     return text, encoding
 
 
+def text_of(path: Path, limit: int = MAX_BYTES) -> str:
+    """The text of an ordinary file in whatever encoding it has, without a byte order mark."""
+    return decoded(contents(path, limit))[0].removeprefix("\ufeff")
+
+
 class Secret:
     """A value that does not print itself."""
 
@@ -243,7 +248,8 @@ def assignments(content: str | bytes, *, breaks: bool = False) -> Iterator[Assig
             if "'" not in text and '"' not in text:  # a shell reads this, so ``;`` ends the value
                 text = re.split(r";\s*(?:$|#|export\s)", text)[0]
         name, separator, raw = text.partition("=")
-        name, raw = name.strip(), raw.strip()
+        # In ``KEY= # where to get it`` the value is empty.
+        name, raw = name.strip(), "" if re.match(r"\s+#", raw) else raw.strip()
         if commented:
             # Prose in comments is ignored; only something shaped like NAME=value counts.
             if separator and _NAME.fullmatch(name) and raw:

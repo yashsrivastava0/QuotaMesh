@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePath, PurePosixPath
 
 from quotamesh import care, checkup, gitinfo
+from quotamesh.envfile import text_of
 from quotamesh.scan import MAX_CODE, Found, file_kind, is_code, read_content, read_file, walk
 from quotamesh.services import service
 
@@ -240,7 +241,7 @@ def _listing(names: list[str]) -> str:
 
 def _missing(root: Path, files: dict[str, str], examples: list[Path]) -> Iterator[Note]:
     for gap in checkup.missing(root, files, examples):
-        text = (root / gap.template).read_text(encoding="utf-8-sig")
+        text = text_of(root / gap.template)
         lines = {item.name: item.line for item in checkup.parse(text)}
         # A variable that is already set reaches the program without a file.
         needed = [name for name in gap.needed if name not in os.environ]

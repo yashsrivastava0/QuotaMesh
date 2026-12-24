@@ -17,7 +17,7 @@ from cryptography.x509.oid import NameOID
 from test_library import write
 from test_recognize import CLAUDE, OPENAI, fake
 
-from quotamesh import care, fill, wiring
+from quotamesh import care, checkup, fill, review, wiring
 from quotamesh.check import Result
 from quotamesh.library import Library, LibraryError
 from quotamesh.monitor import FileWatch
@@ -565,3 +565,96 @@ def test_the_check_up_ignores_what_is_only_an_illustration(library, code):
         "packages/api/.env.example"
     ]
     assert care.folders_of(code / "shop", [code / "elsewhere/.env"]) == [""]
+
+
+# --- What is written and shown ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("value", ["ab'cd\\ef9012", "ab'c\"d-9ef0123", '"unclosed-9ef0123'])
+def test_a_preview_hides_a_value_however_it_is_written(library, code, value):
+    line = "DB_PASSWORD=" + (value if value[0] == '"' else checkup.quoted(value)) + "\n"
+    file = write(code / "shop/.env", f"{line}ANTHROPIC_API_KEY={CLAUDE}\n")
+    scan(library, code)
+    options = {"file": ".env", "values": {"DB_PASSWORD": {"text": "new'\\-value-1"}}}
+    view = fill.prepare(library, project(library)["id"], "fill", options).view(library)
+    shown = view["changes"][0]["lines"][0]
+    assert shown["old"].startswith("DB_PASSWORD=") and shown["new"].startswith("DB_PASSWORD=")
+    assert "9" not in shown["old"] and "value" not in shown["new"]
+    assert file.read_text().startswith(line)
+
+
+def test_lines_come_back_as_programs_read_them(library, code):
+    """The quotes decide whether ``\\n`` is a line break, and a comment is part of the line."""
+    key = "-----BEGIN PRIVATE KEY-----\\n" + fake("", 64) + "\\n-----END PRIVATE KEY-----\\n"
+    text = f"FIREBASE_KEY=\"{key}\"\nexport STRIPE_SECRET_KEY='{STRIPE}'  # ask Anna\n"
+    file = write(code / "shop/.env", text)
+    scan(library, code)
+    file.write_text("PORT=1\n")
+    library.scan_file(str(file))
+    names = ["FIREBASE_KEY", "STRIPE_SECRET_KEY"]
+    view = do(library, project(library)["id"], "restore", file=".env", names=names)
+    assert file.read_text() == "PORT=1\n" + text
+    assert "Anna" not in json.dumps(view) and STRIPE not in json.dumps(view)
+    with pytest.raises(LibraryError, match="there again"):
+        fill.prepare(library, project(library)["id"], "restore", {"file": ".env", "names": names})
+    # A saved key gets such quotes as well, in another project and when it is copied.
+    number = next(k["id"] for k in library.all_keys() if k["variable"] == "FIREBASE_KEY")
+    assert library.as_env([number]) == f'FIREBASE_KEY="{key}"\n'
+
+
+def test_a_file_for_the_shell_gets_lines_for_the_shell(library, code):
+    file = write(
+        code / "shop/.envrc", f"export ANTHROPIC_API_KEY={CLAUDE}\nexport DB_PASS=a1b2c3d4\n"
+    )
+    scan(library, code)
+    values = {"DATABASE_URL": {"text": "postgres://u:p@db.example.com/x?a=1&b=2"}}
+    do(library, project(library)["id"], "fill", file=".envrc", values=values)
+    assert file.read_text().endswith(
+        'export DATABASE_URL="postgres://u:p@db.example.com/x?a=1&b=2"\n'
+    )
+    old = next(k["id"] for k in library.all_keys() if k["variable"] == "DB_PASS")
+    new = library.add_successor(old, "e5&f6;g7h8")
+    wiring.replace(library, old, new, wiring.plan_replace(library, old, new).version(library))
+    assert "export DB_PASS='e5&f6;g7h8'\n" in file.read_text()
+
+
+def test_a_comment_behind_a_value_stays(library, code):
+    file = write(
+        code / "shop/.env",
+        f"ANTHROPIC_API_KEY={CLAUDE}\nSTRIPE_SECRET_KEY=“{STRIPE}”  # ask Anna\nMAIL_KEY=  # soon\n",
+    )
+    scan(library, code)
+    do(library, project(library)["id"], "repair", file=".env")
+    do(library, project(library)["id"], "fill", file=".env", values={"MAIL_KEY": {"text": "x1"}})
+    assert file.read_text() == (
+        f"ANTHROPIC_API_KEY={CLAUDE}\nSTRIPE_SECRET_KEY={STRIPE}  # ask Anna\nMAIL_KEY=x1  # soon\n"
+    )
+
+
+def test_a_comment_in_place_of_a_value_is_no_value(library, code):
+    note = "# from the dashboard"
+    write(code / "shop/.env", f"ANTHROPIC_API_KEY={CLAUDE}\nDB_PASSWORD= {note}\nCOLOR=#fff\n")
+    write(code / "shop/.env.example", f"DB_PASSWORD=\nMAIL_TOKEN=   {note}\nPORT=3000  # any\n")
+    scan(library, code)
+    assert [key["service"] for key in library.all_keys()] == ["anthropic"]
+    gap = project(library)["checkup"]["missing"][0]
+    assert (gap["needed"], gap["preset"]) == (["MAIL_TOKEN"], ["PORT"])
+    assert not project(library)["checkup"]["odd"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs named pipes")
+def test_pipes_and_other_encodings_do_not_stop_a_check_up(library, code):
+    root = code / "shop"
+    write(root / ".env", f"ANTHROPIC_API_KEY={CLAUDE}\n")
+    (root / ".env.example").write_bytes("ANTHROPIC_API_KEY=\nMAIL_TOKEN=\n".encode("utf-16"))
+    for name in ("Dockerfile", ".env.sample"):
+        os.mkfifo(root / name)
+    scan(library, code)
+    assert project(library)["checkup"]["missing"][0]["needed"] == ["MAIL_TOKEN"]
+    assert any("MAIL_TOKEN is missing" in note.text for note in review.folder(root))
+    options = {"file": ".env.local", "values": {"A": {"text": "1"}}}
+    with pytest.raises(LibraryError, match="could not be read"):
+        fill.prepare(library, project(library)["id"], "fill", options | {"template": ".env.sample"})
+    view = do(library, project(library)["id"], "fill", **options, template=".env.example")
+    assert view["changes"][0]["new"]
+    assert (root / ".env.local").read_text() == "ANTHROPIC_API_KEY=\nMAIL_TOKEN=\nA=1\n"

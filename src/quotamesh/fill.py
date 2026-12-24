@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from quotamesh import care, checkup, envwrite
-from quotamesh.envfile import EnvFileError, assignments
+from quotamesh.envfile import Assignment, EnvFileError, assignments, text_of
 from quotamesh.envwrite import Edit
 from quotamesh.library import Library, LibraryError
 from quotamesh.recognize import TOKEN_PREFIX, recognize, service_for_name, words
@@ -197,7 +197,20 @@ def _known(root: Path, found: dict[str, Any]) -> list[Path]:
 
 
 def _line(prefix: str, name: str, value: str, end: str) -> str:
-    return f"{prefix}{name}={checkup.quoted(value)}{end}"
+    return f"{prefix}{name}={checkup.quoted(value, shell='export' in prefix)}{end}"
+
+
+def _comment(line: str, value: str) -> str:
+    """What stands behind the value on its line, such as ``  # ask Anna``."""
+    rest = line.partition("=")[2].rstrip("\r\n")
+    behind = re.search(r"\s+#.*$", rest.partition(value)[2] if value else rest)
+    return behind[0] if behind else ""
+
+
+def _is_script(target: Path, lines: list[str], items: Iterable[Assignment]) -> bool:
+    """Whether variables need ``export`` there, as in a file for direnv."""
+    exported = [bool(re.match(r"\ufeff?\s*export\s", lines[item.line - 1])) for item in items]
+    return target.name.lower() == ".envrc" or bool(exported) and all(exported)
 
 
 def _append(change: Change, lines: list[str], added: list[tuple[str, dict[str, Any]]]) -> None:
@@ -216,8 +229,11 @@ def _append(change: Change, lines: list[str], added: list[tuple[str, dict[str, A
     )
 
 
-def _set(target: Path, wanted: dict[str, str]) -> list[Change]:
-    """Set variables in a file: in their own line when there is one, else at the end."""
+def _set(target: Path, wanted: dict[str, str], whole: dict[str, str] | None = None) -> list[Change]:
+    """Set variables in a file: in their own line when there is one, else at the end.
+
+    ``whole`` has the complete lines of variables that come back just as they were.
+    """
     try:
         lines = envwrite.read(target)
     except EnvFileError as exc:
@@ -226,10 +242,11 @@ def _set(target: Path, wanted: dict[str, str]) -> list[Change]:
     present = {
         item.name: item for item in assignments("".join(lines)) if item.name and not item.commented
     }
+    script, whole = _is_script(target, lines, present.values()), whole or {}
     for name, value in wanted.items():
         item, hints = present.get(name), [(value, _hint(name, value))]
         if item is None:
-            line = _line("", name, value, "")
+            line = whole.get(name) or _line("export " if script else "", name, value, "")
             added.append((line, _show(0, None, line, hints)))
             continue
         old = lines[item.line - 1]
@@ -237,10 +254,14 @@ def _set(target: Path, wanted: dict[str, str]) -> list[Change]:
             raise LibraryError(f"{name} has to be changed by hand.")
         mark = envwrite.BOM if old.startswith(envwrite.BOM) else ""
         prefix = re.match(r"\ufeff?(\s*(?:export\s+)?)", old).group(1)
-        new = mark + _line(prefix, name, value, envwrite.ending(old))
+        before = item.value.reveal() if item.value is not None else ""
+        end = (_comment(old, before) if item.value is not None else "") + envwrite.ending(old)
+        new = mark + _line(prefix, name, value, end)
+        if name in whole:
+            new = mark + whole[name] + envwrite.ending(old)
         if new == old:
             continue
-        if item.value is not None and (before := item.value.reveal()):
+        if before:
             hints.append((before, _hint(name, before)))
         # The longest text first, so a value inside another one is shortened as a whole.
         hints.sort(key=lambda pair: -len(pair[0]))
@@ -311,8 +332,8 @@ def fill(
         if not checkup.is_template(path.name):
             raise LibraryError("This is not an example file.")
         try:
-            text = path.read_text(encoding="utf-8-sig")
-        except (OSError, UnicodeDecodeError):
+            text = text_of(path)
+        except (OSError, EnvFileError):
             raise LibraryError(f"{path.name} could not be read.") from None
     wanted = _values(library, values, checkup.values(text))
     if target.exists():
@@ -324,13 +345,20 @@ def restore(library: Library, project: dict, *, file: str, names: list[str]) -> 
     """Bring lines back that an earlier version of a file had."""
     found = care.look(library, project)
     rows = next((row["versions"] for row in found["lost"] if row["file"] == file), [])
-    wanted = {}
+    wanted, whole, names = {}, {}, set(names)
     for row in rows:
-        earlier = checkup.values(library.kept_file(row["id"])["content"])
-        wanted |= {name: earlier[name] for name in row["names"] if name in names}
+        text = library.kept_file(row["id"])["content"]
+        lines = text.splitlines(keepends=True)
+        for item in checkup.parse(text):
+            if item.value is None or item.commented or item.name not in names & set(row["names"]):
+                continue
+            wanted[item.name] = item.value.reveal()
+            # With its quotes, as they decide what a program reads, and its comment.
+            line = "".join(lines[item.line - 1 : item.end_line])
+            whole[item.name] = line.lstrip(envwrite.BOM).rstrip("\r\n")
     if not wanted:
         raise LibraryError("These lines are there again.")
-    return Prepared(project, _set(_env(project, file), wanted))
+    return Prepared(project, _set(_env(project, file), wanted, whole))
 
 
 def repair(library: Library, project: dict, *, file: str) -> Prepared:
@@ -375,8 +403,8 @@ def example(library: Library, project: dict, *, file: str) -> Prepared:
     """Make an example file with the names only, or add the names that it lacks."""
     source = _env(project, file)
     try:
-        text = source.read_text(encoding="utf-8-sig")
-    except (OSError, UnicodeDecodeError):
+        text = text_of(source)
+    except (OSError, EnvFileError):
         raise LibraryError(f"{source.name} could not be read.") from None
     found, folder = care.look(library, project), file.rpartition("/")[0]
     beside = [name for name in found["examples"] if name.rpartition("/")[0] == folder]
