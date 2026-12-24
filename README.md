@@ -118,8 +118,8 @@ it reads its settings again. From then on each call goes through your computer t
 service, with a real key swapped in. Nothing else in the request changes (one exception is listed
 under [Limits](#limits)).
 
-- **Undo Connect** puts the file back exactly as it was. Lines you edited yourself are left alone
-  and named.
+- **Undo Connect** puts the file back exactly as it was, also after you renamed it or moved the
+  project. When a line cannot be found, QuotaMesh names it and keeps the original for later.
 - **Recovery file:** the first Connect asks you to save one, because the real key then exists only
   inside QuotaMesh.
 - **Use another key** is the other way: QuotaMesh writes a different real key into the files. It
