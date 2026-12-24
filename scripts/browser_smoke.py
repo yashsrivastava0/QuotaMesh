@@ -28,7 +28,7 @@ os.environ["QUOTAMESH_KEYCHAIN"] = "off"
 
 from quotamesh import autostart
 from quotamesh.app import create_app
-from quotamesh.demo import StandIns, create_demo, write_projects
+from quotamesh.demo import StandIns, create_demo, made_up, write_projects
 from quotamesh.envfile import parse_env
 from quotamesh.library import Library
 from quotamesh.security import mint_bootstrap_token
@@ -152,12 +152,14 @@ def find_keys(walk, folder):
 def write_another_key(walk, env):
     """The simple repair: put a working key of the same owner into the file."""
     walk.button("Use another key").first.click()
+    walk.button("Show the lines", walk.dialog).click()
     expect(walk.dialog.locator(".lines")).to_be_visible()
     walk.shot("03-use-another-key", full=False)
     old = values(env)["ANTHROPIC_API_KEY"]
-    walk.button("Change the files").click()
-    walk.says("Changed 1 file")
+    walk.button("Change 1 file", walk.dialog).click()
+    expect(walk.dialog).to_contain_text("Changed 1 file")
     assert values(env)["ANTHROPIC_API_KEY"] != old
+    walk.button("Done", walk.dialog).click()
     return old
 
 
@@ -301,7 +303,7 @@ def small_mishaps(walk):
     ).to_be_visible()
     ends.fill("")
     ends.press("Tab")
-    expect(walk.dialog.locator(".notice")).to_have_count(0)
+    expect(walk.dialog.get_by_text("Expire", exact=False).locator("css=p.notice")).to_have_count(0)
     page.keyboard.press("Escape")
 
     row = page.locator(".key-row .key-main", has_text="Tavily").first
@@ -372,6 +374,8 @@ def several_at_once(walk):
     assert [line.partition("=")[0] for line in lines] == ["TAVILY_API_KEY", "FIRECRAWL_API_KEY"]
     walk.shot("10-select", full=False)
     walk.button("Share…").click()
+    walk.dialog.get_by_label("Who gets it").fill("Sam")
+    walk.button("Make the text", walk.dialog).click()
     text = page.get_by_label("Encrypted text").input_value()
     code = walk.dialog.locator(".code").inner_text()
     assert text.startswith("quotamesh-share:") and lines[0].partition("=")[2] not in text
@@ -503,8 +507,11 @@ class DesktopDialogs:
     def choose_save_file(self, name):
         return self.save
 
-    def copy(self, text):
+    def copy(self, text, *, secret=False):
         self.copied = text
+
+    def notify(self, text):
+        self.told = text
 
     def restore(self):
         self.asked = True
@@ -565,6 +572,127 @@ def desktop_journey(browser, shots):
             context.close()
 
 
+def care_journey(browser, app, port, shots):
+    """Files and keys that need care: every change is shown first, and the file has it afterwards."""
+    folder, library = app.state.demo_folder, app.state.library
+    with serve(app, port) as link:
+        context = browser.new_context(viewport={"width": 1280, "height": 860})
+        walk = Walk(context.new_page(), shots)
+        page = walk.page
+        page.goto(link)
+
+        # Lines that a program overwrote come back.
+        env = folder / "blog/.env.local"
+        assert "DATABASE_URL" not in env.read_text()
+        walk.button("Bring them back").first.click()
+        expect(walk.dialog.locator("h2")).to_have_text("Check-up of blog")
+        walk.shot("20-check-up", full=False)
+        walk.button("Bring them back", walk.dialog).click()
+        expect(walk.dialog.locator(".lines")).to_contain_text("NEXTAUTH_SECRET=")
+        walk.shot("21-lines", full=False)
+        walk.button("Change the file", walk.dialog).click()
+        walk.says("Done")
+        assert {"DATABASE_URL", "NEXTAUTH_SECRET", "NEXT_PUBLIC_THEME"} <= values(env).keys()
+        expect(walk.dialog.get_by_text("Nothing is missing", exact=False)).to_be_visible()
+        walk.button("Close", walk.dialog).click()
+
+        # A variable that a colleague added is filled from a saved key.
+        walk.go("Projects")
+        walk.button("Check-up of online-shop", exact=False).click()
+        expect(walk.dialog.get_by_label("RESEND_API_KEY", exact=True)).to_contain_text("Resend")
+        walk.shot("22-missing", full=False)
+        walk.button("Show the lines", walk.dialog).first.click()
+        walk.button("Change the file", walk.dialog).click()
+        walk.says("Done")
+        resend = values(folder / "client-site/server/.env")["RESEND_API_KEY"]
+        assert values(folder / "online-shop/backend/.env")["RESEND_API_KEY"] == resend
+        walk.button("Keep them out of Git", walk.dialog).click()
+        walk.button("Create the file", walk.dialog).click()
+        walk.says("Done")
+        assert ".env" in (folder / "online-shop/.gitignore").read_text()
+        walk.button("Close", walk.dialog).click()
+
+        # A new checkout takes the files of the other one.
+        walk.button("Set up online-shop-new-design").click()
+        walk.button("Take its files", walk.dialog).click()
+        walk.button("Create the file", walk.dialog).click()
+        walk.says("Done")
+        assert (folder / "online-shop-new-design/backend/.env").is_file()
+        walk.button("Close", walk.dialog).click()
+
+        # A key leaks: the new one is checked, written, and the old one is watched.
+        walk.go("Keys")
+        page.get_by_label("Search keys").fill("resend")
+        page.locator(".key-row .key-main").first.click()
+        walk.shot("23-key", full=False)
+        walk.button("It leaked", walk.dialog).click()
+        fresh = made_up("re" + "_", 32)
+        walk.dialog.get_by_label("Paste it here").fill(fresh)
+        walk.button("Check it and show the lines", walk.dialog).click()
+        expect(walk.dialog.locator(".lines").first).to_be_visible()
+        walk.shot("24-change", full=False)
+        walk.button("Change", walk.dialog, exact=False).click()
+        expect(walk.dialog.get_by_text("What is left")).to_be_visible()
+        expect(walk.dialog).to_contain_text("online-shop on Vercel")
+        walk.shot("25-left", full=False)
+        for file in ("client-site/server/.env", "online-shop/backend/.env"):
+            assert values(folder / file)["RESEND_API_KEY"] == fresh
+        walk.button("Done", walk.dialog).click()
+        walk.button("Close", walk.dialog).click()
+        walk.go("Home")
+        walk.button("Show all", exact=False).first.click()
+        expect(page.get_by_text("The old Resend key still works")).to_be_visible()
+
+        # Hide a notice, and show it again.
+        row = page.locator("li.issue", has_text="The old Tavily key still works")
+        walk.button("Hide", row, exact=False).click()
+        expect(row).to_have_count(0)
+        walk.go("Settings")
+        walk.button("Show them again").click()
+        walk.go("Home")
+        expect(row).to_have_count(1)
+        assert not library.waved_off()
+
+        # Lists to take along.
+        walk.go("Settings")
+        with page.expect_download() as calendar:
+            walk.button("Save calendar file").click()
+        assert "BEGIN:VEVENT" in calendar.value.path().read_text()
+        walk.button("Make a list…").click()
+        walk.dialog.get_by_label("For").select_option(label="client-site")
+        walk.shot("27-list", full=False)
+        with page.expect_download() as handover:
+            walk.button("Save as a page to print", walk.dialog).click()
+        page_text = handover.value.path().read_text()
+        assert "client-site" in page_text and fresh not in page_text
+        walk.button("Save everything…").click()
+        walk.dialog.get_by_label("I know that anyone", exact=False).check()
+        with page.expect_download() as everything:
+            walk.button("Save the file", walk.dialog).click()
+        assert fresh in everything.value.path().read_text()
+
+        # Dates, the way to sign in and a payment, in the key's panel.
+        walk.go("Keys")
+        page.get_by_label("Search keys").fill("claude (2)")
+        page.locator(".key-row .key-main").first.click()
+        walk.button("I have just paid", walk.dialog).click()
+        walk.says("every two minutes")
+        walk.dialog.get_by_label("How you sign in there").fill("Google")
+        walk.dialog.locator("h2").click()
+        walk.says("Saved")
+        walk.dialog.get_by_text("More", exact=True).click()
+        walk.dialog.get_by_label("Remind me to change it on").fill("2027-06-01")
+        walk.dialog.locator("h2").click()
+        walk.says("Saved")
+        claude = next(k for k in library.all_keys() if k["label"] == "Claude (2)")
+        assert claude["sign_in"] == "Google" and claude["renew_at"].startswith("2027-06-0")
+        assert claude["paid_at"]
+        walk.shot("26-key-dates", full=False)
+        walk.button("Close", walk.dialog).click()
+        assert not walk.problems, walk.problems
+        context.close()
+
+
 def demo_journey(browser, app, port, shots):
     with serve(app, port) as link:
         context = browser.new_context(color_scheme="dark")
@@ -579,7 +707,9 @@ def demo_journey(browser, app, port, shots):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--screenshots", type=Path, help="write screenshots to this folder")
-    parser.add_argument("--only", choices=("first-run", "desktop", "demo"), help="one part only")
+    parser.add_argument(
+        "--only", choices=("first-run", "desktop", "demo", "care"), help="one part only"
+    )
     options = parser.parse_args()
     shots = options.screenshots
     if shots:
@@ -587,9 +717,12 @@ def main():
     # Never change what starts with the computer this runs on.
     autostart.enabled, autostart.switch = lambda: False, lambda *_: None
     with TemporaryDirectory(prefix="quotamesh-browser-", ignore_cleanup_errors=True) as directory:
-        port = free_port()
         # Prepared first: it runs an event loop, which Playwright does not allow beside its own.
-        demo = options.only in (None, "demo") and create_demo(Path(directory).resolve(), port)
+        demos = {
+            name: (create_demo(Path(directory).resolve() / name, port), port)
+            for name in ("demo", "care")
+            if options.only in (None, name) and (port := free_port())
+        }
         with sync_playwright() as playwright:
             path = os.environ.get("CHROMIUM_PATH")
             browser = playwright.chromium.launch(executable_path=path)
@@ -600,8 +733,11 @@ def main():
             if options.only in (None, "desktop"):
                 desktop_journey(browser, shots)
                 print("Desktop app: first scan, recovery file, copy, folder dialog: passed")
-            if demo:
-                demo_journey(browser, demo, port, shots)
+            if "care" in demos:
+                care_journey(browser, *demos["care"], shots)
+                print("Check-up, a new checkout, a leaked key, notices, dates, lists: passed")
+            if "demo" in demos:
+                demo_journey(browser, *demos["demo"], shots)
                 print("Demo, dark and phone layouts: passed")
             browser.close()
 

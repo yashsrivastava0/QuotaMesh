@@ -319,6 +319,18 @@ def test_a_clone_with_only_an_example_is_filled_from_saved_keys(library, code):
     assert project(library)["owner"] == "Company"
 
 
+def test_every_report_has_the_same_parts(library, code):
+    write(code / "clone/.env.example", "OPENAI_API_KEY=\n")
+    repository(code / "clone")
+    write(code / "shop/.env", f"STRIPE_SECRET_KEY={STRIPE}\n")
+    scan(library, code)
+    [clone] = library.waiting()
+    assert (
+        fill.report(library, clone["id"]).keys()
+        == fill.report(library, project(library)["id"]).keys()
+    )
+
+
 def test_folders_with_just_an_example_do_not_become_projects(library, code):
     write(code / "notes/.env.example", "A_KEY=\n")  # not a repository
     scan(library, code)

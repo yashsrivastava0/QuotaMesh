@@ -76,6 +76,7 @@
         found.odd.length > 0 && part('Values that will not work', '',
           h('ul', {class: 'places'}, found.odd.map(row => h('li', null, h('strong', null, row.name), h('span', null, `${row.file}:${row.line}`), h('span', null, `${row.text}.`)))),
           h('div', {class: 'actions'}, fixable.map(file => button(`Repair ${file}`, event => propose({action: 'repair', file}, event.currentTarget), 'primary')))),
+        found.unread.length > 0 && part('Files that could not be read', '', h('ul', {class: 'places'}, found.unread.map(row => h('li', null, h('strong', null, row.file), h('span', null, `${row.why}.`))))),
         found.undefined.length > 0 && part('The code reads these, but no file sets them', '', asking(found.undefined, {action: 'fill', file: found.files[0] || '.env'}, 'Show the lines')),
         found.overridden.length > 0 && part('Another value wins', 'These are also set for the whole computer. Most programs use that value and ignore the one in the file.',
           h('ul', {class: 'places'}, found.overridden.map(row => h('li', null, h('strong', null, row.name), h('span', null, row.file ? `set in ${row.file}` : 'set on this computer'))))),

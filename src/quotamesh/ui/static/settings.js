@@ -3,6 +3,11 @@
   const {h, button} = QM;
   let root;
 
+  // An empty list of keys is only good news when everything could be read.
+  const unread = folder => folder.unread.length > 0 && h('details', null,
+    h('summary', null, folder.unread.length === 1 ? '1 file or folder could not be read' : `${folder.unread.length} files or folders could not be read`),
+    h('ul', {class: 'places'}, folder.unread.map(row => h('li', null, h('strong', null, row.file), h('span', null, `${row.why}.`)))));
+
   function folders() {
     const {state} = QM;
     return h('section', {class: 'card'},
@@ -18,7 +23,7 @@
         }), button('Add folder', () => QM.pickFolder(path => QM.addFolders([path])), 'primary'))),
       state.scan && h('p', {class: 'notice busy', role: 'status'}, `Looking in ${state.scan.folder}…`),
       state.folders.length ? h('ul', {class: 'rows'}, state.folders.map(folder => h('li', {class: 'issue'},
-        h('div', {class: 'key-name'}, h('strong', {class: 'path'}, folder.path),
+        h('div', {class: 'key-name'}, h('strong', {class: 'path'}, folder.path), unread(folder),
           h('span', {class: folder.exists && !folder.problem ? 'muted' : 'warn'}, folder.exists && folder.problem ? folder.problem : folder.exists ? ['Scanned ', QM.time(folder.scanned_at), ` · ${QM.count(folder.files, 'file')} with keys`] : 'This folder no longer exists')),
         button('Stop watching', async event => {
           const sure = await QM.confirm('Stop watching this folder?', `${folder.path}. Its keys stay saved in QuotaMesh and its files are not changed.`, 'Stop watching', false);

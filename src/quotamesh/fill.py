@@ -162,7 +162,8 @@ def report(library: Library, identifier: int) -> dict[str, Any]:
     if found is None:
         raise LibraryError("This works for project folders, not for this computer's tools.")
     view = next((p["checkup"] for p in library.projects() if p["id"] == identifier), None)
-    found = {name: value for name, value in (view or found).items() if name != "folders"}
+    # A folder without any .env file is no project yet, so nothing is known about its keys.
+    found = {"mixed": []} | {k: v for k, v in (view or found).items() if k != "folders"}
     files, templates = care.read(root, care.folders_of(root, _known(root, found)))
     keys, code = library.all_keys(), checkup.read_code(root)
 
