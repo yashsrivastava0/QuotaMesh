@@ -163,6 +163,18 @@ def write_projects(folder: Path, services: StandIns) -> None:
             f"OPENAI_API_KEY={made_up('sk-' + 'proj-', 100)}",
             f"ACME_API_KEY={made_up('', 36)}",
         ],
+        # What a chat with an assistant and a shell keep. Beside the projects, as in a home folder.
+        ".claude/projects/-Projects-online-shop/support-chat.jsonl": [
+            json.dumps({"type": "user", "message": {"role": "user", "content": text}})
+            for text in (
+                "Why does the support chat not answer?",
+                f"Try it with this one:\nexport ANTHROPIC_API_KEY={company}",
+            )
+        ],
+        ".zsh_history": [
+            ": 1766480400:0;npm run dev",
+            f": 1766480460:0;curl -H 'x-goog-api-key: {google[0]}' https://example.com/models",
+        ],
     }
     for name, lines in files.items():
         path = folder / name

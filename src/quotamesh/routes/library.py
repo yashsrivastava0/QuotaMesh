@@ -17,7 +17,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
-from quotamesh import autostart, monitor, wiring
+from quotamesh import autostart, leftovers, monitor, wiring
 from quotamesh.check import run_all, run_check
 from quotamesh.library import LibraryError
 from quotamesh.recovery import export
@@ -485,6 +485,19 @@ def replace_key(request: Request, identifier: int, body: Replacement):
     result = wiring.replace(request.app.state.library, identifier, body.key, body.version)
     request.app.state.activity.changed()
     return result
+
+
+# --- Copies that were left behind ------------------------------------------------------------------
+
+
+@router.post("/api/leftovers", dependencies=[Depends(in_browser)])
+def find_leftovers(request: Request):
+    """Look for saved keys in chats with AI assistants and command histories, after a press.
+
+    The demo has its own made-up chats beside its projects and never reads the real ones.
+    """
+    home = request.app.state.demo_folder or Path.home()
+    return JSONResponse(leftovers.search(request.app.state.library, home), headers=NO_STORE)
 
 
 # --- Kept .env files -------------------------------------------------------------------------
