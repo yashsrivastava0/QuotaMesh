@@ -438,7 +438,7 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
       .map(key => ({kind: 'key', key, rank: QM.working(key).length ? QM.BROKEN.indexOf(key.state) : -1}))
       .sort((a, b) => a.rank - b.rank);
     const ending = state.keys.filter(key => QM.ending(key) && used(key)).sort(QM.byEnd);
-    const unknown = state.keys.filter(key => key.service === 'unknown');
+    const unknown = state.keys.filter(key => key.service === 'unknown' && !key.replaced_at);
     // First what strangers can use or what is broken now, then what ends, costs or can wait.
     return QM.solid([
       state.folders.filter(folder => !folder.exists || folder.problem).map(folder => ({kind: 'folder', folder, weight: 0})),

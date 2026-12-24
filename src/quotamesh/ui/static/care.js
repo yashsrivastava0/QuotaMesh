@@ -173,7 +173,7 @@
       const used = inUse(key), live = !['rejected', 'expired'].includes(key.state);
       if (QM.leaks(key)) add('leak', 1, [key.id], {key});
       if (key.replaced_at && used && live) add('stale', 4, [key.id, key.replaced_at], {key});
-      else if (key.replaced_at && live) add('old', 6, [key.id, key.replaced_at], {key});
+      else if (key.replaced_at && live && !own(key)) add('old', 6, [key.id, key.replaced_at], {key});
       if (key.replaced_at) continue;
       if (key.credit_ends_at && daysTo(key.credit_ends_at) < 30 && key.credit?.remaining !== 0) add('credit', 5, [key.id, key.credit_ends_at], {key});
       if (used && key.state === 'working' && QM.low(key)) add('low', 5, [key.id, key.credit.limit], {key});
@@ -195,12 +195,15 @@
 
   const look = (label, project) => button(label, event => QM.checkup(project, event.currentTarget));
   const change = (key, options) => button('Change this key', () => QM.replaceKey(key, options));
-  const older = key => QM.called(key).replace(/ \(old\)$/, '').replace(/( key)?$/, ' key');
+  const older = key => QM.called(key).replace(/ \(old\)$/, '').replace(/([ _]key)?$/i, end => end || ' key');
+  // A password, an app's own secret or the address of a database: no service has a list to delete it from.
+  const own = key => ['password', 'app'].includes(key.kind) || Boolean(key.hint?.includes('://'));
+  const its = key => (key.service === 'unknown' ? 'its service' : key.service_name);
   QM.CARE_ROWS = {
     leak: ({key}) => ({key, title: `${QM.where(key)}visitors can take the ${QM.called(key)}`, text: 'It is part of the website, so anyone can use it at your expense. Call the service from a server, then change the key.', main: change(key, {leaked: true})}),
     stale: ({key}) => ({key, title: `${QM.where(key)}still the old ${older(key)}`, text: `A new one took over ${QM.ago(key.replaced_at)}.`, main: change(key)}),
     old: ({key}) => ({key, title: key.checkable ? `The old ${older(key)} still works` : `Is the old ${older(key)} deleted?`,
-      text: `Replaced ${QM.ago(key.replaced_at)}, and nothing here uses it. Delete it at ${key.service_name}, so nobody else can use it.`, main: key.manage_url && QM.external('Delete it there', key.manage_url, 'button')}),
+      text: `Replaced ${QM.ago(key.replaced_at)}, and nothing here uses it. Delete it at ${its(key)}, so nobody else can use it.`, main: key.manage_url && QM.external('Delete it there', key.manage_url, 'button')}),
     credit: ({key}) => ({key, title: `The credit of your ${QM.called(key)} ${QM.untilText(key.credit_ends_at)}`, text: key.credit ? `${QM.creditText(key.credit)}.` : 'Use it before it is gone.', main: key.billing_url && QM.external('Open its credit', key.billing_url, 'button')}),
     low: ({key}) => ({key, title: `${QM.where(key)}${QM.called(key)} is almost empty`, text: `${QM.creditText(key.credit)}.`, main: (key.billing_url || key.manage_url) && QM.external('Add credit', key.billing_url || key.manage_url, 'button')}),
     renew: ({key}) => ({key, title: `${QM.where(key)}${QM.where(key) ? 't' : 'T'}ime to change the ${QM.called(key)}`, text: 'You asked to be reminded.', main: change(key)}),
@@ -259,7 +262,8 @@
   QM.keyNotes = (key, save) => [
     key.replaced_at && h('p', {class: 'notice'}, `Replaced ${QM.ago(key.replaced_at)}. `,
       ['rejected', 'expired'].includes(key.state) ? 'It is off, so you can remove it.'
-        : inUse(key) ? 'Some of your projects still use it.' : ['Delete it at ', key.manage_url ? QM.external(key.service_name, key.manage_url) : key.service_name, ', so nobody else can use it. '],
+        : inUse(key) ? 'Some of your projects still use it.' : own(key) ? 'Nothing here uses it any more, so you can remove it.'
+          : ['Delete it at ', key.manage_url ? QM.external(key.service_name, key.manage_url) : its(key), ', so nobody else can use it. '],
       ' ', button('It was not replaced', () => save({replaced: false}), 'quiet small')),
     key.notice && h('p', {class: 'notice'}, key.notice.text, ' ', QM.external('Read more', key.notice.source)),
     key.renew_at && daysTo(key.renew_at) <= 0 && h('p', {class: 'notice'}, 'You asked to be reminded to change this key.'),
@@ -351,7 +355,7 @@
         if (made.state === 'rejected') { QM.toast(`${key.service_name} rejected this key. Copy it again, completely.`, true); return; }
         await lines(made.id, true);
       }}, h('ol', {class: 'steps'},
-        h('li', null, h('p', null, key.kind === 'app' ? 'Make a new value.' : login ? 'Make a new password.' : 'Make a new key. Do not delete the old one yet, so nothing stops working.'),
+        h('li', null, h('p', null, key.kind === 'app' ? 'Make a new value.' : login ? 'Make a new password.' : own(key) ? 'Make a new password for this database. The whole address belongs below, not only the password.' : 'Make a new key. Do not delete the old one yet, so nothing stops working.'),
           !login && key.manage_url && QM.external(`Open the keys of ${key.service_name}`, key.manage_url, 'button'),
           key.kind === 'app' && button('Make one', () => { value.type = 'text'; value.value = QM.random(); })),
         h('li', null, QM.field('Paste it here', value), user && QM.field('Its user name or ID', user))),
@@ -393,7 +397,7 @@
         projects.flatMap(project => (project.checkup?.deployed || []).filter(place => !place.names.length || place.names.some(name => names.includes(name))).map(place => step(
           h('strong', null, `${project.name} on ${place.on}`), `: enter the new ${list(place.names.length ? place.names.filter(name => names.includes(name)) : names)} there${place.on === 'GitHub Actions' ? '' : ', then deploy again'}. `,
           place.on === 'GitHub Actions' && project.remote?.startsWith('github.com/') && QM.external('Open its secrets', `https://${project.remote}/settings/secrets/actions`)))),
-        retire && !login && step(`Then delete the old key at ${key.service_name}. `, key.manage_url && QM.external('Open', key.manage_url), key.checkable && ' QuotaMesh keeps testing it and tells you when it is off.'),
+        retire && !own(key) && step(`Then delete the old key at ${its(key)}. `, key.manage_url && QM.external('Open', key.manage_url), key.checkable && ' QuotaMesh keeps testing it and tells you when it is off.'),
       ]);
       area.replaceChildren(h('p', {class: 'notice good'}, plan.changes.length ? `Changed ${QM.count(plan.changes.length, 'file')}.` : 'Saved.'),
         ...QM.solid([steps.length > 0 && [h('h3', null, 'What is left'), h('ul', {class: 'todo'}, steps.map(row => h('li', null, h('label', {class: 'option'}, h('input', {type: 'checkbox'}), row))))]]),
