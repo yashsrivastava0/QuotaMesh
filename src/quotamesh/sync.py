@@ -45,6 +45,7 @@ FORMAT = "quotamesh-sync"
 MAX_FILE = 64 * 1024 * 1024
 SYSTEMS = {"win32": "Windows", "darwin": "Mac", "linux": "Linux"}
 SETTINGS = ("sync_folder", "sync_key", "sync_code", "sync_written", "sync_problem", "synced_at")
+SETTINGS += ("sync_header",)
 UNREACHABLE = "The shared folder cannot be reached right now."
 UNREAD = "The file of another device could not be read yet."
 
@@ -161,6 +162,7 @@ class Sync:
             self.store.set_setting("sync_code", vault.seal(code, "sync-code"))
             self.store.set_setting("sync_folder", str(place))
             self.store.set_setting("sync_written", None)
+            self.store.set_setting("sync_header", None)
             self.seen.clear()
         self.run()
         return {"joined": joined, "code": None if joined else code}
@@ -214,8 +216,15 @@ class Sync:
         mine, present, changed = this_device(self.store)["id"], set(), False
         with os.scandir(folder) as entries:
             listed = {entry.name: entry for entry in entries}
-        if HEADER not in listed:
-            return False, UNREACHABLE  # not synced yet, or somebody emptied the folder
+        if HEADER in listed:
+            if not self.store.setting("sync_header"):
+                text = (folder / HEADER).read_text(encoding="utf-8", errors="replace")
+                self.store.set_setting("sync_header", text[:10_000])
+        elif f".{HEADER}.icloud" not in listed:
+            header = self.store.setting("sync_header")
+            if not header or mine + ENDING not in listed:
+                return False, UNREACHABLE  # not synced yet, or somebody emptied the folder
+            _write(folder / HEADER, header.encode())  # only this file was lost
         for name, entry in sorted(listed.items()):
             # iCloud shows ``.name.icloud`` for a file it has not downloaded.
             found = re.fullmatch(r"\.?([0-9a-f]{16})\.qms(\.icloud)?", name)
@@ -234,9 +243,8 @@ class Sync:
                 device = {n: str(device.get(n, ""))[:60] for n in ("name", "system")}
                 merged = join_device(self.library, device | {"id": found[1]}, package)
             except (VaultError, KeyError, TypeError, AttributeError):
-                # Usually still being copied; it is read again as soon as it changes.
+                # Usually still being copied, and some programs set its size and time first.
                 self.unread.add(name)
-                self.seen[name] = state
                 continue
             changed = changed or bool(merged)
             self.seen[name] = state

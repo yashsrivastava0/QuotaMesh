@@ -5,6 +5,7 @@ Synthetic keys only.
 
 from __future__ import annotations
 
+import os
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -17,6 +18,7 @@ from quotamesh import exchange, gitinfo, store, wiring
 from quotamesh.library import LibraryError
 from quotamesh.recovery import export
 from quotamesh.scan import read_pasted
+from quotamesh.sync import FOLDER, HEADER, this_device
 
 
 @pytest.fixture
@@ -205,6 +207,57 @@ def test_versions_survive_another_name(one):
     one.scan()
     file = one.library.projects()[0]["files"][0]
     assert file["versions"] == len(one.library.file_versions(file["id"])) == 2
+
+
+def test_file_names_keep_every_letter(cloud, one, two):
+    folder = "نامه\u200cها"  # the letter between the two words is invisible, and it belongs there
+    write(one.root / "code/shop/package.json", "{}")
+    write(one.root / f"code/shop/{folder}/.env", f"OPENAI_API_KEY={OPENAI}\n")
+    one.scan()
+    pair(cloud, one, two)
+    rounds(one, two)
+    file = two.library.elsewhere()[0]["files"][0]
+    (two.root / "code").mkdir()
+    created, _ = two.library.put_back(file["id"], str(two.root / "code"))
+    assert created == str(two.root / "code" / folder / ".env")
+
+
+# --- The shared folder ------------------------------------------------------------------------------
+
+
+def test_a_lost_header_is_written_again(cloud, one, two):
+    pair(cloud, one, two)
+    rounds(one, two)
+    header = cloud / FOLDER / HEADER
+    text = header.read_bytes()
+    header.unlink()
+    one.library.add_pasted(read_pasted(f"SERPER_API_KEY={SERPER}"))
+    rounds(one, two)
+    assert header.read_bytes() == text and "serper" in two.saved()
+    assert one.sync.view()["problem"] is None
+    # An emptied folder is something else: it may only not be here yet.
+    for file in header.parent.iterdir():
+        file.unlink()
+    one.sync.run()
+    assert one.sync.view()["problem"] and not header.exists()
+
+
+def test_a_file_that_was_still_being_copied_is_read_again(cloud, one, two):
+    pair(cloud, one, two)
+    one.library.add_pasted(read_pasted(f"SERPER_API_KEY={SERPER}"))
+    one.sync.run()
+    file = next(
+        f for f in (cloud / FOLDER).glob("*.qms") if f.stem == this_device(one.library.store)["id"]
+    )
+    content, times = file.read_bytes(), (1_700_000_000, 1_700_000_000)
+    file.write_bytes(bytes(len(content)))  # the final size and time, but nothing in it yet
+    os.utime(file, times)
+    two.sync.run()
+    assert two.sync.view()["problem"] and "serper" not in two.saved()
+    file.write_bytes(content)
+    os.utime(file, times)
+    two.sync.run()
+    assert two.sync.view()["problem"] is None and "serper" in two.saved()
 
 
 @pytest.mark.parametrize(
