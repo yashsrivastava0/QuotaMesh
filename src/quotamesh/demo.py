@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import secrets
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx
@@ -17,7 +18,9 @@ from fastapi import FastAPI
 from quotamesh import wiring
 from quotamesh.app import create_app
 from quotamesh.check import run_check
-from quotamesh.store import utc_now
+from quotamesh.exchange import collect_device, join_device
+from quotamesh.library import Library
+from quotamesh.store import Store, utc_now
 
 # Without vowels no word can appear that marks a value as a placeholder.
 LETTERS = "BCDFGHJKLMNPQRSTVWZbcdfghjklmnpqrstvwz23456789"
@@ -44,7 +47,11 @@ class StandIns:
             or headers.get("authorization", "").removeprefix("Bearer ")
         )
         status, body = self.answer(request.url.host, request.method, key)
-        return httpx.Response(status, json=body)
+        # GitHub names the last day of a token in a header.
+        soon = (datetime.now(UTC) + timedelta(days=5)).strftime("%Y-%m-%d %H:%M:%S UTC")
+        extra = {"github-authentication-token-expiration": soon}
+        github = request.url.host == "api.github.com"
+        return httpx.Response(status, json=body, headers=extra if github else None)
 
     def answer(self, host: str, method: str, key: str) -> tuple[int, dict]:
         match host:
@@ -93,11 +100,17 @@ class StandIns:
                 return 200, {"data": {"remainingCredits": 80, "planCredits": 500}}
             case "api.resend.com":
                 return 200, {"data": []}
+            case "api.github.com":
+                return 200, {"login": "example-studio", "email": "dev@example.com"}
         return 200, {}
 
 
 def write_projects(folder: Path, services: StandIns) -> None:
-    """Four small projects: a company key without credit, a backup key and personal keys."""
+    """Four small projects: a company key without credit, a backup key and personal keys.
+
+    Around them is what real projects have too: IDs, a public key, a token that ends soon, a
+    login and a key that somebody wrote into the code.
+    """
     company = made_up("sk-ant-" + "api03-", 93) + "AA"
     backup = made_up("sk-ant-" + "api03-", 93) + "AA"
     personal = made_up("sk-ant-" + "api03-", 93) + "AA"
@@ -111,6 +124,15 @@ def write_projects(folder: Path, services: StandIns) -> None:
             f"DATABASE_URL=postgresql://shop:{made_up('', 16)}@db.example.com/shop",
             f"JWT_SECRET={made_up('', 48)}",
             f"STRIPE_SECRET_KEY={made_up('sk' + '_test_', 30)}",
+            f"NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY={made_up('pk' + '_test_', 30)}",
+            "GOOGLE_CLOUD_PROJECT=online-shop-4821",
+        ],
+        "online-shop/.vercel/project.json": [
+            json.dumps({"projectId": made_up("prj_", 28), "orgId": made_up("team_", 24)})
+        ],
+        "online-shop/.git/config": [
+            '[remote "origin"]',
+            "\turl = https://github.com/example-studio/online-shop.git",
         ],
         "online-shop/backend/.env": [
             "# Used by the support chat",
@@ -125,10 +147,17 @@ def write_projects(folder: Path, services: StandIns) -> None:
             f"TAVILY_API_KEY={made_up('tvly' + '-', 32)}",
             f"FIRECRAWL_API_KEY={made_up('fc' + '-', 32, 'abcdef0123456789')}",
         ],
+        "research-agent/try_it.py": [
+            "from groq import Groq",
+            "",
+            f'client = Groq(api_key="{made_up("gsk" + "_", 52)}")',
+        ],
         "client-site/server/.env": [
             f"ANTHROPIC_API_KEY={backup}",
             f"RESEND_API_KEY={made_up('re' + '_', 32)}",
+            "SMTP_USER=mailer@example.com",
             f"SMTP_PASSWORD={made_up('', 14)}",
+            f"GITHUB_TOKEN={made_up('ghp' + '_', 36)}",
         ],
         "blog/.env": [
             f"OPENAI_API_KEY={made_up('sk-' + 'proj-', 100)}",
@@ -141,6 +170,21 @@ def write_projects(folder: Path, services: StandIns) -> None:
         path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def add_other_device(library: Library, directory: Path) -> None:
+    """What a second computer brings along: a project that this one does not have."""
+    project = directory / "Office PC/mobile-app"
+    project.mkdir(parents=True)
+    lines = [
+        f"SUPABASE_ACCESS_TOKEN={made_up('sbp' + '_', 40, 'abcdef0123456789')}",
+        f"OPENWEATHER_API_KEY={made_up('', 32, 'abcdef0123456789')}",
+    ]
+    (project / ".env").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    other = Library(Store(directory / "office-data"))
+    other.scan_folder(other.add_folder(str(project.parent))["id"])
+    device = {"id": secrets.token_hex(8), "name": "Office PC", "system": "Windows"}
+    join_device(library, device, collect_device(other))
+
+
 async def _prepare(app: FastAPI, port: int) -> None:
     """Scan, check and connect one project, and let it make a few requests."""
     library, site = app.state.library, f"http://127.0.0.1:{port}"
@@ -148,6 +192,9 @@ async def _prepare(app: FastAPI, port: int) -> None:
     projects = {project["name"]: project for project in library.projects()}
     for name, owner in OWNERS.items():
         library.update_project(projects[name]["id"], {"owner": owner})
+    office = [k["id"] for k in library.all_keys() if k["owner"] == "Company"]
+    library.update_keys(office, {"add_tags": ["Office"]})
+    add_other_device(library, app.state.demo_folder.parent)
     for key in library.checkable():
         # One at a time: the limit on parallel checks must first be used by the server's own loop.
         await run_check(app, key)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -322,6 +323,20 @@ def test_a_missing_env_file_is_put_back_and_never_overwritten(library, shop):
     assert (shop / ".env").read_text() == text and not files(library)[".env"]["missing"]
     if os.name != "nt":
         assert (shop / ".env").stat().st_mode & 0o777 == 0o600
+
+
+def test_the_env_file_of_a_deleted_project_comes_back_in_a_new_folder(library, shop, tmp_path):
+    scan(library, shop.parent)
+    text = (shop / ".env").read_text()
+    shutil.rmtree(shop)
+    scan(library, shop.parent)
+    project = next(p for p in library.projects() if p["name"] == shop.name)
+    assert not project["exists"] and all(file["missing"] for file in project["files"])
+    again = tmp_path / "fresh-clone"
+    again.mkdir()
+    library.put_back(files(library)[".env"]["id"], str(again))
+    assert (again / ".env").read_text() == text
+    assert "fresh-clone" in {p["name"] for p in library.projects() if p["exists"]}
 
 
 def test_a_kept_file_cannot_leave_its_folder(library, shop, tmp_path):

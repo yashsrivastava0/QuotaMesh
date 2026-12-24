@@ -120,6 +120,16 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
     return `${Math.round(credit.remaining).toLocaleString('en')} ${credit.unit} left`;
   };
 
+  const DAY = 86400000, SOON = 14 * DAY;
+  QM.date = value => new Date(value).toLocaleDateString('en', {day: 'numeric', month: 'short', year: 'numeric'});
+  // How long a key still works, when that is known. Only the last two weeks are worth a warning.
+  QM.ending = key => Boolean(key.expires_at) && key.state !== 'expired' && key.enabled && new Date(key.expires_at) - Date.now() < SOON;
+  QM.endText = key => {
+    const left = Math.ceil((new Date(key.expires_at) - Date.now()) / DAY);
+    if (left <= 0) return `Expired on ${QM.date(key.expires_at)}`;
+    return left === 1 ? 'Expires today' : `Expires in ${left} days`;
+  };
+
   // --- Redrawing -------------------------------------------------------------------------------
 
   // True while someone is typing or choosing here; a redraw would take it from under them.
@@ -145,19 +155,26 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
   };
   QM.check = (key, control) => QM.act(control, () => QM.api(`/api/keys/${key.id}/check`, {}), result => ({
     working: `${key.label} works`, no_credit: `${key.label} has no credit`, rejected: `${key.label} was rejected`,
-    blocked: `${key.label} does not work from your location`, limited: `${key.label} is rate limited right now`,
+    blocked: `${key.label} is blocked`, limited: `${key.label} is rate limited right now`,
   }[result.state] || 'The service did not give a clear answer. Nothing was changed.'));
   QM.tile = key => h('span', {class: 'tile ' + key.kind, 'aria-hidden': 'true'}, (key.service_name || '?')[0].toUpperCase());
   QM.current = key => key.places.filter(place => !place.gone);
   QM.usedIn = key => [...new Set(QM.current(key).map(place => place.project))];
   QM.key = id => QM.state.keys.find(key => key.id === id);
+  // Project IDs, team IDs and public keys are saved too, but nobody counts them as keys.
+  QM.secrets = () => QM.state.keys.filter(key => key.kind !== 'id');
+  QM.account = key => {
+    const login = key.login && QM.key(key.login.id);
+    return key.email || key.account?.email || [key.username, login?.username].find(name => name?.includes('@')) || key.account?.name || '';
+  };
 
   const owners = () => [...new Set(['Company', 'Mine', ...QM.state.owners])];
 
   // "Someone else…" swaps the list for a text box, so a new name needs no separate screen.
   QM.ownerSelect = (value, onchange, label = 'Who pays') => {
     const select = h('select', {class: 'owner', 'aria-label': label},
-      h('option', {value: '', selected: !value}, 'No owner'),
+      value === undefined && h('option', {value: '\u0001', selected: true, disabled: true}, 'Who pays…'),
+      h('option', {value: '', selected: value !== undefined && !value}, 'No owner'),
       owners().map(name => h('option', {value: name, selected: name === value}, name)),
       h('option', {value: '\u0000'}, 'Someone else…'));
     const box = h('span', {class: 'owner-box'}, select);
@@ -178,7 +195,7 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
           onchange(name);
         }
         else {
-          select.value = value || '';
+          select.value = value === undefined ? '\u0001' : value || '';
           box.replaceChildren(select);
         }
       };
@@ -190,6 +207,35 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
       box.replaceChildren(input);
       input.focus();
     });
+    return box;
+  };
+
+  // Tags as buttons to press, with a box for one's own words.
+  const TAGS = ['Office', 'Personal', 'Client', 'Public', 'Production', 'Test'];
+  QM.tagPicker = (chosen, onchange) => {
+    const on = new Map(chosen.map(tag => [tag.toLowerCase(), tag]));
+    const known = new Map([...TAGS, ...QM.state.keys.flatMap(key => key.tags), ...chosen].map(tag => [tag.toLowerCase(), tag]));
+    const box = h('div', {class: 'chips', role: 'group', 'aria-label': 'Tags'});
+    const change = (tag, add) => {
+      if (add) on.set(tag.toLowerCase(), tag); else on.delete(tag.toLowerCase());
+      known.set(tag.toLowerCase(), tag);
+      draw();
+      onchange([...on.values()]);
+    };
+    const input = h('input', {type: 'text', maxlength: 30, placeholder: 'Other…', 'aria-label': 'Another tag'});
+    const add = () => {
+      const tag = input.value.trim();
+      input.value = '';
+      input.dataset.done = 'true';
+      if (tag) change(known.get(tag.toLowerCase()) || tag, true);
+    };
+    input.addEventListener('focus', () => delete input.dataset.done);
+    input.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); add(); } });
+    input.addEventListener('blur', add);
+    const draw = () => QM.fill(box, [...known].map(([name, tag]) => h('button', {
+      type: 'button', class: 'chip', 'aria-pressed': String(on.has(name)), onclick: () => change(tag, !on.has(name)),
+    }, tag)), input);
+    draw();
     return box;
   };
 
@@ -229,7 +275,28 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
     await navigator.clipboard.writeText(value);
   }, `Copied ${key.label}`);
 
+  // Text this page shows already, such as a share. Web views cannot copy, so the app does it.
+  QM.copyText = async text => {
+    if (QM.state.desktop) await QM.api('/api/desktop/copy', {text});
+    else await navigator.clipboard.writeText(text);
+  };
+  QM.copyButton = (label, text, kind = '') => QM.button(label, async event => {
+    const control = event.currentTarget;
+    try { await QM.copyText(text); } catch { QM.toast('Copying did not work. Select the text instead.', true); return; }
+    control.textContent = 'Copied';
+    setTimeout(() => { control.textContent = label; }, 1500);
+  }, kind);
+
+  QM.copyEnv = (keys, button) => QM.act(button, async () => {
+    const ids = keys.map(key => key.id);
+    if (QM.state.desktop) { await QM.api('/api/desktop/env', {ids}); return; }
+    const {text} = await QM.api('/api/keys/env', {ids});
+    await navigator.clipboard.writeText(text);
+  }, `Copied ${QM.count(keys.length, 'line')} for a .env file`);
+
   // --- What needs a person ---------------------------------------------------------------------
+
+  QM.BROKEN = ['rejected', 'expired', 'no_credit', 'blocked'];
 
   QM.attention = state => {
     const items = [];
@@ -238,12 +305,26 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
     // A connected project has already moved on to another key, so there is nothing to do.
     const covered = key => QM.current(key).every(place => place.connected || place.commented) && QM.siblings(key).length > 0;
     for (const key of state.keys.filter(k => k.enabled && used(k) && !covered(k))) {
-      if (['rejected', 'no_credit', 'blocked'].includes(key.state)) items.push({kind: 'key', key});
+      if (QM.BROKEN.includes(key.state)) items.push({kind: 'key', key});
     }
+    const ending = state.keys.filter(key => QM.ending(key) && used(key));
+    if (ending.length) items.push({kind: 'ending', keys: ending});
+    if (state.sync.problem) items.push({kind: 'sync'});
     const unknown = state.keys.filter(key => key.service === 'unknown');
     if (unknown.length) items.push({kind: 'unknown', keys: unknown});
     const unowned = state.projects.filter(project => !project.owner);
     if (unowned.length) items.push({kind: 'owner', projects: unowned});
     return items;
   };
+
+  // Habits that make a leak likely. Nothing is broken, so these never show as a number in the menu.
+  QM.RISKS = {
+    code: {name: 'Written in code', test: key => QM.current(key).some(place => place.code && !place.browser)},
+    git: {name: 'In a file that Git shares', test: key => QM.current(key).some(place => place.tracked && !place.browser)},
+    browser: {name: 'Sent to browsers', test: key => QM.current(key).some(place => place.browser)},
+    reused: {name: 'Password used twice', test: key => key.reused > 0},
+  };
+  QM.risks = () => Object.entries(QM.RISKS)
+    .map(([kind, {name, test}]) => ({kind, name, keys: QM.secrets().filter(key => key.enabled && !key.tags.includes('Public') && test(key))}))
+    .filter(risk => risk.keys.length);
 }

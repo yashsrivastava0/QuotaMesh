@@ -512,11 +512,13 @@ class Library:
             and match.kind != "id"
             and (known.check is None or known.check.fits(value))
         )
+        # What somebody typed as a name, such as "Mail", is a variable only when it looks like one.
+        variable = VARIABLE.fullmatch(found.name) and (source != "manual" or found.name.isupper())
         values = {
             "uid": secrets.token_hex(12),
             "provider_id": known.id,
             "label": label,
-            "variable": found.name if VARIABLE.fullmatch(found.name) else None,
+            "variable": found.name if variable else None,
             "plan_type": "FREE" if known.free_tier else suggested_plan(known.id),
             "base_url": legacy.base_url if legacy else "",
             "fingerprint": plain[:12],
@@ -558,7 +560,10 @@ class Library:
     @staticmethod
     def _login(name: str, password: Secret, username: str | None) -> Found:
         match = Match("password", "password", False)
-        return Found(name, password, match, 1, False, f"{name} login"[:100], username)
+        variable = re.sub(r"\W+", "_", name).upper() + "_PASSWORD"
+        email = username if username and EMAIL.fullmatch(username) else None
+        label = f"{name} login"[:100]
+        return Found(variable, password, match, 1, False, label, username, email=email)
 
     # --- Kept .env files ----------------------------------------------------------------------
 
@@ -1303,6 +1308,8 @@ class Library:
                         "gone": bool(r["gone_at"]),
                         "browser": in_browser(r["name"]),
                         "code": is_code(os.path.basename(r["file"])),
+                        # Connect rewrites .env files only.
+                        "env": file_kind(*os.path.split(r["file"])[::-1]) == "env",
                         "tracked": bool(r["tracked"]) and not r["gone_at"],
                         "connected": bool(r["linked"]) and not r["gone_at"],
                     }
@@ -1525,7 +1532,8 @@ class Library:
                 and {k: v for k, v in usage[row["id"]].items() if k != "profile_id"},
             }
             for row in rows
-            if by_project[row["id"]] or ids[row["id"]] or row["connected_at"]
+            # A deleted project stays for as long as its .env files can be put back.
+            if by_project[row["id"]] or ids[row["id"]] or row["connected_at"] or files[row["id"]]
         ]
 
     def elsewhere(self) -> list[dict[str, Any]]:

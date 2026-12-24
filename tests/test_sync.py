@@ -212,12 +212,17 @@ def test_a_half_copied_or_foreign_file_is_skipped(cloud, windows, mac):
     file.write_bytes(whole[: len(whole) // 2])
     mac.sync.run()
     assert "could not be read" in mac.sync.view()["problem"]
+    mac.sync.run()
+    assert "could not be read" in mac.sync.view()["problem"]  # until the file is whole
     assert "anthropic" in mac.saved() and mac.saved()["anthropic"]["elsewhere"]
     # A file under another device's name is refused: its name is part of the seal.
     (cloud / FOLDER / ("0" * 16 + ".qms")).write_bytes(whole)
     file.write_bytes(whole)
     mac.sync.run()
     assert len(mac.sync.view()["devices"]) == 1
+    (cloud / FOLDER / ("0" * 16 + ".qms")).unlink()
+    mac.sync.run()
+    assert mac.sync.view()["problem"] is None
 
 
 def test_an_unreachable_folder_loses_nothing(cloud, windows, mac):

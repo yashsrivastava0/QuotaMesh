@@ -46,6 +46,7 @@ MAX_FILE = 64 * 1024 * 1024
 SYSTEMS = {"win32": "Windows", "darwin": "Mac", "linux": "Linux"}
 SETTINGS = ("sync_folder", "sync_key", "sync_code", "sync_written", "sync_problem", "synced_at")
 UNREACHABLE = "The shared folder cannot be reached right now."
+UNREAD = "The file of another device could not be read yet."
 
 
 class CodeNeeded(LibraryError):
@@ -117,6 +118,7 @@ class Sync:
         self.library, self.store = library, library.store
         self.lock = threading.Lock()
         self.seen: dict[str, tuple[int, int]] = {}
+        self.unread: set[str] = set()
 
     def folder(self) -> Path | None:
         saved = self.store.setting("sync_folder")
@@ -209,7 +211,7 @@ class Sync:
         return changed
 
     def _read(self, folder: Path, key: bytes) -> tuple[bool, str | None]:
-        mine, present, changed, problem = this_device(self.store)["id"], set(), False, None
+        mine, present, changed = this_device(self.store)["id"], set(), False
         with os.scandir(folder) as entries:
             listed = {entry.name: entry for entry in entries}
         if HEADER not in listed:
@@ -222,6 +224,8 @@ class Sync:
             present.add(found[1])
             info = entry.stat()
             state = (info.st_mtime_ns, info.st_size)
+            if self.seen.get(name) != state:
+                self.unread.discard(name)
             if found[2] or self.seen.get(name) == state or info.st_size > MAX_FILE:
                 continue
             try:
@@ -231,7 +235,7 @@ class Sync:
                 merged = join_device(self.library, device | {"id": found[1]}, package)
             except (VaultError, KeyError, TypeError, AttributeError):
                 # Usually still being copied; it is read again as soon as it changes.
-                problem = "The file of another device could not be read yet."
+                self.unread.add(name)
                 self.seen[name] = state
                 continue
             changed = changed or bool(merged)
@@ -239,7 +243,8 @@ class Sync:
         for device in self._others() - present:
             leave_device(self.library, device)
             changed = True
-        return changed, problem
+        self.unread &= listed.keys()
+        return changed, UNREAD if self.unread else None
 
     def _send(self, folder: Path, key: bytes) -> None:
         device = this_device(self.store)

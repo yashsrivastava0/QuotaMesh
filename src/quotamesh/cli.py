@@ -321,20 +321,34 @@ def scan(
 @app.command("list")
 def list_keys(
     search: Annotated[str, typer.Argument(help="Only keys matching this text")] = "",
+    ids: Annotated[bool, typer.Option("--ids", help="Also project IDs and public keys")] = False,
 ) -> None:
     """Show saved keys, their state and where they are used. Values are never shown."""
     from quotamesh.library import Library
 
     table = Table()
-    for column in ("Key", "Preview", "Owner", "State", "Credit", "Used in", "Checked"):
+    for column in (
+        "Key",
+        "Preview",
+        "Account",
+        "Owner and tags",
+        "State",
+        "Credit",
+        "Used in",
+        "Checked",
+    ):
         table.add_column(column)
     shown = 0
     for key in Library(open_store()).all_keys():
         places = {place["project"] for place in key["places"] if not place["gone"]}
-        text = " ".join(
-            [key["label"], key["service_name"], key["owner"] or "", key["kind_name"], *places]
-        )
-        if search.lower() not in text.lower():
+        places |= {f"{place['project']} on {place['device']}" for place in key["elsewhere"]}
+        about = [key["owner"], *key["tags"]]
+        account = key["account"] or {}
+        account = key["email"] or account.get("email") or key["username"] or account.get("name")
+        text = [key["label"], key["service_name"], key["kind_name"], account, *about, *places]
+        if search.lower() not in " ".join(filter(None, text)).lower():
+            continue
+        if key["kind"] == "id" and not ids and not search:
             continue
         credit = key["credit"]
         amount = "-"
@@ -344,11 +358,15 @@ def list_keys(
                 if credit["unit"] == "usd"
                 else f"{credit['remaining']:,.0f} {credit['unit']}"
             )
+        state = key["state_name"]
+        if key["expires_at"] and key["state"] != "expired":
+            state += f" until {key['expires_at'][:10]}"
         table.add_row(
             escape(key["label"]),
             escape(key["hint"]),
-            escape(key["owner"] or "-"),
-            key["state_name"],
+            escape(account or "-"),
+            escape(", ".join(filter(None, about)) or "-"),
+            state,
             amount,
             escape(", ".join(sorted(places)) or "-"),
             _relative_time(key["checked_at"]),

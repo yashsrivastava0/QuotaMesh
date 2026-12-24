@@ -18,14 +18,14 @@
   };
 
   // Places QuotaMesh could still take over: a switchable service, in a file that runs here.
-  const open = (key, place) => !place.gone && !place.commented && !place.connected && !place.browser
+  const open = (key, place) => place.env && !place.gone && !place.commented && !place.connected && !place.browser
     && QM.state.services.find(service => service.id === key.service)?.switches;
   QM.canConnect = project => project.keys.some(entry => {
     const key = QM.key(entry.id);
     return key && entry.places.some(place => open(key, place));
   });
   QM.canConnectKey = key => QM.state.projects.find(project => project.owner && key.places.some(place => place.project_id === project.id && open(key, place)));
-  QM.siblings = key => QM.state.keys.filter(other => other.id !== key.id && other.enabled && other.service === key.service && other.owner === key.owner && !['rejected', 'no_credit', 'blocked'].includes(other.state));
+  QM.siblings = key => QM.state.keys.filter(other => other.id !== key.id && other.enabled && other.service === key.service && other.owner === key.owner && !QM.BROKEN.includes(other.state));
 
   QM.connect = async project => {
     if (!project.owner) { QM.toast('Choose who pays for this project first.', true); return; }

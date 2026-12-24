@@ -240,7 +240,10 @@ async def test_copy_uses_the_native_clipboard_and_never_returns_the_value(tmp_pa
         await client.get("/bootstrap", params={"token": app.state.bootstrap_token})
         saved = await client.post("/api/secrets", json={"name": "Mail", "value": value})
         reply = await client.post(f"/api/desktop/keys/{saved.json()['added'][0]}/copy")
-    assert shell.copied == [value] and value not in reply.text
+        some = await client.post("/api/desktop/env", json={"ids": saved.json()["added"]})
+        await client.post("/api/desktop/copy", json={"text": "a share"})
+    assert shell.copied == [value, f"MAIL={value}\n", "a share"]
+    assert value not in reply.text + some.text
 
 
 async def test_a_recovery_file_counts_only_once_it_is_on_disk(tmp_path):

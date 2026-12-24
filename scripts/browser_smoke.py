@@ -28,7 +28,10 @@ from quotamesh import autostart
 from quotamesh.app import create_app
 from quotamesh.demo import StandIns, create_demo, write_projects
 from quotamesh.envfile import parse_env
+from quotamesh.library import Library
 from quotamesh.security import mint_bootstrap_token
+from quotamesh.store import Store
+from quotamesh.sync import Sync
 
 PAGES = {"Home": "/", "Keys": "/keys", "Projects": "/projects", "Settings": "/settings"}
 SIZES = {"desktop": (1280, 860), "phone": (390, 800)}
@@ -116,7 +119,7 @@ def find_keys(walk, folder):
     walk.button("Use this folder").click()
     expect(page.get_by_role("checkbox", name=folder.name)).to_be_checked()
     walk.button("Find my keys").click()
-    expect(page.get_by_text("16 keys in 4 projects", exact=True)).to_be_visible()
+    expect(page.get_by_text("18 keys in 4 projects", exact=True)).to_be_visible()
     expect(page.locator(".stat.no_credit")).to_contain_text("1")
     for project, owner in (("online-shop", "Company"), ("client-site", "Company")):
         page.get_by_label(f"Who pays for {project}").select_option(owner)
@@ -127,7 +130,11 @@ def find_keys(walk, folder):
     page.keyboard.press("Enter")
     expect(page.get_by_label("Who pays for research-agent")).to_have_count(0)
     expect(page.get_by_text(re.compile("Claude.* has no credit")).first).to_be_visible()
+    expect(page.get_by_text(re.compile("GitHub: expires in 5 days"))).to_be_visible()
+    expect(page.get_by_text("Written in code: 1 key")).to_be_visible()
     walk.shot("02-home")
+    walk.button("No, thanks").click()
+    expect(page.get_by_text("Look at this computer’s tools too?")).to_have_count(0)
 
 
 def write_another_key(walk, env):
@@ -198,7 +205,7 @@ def look_after_keys(walk, secret):
     page.get_by_label("Any status").select_option("")
     page.locator("h1").click()
     page.keyboard.press("/")
-    page.keyboard.type("stripe")
+    page.keyboard.type("stripe_secret")
     expect(page.locator(".key-row")).to_have_count(1)
     assert secret not in page.content()
     page.locator(".key-row .key-main").click()
@@ -216,19 +223,116 @@ def look_after_keys(walk, secret):
     walk.button("Add key").click()
     walk.button("Password or other secret").click()
     page.get_by_label("Name", exact=True).fill("Hosting login")
-    page.get_by_label("User name").fill("admin")
-    page.get_by_label("Password or secret").fill("Tr0ub4dor&3")
+    page.get_by_label("Email or user name").fill("admin@example.com")
+    page.get_by_label("Password, secret or ID").fill("Tr0ub4dor&3")
+    walk.button("Personal", walk.dialog.locator("form:not([hidden])")).click()
     walk.button("Save", walk.dialog).click()
     expect(page.locator("dialog[open]")).to_have_count(0)
     page.get_by_label("Search keys").fill("")
     expect(page.get_by_text("Hosting login")).to_be_visible()
     walk.shot("07-keys")
+    page.get_by_label("Search keys").fill("github")
+    page.locator(".key-row .key-main").click()
+    expect(walk.dialog.get_by_text("example-studio · dev@example.com")).to_be_visible()
+    page.get_by_label("Email", exact=True).fill("team@example.com")
+    page.keyboard.press("Tab")
+    walk.says("Saved")
+    page.get_by_label("Password of the GitHub account").fill("Another-Passw0rd")
+    walk.button("Save password").click()
+    walk.button("GitHub login", walk.dialog).click()
+    expect(walk.dialog.locator("h2")).to_have_text("GitHub login")
+    walk.button("Close", walk.dialog).click()
     walk.go("Settings")
     page.route("**/api/settings", lambda route: route.fulfill(status=500, json={}))
     walk.expected = 1
     page.get_by_label("Check keys automatically").click()
     expect(page.locator("#toast.bad")).to_be_visible()
     page.unroute("**/api/settings")
+
+
+def several_at_once(walk):
+    """Tag, copy and share several keys, and open a share the way another person would."""
+    page = walk.page
+    walk.go("Keys")
+    page.get_by_label("Search keys").fill("")
+    page.get_by_label("Any status").select_option("")
+    for name in ("By project", "By account", "By owner", "By tag", "By device"):
+        page.get_by_label("Group").select_option(label=name)
+        page.locator("h1").click()
+        expect(page.locator(".group").first).to_be_visible()
+        walk.shot("08-keys-" + name.lower().replace(" ", "-"))
+    page.get_by_label("Group").select_option(label="By type")
+    walk.button("Select").click()
+    page.get_by_label("Select Tavily").check()
+    page.get_by_label("Select Firecrawl").check()
+    walk.button("Tags…").click()
+    walk.button("Client", walk.dialog).click()
+    page.get_by_label("Another tag").fill("Search")
+    page.keyboard.press("Enter")
+    walk.shot("09-tags", full=False)
+    walk.button("Save", walk.dialog).click()
+    walk.says("Saved")
+    walk.button("Copy as .env").click()
+    walk.says("Copied 2 lines")
+    lines = page.evaluate("navigator.clipboard.readText()").splitlines()
+    assert [line.partition("=")[0] for line in lines] == ["TAVILY_API_KEY", "FIRECRAWL_API_KEY"]
+    walk.shot("10-select", full=False)
+    walk.button("Share…").click()
+    text = page.get_by_label("Encrypted text").input_value()
+    code = walk.dialog.locator(".code").inner_text()
+    assert text.startswith("quotamesh-share:") and lines[0].partition("=")[2] not in text
+    walk.shot("11-share", full=False)
+    walk.button("Close", walk.dialog).click()
+    walk.button("Remove").click()
+    walk.button("Remove", walk.dialog).click()
+    walk.says("Removed 2")
+    walk.button("Done").click()
+    page.get_by_label("Search keys").fill("tavily")
+    expect(page.locator(".key-row")).to_have_count(0)
+    walk.button("Add key").click()
+    page.get_by_label("Paste a key").fill(text)
+    page.get_by_label("Code of this share").fill(code.lower())
+    walk.shot("12-open-share", full=False)
+    walk.button("Save", walk.dialog).click()
+    walk.says("Added 2 entries")
+    expect(page.locator(".key-row")).to_have_count(1)
+    expect(page.locator(".key-row")).to_contain_text("Client · Search")
+    page.get_by_label("Search keys").fill("")
+
+
+def lose_and_share_files(walk, env, cloud):
+    """A deleted .env file comes back, and another device joins with the code."""
+    page, before = walk.page, env.read_bytes()
+    env.unlink()
+    walk.go("Projects")
+    walk.button("Put back .env of research-agent").click()
+    walk.says("Created")
+    assert env.read_bytes() == before
+    page.get_by_text("4 IDs and public keys").click()
+    expect(page.get_by_text("Vercel · Project ID")).to_be_visible()
+    walk.button("Kept copies of .env in research-agent").click()
+    walk.button("Show", walk.dialog).first.click()
+    expect(walk.dialog.locator("pre")).to_contain_text("GEMINI_API_KEY=")
+    walk.shot("13-kept-file", full=False)
+    walk.button("Close", walk.dialog).click()
+    walk.go("Settings")
+    walk.button("Share with my devices").click()
+    walk.button("Another folder…", walk.dialog, exact=False).click()
+    page.get_by_label("Folder path").fill(str(cloud))
+    walk.button("Go").click()
+    expect(page.get_by_label("Folder path")).to_have_value(str(cloud))
+    walk.button("Use this folder").click()
+    code = walk.dialog.locator(".code").inner_text()
+    walk.shot("14-device-code", full=False)
+    walk.button("Done", walk.dialog).click()
+    other = Library(Store(cloud.parent / "other-data"))
+    assert Sync(other).start(str(cloud), code)["joined"]
+    walk.button("Update now").click()
+    walk.says("Up to date")
+    expect(page.get_by_label("Name of this device")).to_be_visible()
+    walk.shot("15-settings")
+    saved = {key["label"] for key in other.all_keys()}
+    assert {"Tavily", "Hosting login", "GitHub"} <= saved, saved
 
 
 def check_pages(walk, label):
@@ -266,6 +370,10 @@ def first_run_journey(browser, shots, pause=0.0, **options):
             connect_and_undo(walk, "online-shop", env)
             recharge(walk, services)
             look_after_keys(walk, stripe)
+            context.grant_permissions(["clipboard-read", "clipboard-write"])
+            several_at_once(walk)
+            (root / "cloud").mkdir()
+            lose_and_share_files(walk, folder / "research-agent/.env", root / "cloud")
             if not pause:
                 check_pages(walk, "own")
             assert not walk.problems, walk.problems
@@ -311,7 +419,7 @@ def desktop_journey(browser, shots):
             walk = Walk(context.new_page(), shots)
             page = walk.page
             page.goto(link)
-            expect(page.get_by_text("16 keys in 4 projects", exact=True)).to_be_visible()
+            expect(page.get_by_text("18 keys in 4 projects", exact=True)).to_be_visible()
             page.get_by_label("Who pays for online-shop").select_option("Company")
             expect(page.get_by_label("Who pays for online-shop")).to_have_count(0)
             walk.shot("app-home")
@@ -328,7 +436,7 @@ def desktop_journey(browser, shots):
             walk.says("online-shop is connected")
             assert dialogs.save.stat().st_size and env.read_bytes() != before
             walk.go("Keys")
-            page.get_by_label("Search keys").fill("stripe")
+            page.get_by_label("Search keys").fill("stripe_secret")
             walk.button("Copy", exact=False).click()
             walk.says("Copied")
             assert (
@@ -362,23 +470,30 @@ def demo_journey(browser, app, port, shots):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--screenshots", type=Path, help="write screenshots to this folder")
-    shots = parser.parse_args().screenshots
+    parser.add_argument("--only", choices=("first-run", "desktop", "demo"), help="one part only")
+    options = parser.parse_args()
+    shots = options.screenshots
     if shots:
         shots.mkdir(parents=True, exist_ok=True)
     # Never change what starts with the computer this runs on.
     autostart.enabled, autostart.switch = lambda: False, lambda *_: None
     with TemporaryDirectory(prefix="quotamesh-browser-", ignore_cleanup_errors=True) as directory:
         port = free_port()
-        demo = create_demo(Path(directory).resolve(), port)
+        # Prepared first: it runs an event loop, which Playwright does not allow beside its own.
+        demo = options.only in (None, "demo") and create_demo(Path(directory).resolve(), port)
         with sync_playwright() as playwright:
             path = os.environ.get("CHROMIUM_PATH")
             browser = playwright.chromium.launch(executable_path=path)
-            first_run_journey(browser, shots)
-            print("First run, use another key, connect, undo, recharge, keys, settings: passed")
-            desktop_journey(browser, shots)
-            print("Desktop app: first scan, recovery file, copy, folder dialog: passed")
-            demo_journey(browser, demo, port, shots)
-            print("Demo, dark and phone layouts: passed")
+            if options.only in (None, "first-run"):
+                first_run_journey(browser, shots)
+                print("First run, use another key, connect, undo, recharge, keys, settings: passed")
+                print("Tags, copy as .env, shares, kept files, another device: passed")
+            if options.only in (None, "desktop"):
+                desktop_journey(browser, shots)
+                print("Desktop app: first scan, recovery file, copy, folder dialog: passed")
+            if demo:
+                demo_journey(browser, demo, port, shots)
+                print("Demo, dark and phone layouts: passed")
             browser.close()
 
 

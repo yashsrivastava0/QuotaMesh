@@ -7,7 +7,7 @@
 
   function badges() {
     const issues = QM.attention(QM.state).length;
-    const numbers = {home: issues, keys: QM.state.keys.length, projects: QM.state.projects.length};
+    const numbers = {home: issues, keys: QM.secrets().length, projects: QM.state.projects.length};
     for (const badge of document.querySelectorAll('[data-badge]')) {
       const value = numbers[badge.dataset.badge] || 0;
       badge.textContent = value;

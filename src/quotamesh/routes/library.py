@@ -264,6 +264,10 @@ class Some(Body):
     ids: Chosen
 
 
+class Shown(Body):
+    text: str = Field(min_length=1, max_length=2_000_000)
+
+
 @router.post("/api/keys", status_code=201)
 def paste_keys(request: Request, body: Pasted):
     """Save a pasted key, ``NAME=value`` line, whole ``.env`` file, or a share with its code."""

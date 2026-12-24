@@ -6,7 +6,7 @@
   function folders() {
     const {state} = QM;
     return h('section', {class: 'card'},
-      h('div', {class: 'card-head'}, h('div', null, h('h2', null, 'Folders'), h('p', {class: 'muted'}, 'Changed .env files are noticed within seconds, new projects within ten minutes.')),
+      h('div', {class: 'card-head'}, h('div', null, h('h2', null, 'Folders'), h('p', {class: 'muted'}, 'Changed files are noticed within seconds, new projects within ten minutes.')),
         h('div', {class: 'actions'}, state.folders.length > 0 && button('Scan now', event => {
           QM.act(event.currentTarget, () => QM.api('/api/scan', {}), result => (result.new ? `${QM.count(result.new, 'new key')} found` : 'No new keys'));
           QM.followScan();
@@ -14,7 +14,7 @@
       state.scan && h('p', {class: 'notice busy', role: 'status'}, `Looking in ${state.scan.folder}…`),
       state.folders.length ? h('ul', {class: 'rows'}, state.folders.map(folder => h('li', {class: 'issue'},
         h('div', {class: 'key-name'}, h('strong', {class: 'path'}, folder.path),
-          h('span', {class: folder.exists && !folder.problem ? 'muted' : 'warn'}, folder.exists && folder.problem ? folder.problem : folder.exists ? ['Scanned ', QM.time(folder.scanned_at), ` · ${QM.count(folder.files, 'file')} with settings`] : 'This folder no longer exists')),
+          h('span', {class: folder.exists && !folder.problem ? 'muted' : 'warn'}, folder.exists && folder.problem ? folder.problem : folder.exists ? ['Scanned ', QM.time(folder.scanned_at), ` · ${QM.count(folder.files, 'file')} with keys`] : 'This folder no longer exists')),
         button('Stop watching', async event => {
           const sure = await QM.confirm('Stop watching this folder?', `${folder.path}. Its keys stay saved in QuotaMesh and its files are not changed.`, 'Stop watching', false);
           if (sure) QM.act(event.target, () => QM.api('/api/folders/' + folder.id, undefined, 'DELETE'), 'Done');
@@ -66,11 +66,82 @@
       : 'Keys are encrypted. The master key is a file that only your user account can read.'));
   }
 
+  const option = (name, title, text) => h('label', {class: 'option'},
+    h('input', {type: 'checkbox', name, checked: Boolean(QM.state.settings[name]), onchange: event => QM.act(event.target, () => QM.api('/api/settings', {[name]: event.target.checked}), 'Saved')}),
+    h('span', null, h('strong', null, title), h('span', {class: 'muted'}, text)));
+
+  function places() {
+    return h('section', {class: 'card'}, h('h2', null, 'Where to look'),
+      h('p', {class: 'muted'}, 'In your folders QuotaMesh always reads .env files and settings files such as .vercel, wrangler.toml and service account files.'),
+      option('scan_code', 'Look for keys in code', 'Finds keys that were written into JavaScript, Python and other code, so you can move them out.'),
+      !QM.state.demo && option('tool_files', 'Look at this computer’s tools', 'AWS, Google Cloud, npm, Docker, Git and others, your shell profile and environment variables. These files are read, never changed.'));
+  }
+
+  // --- Other devices ---------------------------------------------------------------------------------
+
+  const codeRow = code => h('div', {class: 'secret-row'}, h('code', {class: 'secret code'}, code), QM.copyButton('Copy', code, 'primary'));
+
+  // One dialog for the first device, which gets a code, and for the next ones, which ask for it.
+  QM.shareDevices = async () => {
+    const body = h('div', {class: 'stack'});
+    const dialog = QM.dialog('Share with your other devices', body);
+    let found = [];
+    try { found = (await QM.api('/api/devices/places')).places; } catch (error) { QM.toast(error.message, true); }
+    const choose = (path, code) => QM.act(null, async () => {
+      const result = await QM.api('/api/devices', {folder: path, code});
+      if (result.needs_code) enter(path); else finish(result.code);
+    });
+    const enter = path => {
+      const code = h('input', {type: 'text', required: true, maxlength: 60, autocomplete: 'off', spellcheck: 'false', placeholder: 'ABCD-EFGH-JKLM-NPQR-STUV'});
+      body.replaceChildren(h('form', {class: 'stack', onsubmit: event => { event.preventDefault(); choose(path, code.value); }},
+        h('p', null, 'Another device already uses this folder. Its code is there under Settings, Your devices.'),
+        QM.field('Code', code), h('div', {class: 'actions end'}, button('Cancel', () => dialog.close()), h('button', {class: 'button primary'}, 'Connect'))));
+      code.focus();
+    };
+    const finish = code => body.replaceChildren(...QM.solid(code ? [
+      h('p', null, 'This device is ready. On your other device, open QuotaMesh, go to Settings, Your devices, choose the same folder and enter this code:'),
+      codeRow(code),
+      h('p', {class: 'muted small'}, 'Without the code nobody can read the files in that folder. You can see it again in Settings.'),
+      h('div', {class: 'actions end'}, button('Done', () => dialog.close(), 'primary')),
+    ] : [
+      h('p', null, 'Connected. Keys from your other devices arrive here, and changes travel both ways.'),
+      h('div', {class: 'actions end'}, button('Done', () => dialog.close(), 'primary')),
+    ]));
+    body.replaceChildren(
+      h('p', null, 'Choose a folder that reaches your other devices. QuotaMesh puts encrypted files into it, and your cloud drive carries them.'),
+      h('ul', {class: 'browser'}, found.map(place => h('li', null, h('button', {type: 'button', onclick: () => choose(place.path)}, h('strong', null, place.name), h('span', {class: 'muted path'}, place.path)))),
+        h('li', null, h('button', {type: 'button', onclick: () => QM.pickFolder(path => choose(path))}, h('strong', null, 'Another folder…'), h('span', {class: 'muted'}, 'For example a USB stick or a network folder')))));
+  };
+
+  function devices() {
+    const {sync, demo} = QM.state;
+    if (demo) return '';
+    if (!sync.folder) {
+      return h('section', {class: 'card'}, h('div', {class: 'card-head'}, h('div', null, h('h2', null, 'Your devices'),
+        h('p', {class: 'muted'}, 'Have the same keys, tags and .env files on your other computers. They travel encrypted through OneDrive, iCloud Drive, Dropbox or a USB stick.')),
+      h('div', {class: 'actions'}, button('Share with my devices', QM.shareDevices, 'primary'))));
+    }
+    const name = h('input', {type: 'text', value: sync.device.name, maxlength: 60, 'aria-label': 'Name of this device', onchange: () => { name.dataset.done = 'true'; QM.act(null, () => QM.api('/api/devices/name', {name: name.value}), 'Saved'); }});
+    return h('section', {class: 'card'}, h('div', {class: 'card-head'},
+      h('div', null, h('h2', null, 'Your devices'), h('p', {class: 'muted path'}, sync.folder)),
+      h('div', {class: 'actions'},
+        button('Show code', async event => {
+          const result = await QM.act(event.currentTarget, () => QM.api('/api/devices/code', {}));
+          if (result) QM.dialog('Code for another device', h('div', {class: 'stack'}, h('p', null, 'On the other device, choose the same folder and enter this code.'), codeRow(result.code)), 'small');
+        }),
+        button('Update now', event => QM.act(event.currentTarget, () => QM.api('/api/devices/sync', {}), result => result.problem || 'Up to date')))),
+    sync.problem && h('p', {class: 'notice'}, sync.problem),
+    h('ul', {class: 'rows'},
+      h('li', {class: 'issue'}, h('div', {class: 'key-name'}, h('span', {class: 'inline-field'}, name), h('span', {class: 'muted'}, 'This device', sync.synced_at && [' · updated ', QM.time(sync.synced_at)])),
+        button('Stop sharing', async event => {
+          const control = event.currentTarget;
+          if (await QM.confirm('Stop sharing on this device?', 'All keys stay on this device and on the others. Changes no longer travel between them.', 'Stop sharing', false)) QM.act(control, () => QM.api('/api/devices', undefined, 'DELETE'), 'Done');
+        }, 'quiet')),
+      sync.devices.map(device => h('li', {class: 'issue'}, h('div', {class: 'key-name'}, h('strong', null, device.name), h('span', {class: 'muted'}, device.system, device.system && ' · ', 'last change ', QM.time(device.synced_at))))),
+      !sync.devices.length && h('li', {class: 'issue muted'}, 'No other device yet. Install QuotaMesh there, choose the same folder and enter the code.')));
+  }
+
   function checks() {
-    const {settings} = QM.state;
-    const option = (name, title, text) => h('label', {class: 'option'},
-      h('input', {type: 'checkbox', name, checked: settings[name], onchange: event => QM.act(event.target, () => QM.api('/api/settings', {[name]: event.target.checked}), 'Saved')}),
-      h('span', null, h('strong', null, title), h('span', {class: 'muted'}, text)));
     return h('section', {class: 'card'}, h('h2', null, 'Checking keys'),
       option('checks_enabled', 'Check keys automatically', 'New keys at once, empty ones every 30 minutes, the rest about once a day. Each key is sent only to its own service.'),
       option('paid_checks', 'Test credit on Claude and OpenAI', 'These two show an empty balance only when asked to write something. QuotaMesh asks for one token when it finds a key, when it retries an empty one and when you press Check. That costs a tiny fraction of a cent.'));
@@ -89,7 +160,7 @@
   }
 
   // In display order.
-  QM.settingsSections = [folders, checks, recovery, startup];
+  QM.settingsSections = [folders, places, devices, checks, recovery, startup];
 
   QM.views['/settings'] = {
     title: 'Settings',

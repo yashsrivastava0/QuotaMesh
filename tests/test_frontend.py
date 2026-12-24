@@ -124,9 +124,22 @@ def test_demo_shows_every_state_and_a_connected_project(demo):
     assert {"empty", "connected", "switched"} <= {event["kind"] for event in state["events"]}
 
 
+def test_demo_shows_accounts_ids_tags_and_another_device(demo):
+    state = snapshot(demo)
+    keys = {key["label"]: key for key in state["keys"]}
+    assert {"Vercel · Project ID", "Vercel · Team ID", "Stripe · Public key"} <= keys.keys()
+    github = keys["GitHub"]
+    assert github["account"]["email"] == "dev@example.com" and github["expires_at"]
+    assert github["tags"] == ["Office"] and keys["Groq"]["places"][0]["code"]
+    assert state["elsewhere"][0]["project"] == "mobile-app"
+    assert keys["Supabase"]["elsewhere"][0]["device"] == "Office PC"
+    assert not state["sync"]["folder"]
+
+
 def test_demo_keys_are_made_when_it_starts(demo, tmp_path):
     source = Path(create_demo.__code__.co_filename).read_text(encoding="utf-8")
     env = parse_env((tmp_path / "Projects/client-site/server/.env").read_bytes())
+    assert env.entries.pop("SMTP_USER").value.reveal().endswith("@example.com")  # not a secret
     for entry in env.entries.values():
         value = entry.value.reveal()
         assert value not in source and value[-12:] not in source

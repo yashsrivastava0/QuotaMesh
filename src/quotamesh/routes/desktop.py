@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, Request
 
 from quotamesh.library import LibraryError, NotFound
 from quotamesh.recovery import export
-from quotamesh.routes.library import Passphrase, in_browser
+from quotamesh.routes.library import Passphrase, Shown, Some, in_browser
 from quotamesh.store import utc_now
 from quotamesh.vault import MIN_PASSPHRASE
 
@@ -36,6 +36,20 @@ def choose_folder(request: Request):
 def copy_key(request: Request, identifier: int):
     """Copy a key without sending it to the page."""
     desktop_app(request).copy(request.app.state.library.reveal(identifier))
+    return {"copied": True}
+
+
+@router.post("/copy")
+def copy_text(request: Request, body: Shown):
+    """Copy text that the window already shows, such as a share or the devices' code."""
+    desktop_app(request).copy(body.text)
+    return {"copied": True}
+
+
+@router.post("/env")
+def copy_env(request: Request, body: Some):
+    """Copy chosen keys as ``.env`` lines without sending them to the page."""
+    desktop_app(request).copy(request.app.state.library.as_env(body.ids))
     return {"copied": True}
 
 
