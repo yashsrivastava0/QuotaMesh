@@ -68,8 +68,8 @@ def main():
         print("ok  " + text, flush=True)
 
     with TemporaryDirectory(prefix="quotamesh-mac-") as temporary:
-        home = Path(temporary).resolve()
-        project, data = home / "Developer/shop", home / "data"
+        home, data = Path(temporary).resolve() / "home", Path(temporary).resolve() / "data"
+        project = home / "Developer/shop"
         project.mkdir(parents=True)
         (home / "Pictures").mkdir()
         value = secrets.token_hex(12)

@@ -274,6 +274,73 @@ def first_run_journey(browser, shots, pause=0.0, **options):
             return video
 
 
+class DesktopDialogs:
+    """Stands in for the Mac app's native dialogs and clipboard."""
+
+    folder = save = copied = None
+
+    def choose_folder(self):
+        return self.folder
+
+    def choose_save_file(self, name):
+        return self.save
+
+    def copy(self, text):
+        self.copied = text
+
+
+def desktop_journey(browser, shots):
+    """The same pages inside the desktop app: nothing to choose first, and native dialogs."""
+    services = StandIns()
+    with TemporaryDirectory(prefix="quotamesh-browser-", ignore_cleanup_errors=True) as directory:
+        root = Path(directory).resolve()
+        home = root / "home"
+        write_projects(home / "Developer", services)
+        (home / "work").mkdir()
+        app = create_app(root / "data", httpx.MockTransport(services), background=True)
+        dialogs = app.state.desktop = DesktopDialogs()
+        assert app.state.library.add_usual_folders(home) == 2
+        env = home / "Developer/online-shop/backend/.env"
+        before = env.read_bytes()
+        with serve(app, free_port()) as link:
+            context = browser.new_context(viewport={"width": 1180, "height": 800})
+            walk = Walk(context.new_page(), shots)
+            page = walk.page
+            page.goto(link)
+            expect(page.get_by_text("16 keys in 4 projects", exact=True)).to_be_visible()
+            page.get_by_label("Who pays for online-shop").select_option("Company")
+            expect(page.get_by_label("Who pays for online-shop")).to_have_count(0)
+            walk.shot("app-home")
+            walk.go("Projects")
+            walk.button("Connect online-shop").click()
+            walk.button("Save recovery file, then connect").click()
+            for field in walk.dialog.locator("input[type=password]").all():
+                field.fill("correct horse battery")
+            walk.button("Save file").click()
+            walk.says("Nothing was saved")
+            assert env.read_bytes() == before, "Connect needs a recovery file that exists"
+            dialogs.save = root / "keys.qmr"
+            walk.button("Save file").click()
+            walk.says("online-shop is connected")
+            assert dialogs.save.stat().st_size and env.read_bytes() != before
+            walk.go("Keys")
+            page.get_by_label("Search keys").fill("stripe")
+            walk.button("Copy", exact=False).click()
+            walk.says("Copied")
+            assert (
+                dialogs.copied == values(home / "Developer/online-shop/.env")["STRIPE_SECRET_KEY"]
+            )
+            assert dialogs.copied not in page.content()
+            walk.go("Settings")
+            dialogs.folder = str(root / "elsewhere")
+            (root / "elsewhere").mkdir()
+            walk.button("Add folder").click()
+            expect(page.get_by_text(dialogs.folder, exact=True)).to_be_visible()
+            walk.shot("app-settings")
+            assert not walk.problems, walk.problems
+            context.close()
+
+
 def demo_journey(browser, app, port, shots):
     with serve(app, port) as link:
         context = browser.new_context(color_scheme="dark")
@@ -301,6 +368,8 @@ def main():
             browser = playwright.chromium.launch(executable_path=path)
             first_run_journey(browser, shots)
             print("First run, use another key, connect, undo, recharge, keys, settings: passed")
+            desktop_journey(browser, shots)
+            print("Desktop app: first scan, recovery file, copy, folder dialog: passed")
             demo_journey(browser, demo, port, shots)
             print("Demo, dark and phone layouts: passed")
             browser.close()
