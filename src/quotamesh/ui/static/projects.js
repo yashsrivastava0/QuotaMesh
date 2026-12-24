@@ -88,12 +88,14 @@
   const unfolded = new Map();
   const isOpen = project => unfolded.get(project.id) ?? (QM.state.projects.length <= 5 || Boolean(text) || Boolean(project.exists && missing(project).length));
 
+  // A drive that is not connected comes back, a deleted folder does not.
+  const away = project => !project.exists && h('span', {class: 'status rejected'}, project.gone ? 'Folder missing' : 'Folder cannot be reached');
+
   function summary(project) {
     const gone = missing(project).length;
     const broken = project.keys.filter(entry => QM.BROKEN.includes(QM.key(entry.id)?.state) && entry.places.some(place => !place.connected && !place.commented)).length;
     return h('div', {class: 'summary'}, project.connected_at && h('span', {class: 'status working'}, 'Connected'),
-      !project.exists ? h('span', {class: 'status rejected'}, 'Folder missing')
-        : gone > 0 && h('span', {class: 'status rejected'}, gone === 1 ? 'File deleted' : `${gone} files deleted`),
+      away(project) || gone > 0 && h('span', {class: 'status rejected'}, gone === 1 ? 'File deleted' : `${gone} files deleted`),
       broken > 0 && h('span', {class: 'status rejected'}, QM.count(broken, 'broken key')),
       h('span', {class: 'muted'}, [project.owner, QM.count(project.keys.length, 'key')].filter(Boolean).join(' · ')));
   }
@@ -125,7 +127,7 @@
         open ? h('div', {class: 'actions'}, QM.ownerSelect(project.owner, change, `Who pays for ${project.name}`),
           project.connected_at && button('Limit', () => QM.limitDialog(project), '', {'aria-label': `Spending limit for ${project.name}`}),
           project.connected_at && button('Undo Connect', event => QM.disconnect(project, event.currentTarget), '', {'aria-label': `Undo Connect for ${project.name}`}),
-          project.exists && !project.computer && checkupButton(project), !project.exists && !project.computer && forgetButton(project),
+          project.exists && !project.computer && checkupButton(project), away(project), project.gone && !project.computer && forgetButton(project),
           QM.canConnect(project) && button('Connect', event => QM.connect(project, event.currentTarget), 'primary', {'aria-label': `Connect ${project.name}`})) : summary(project)),
       h('div', {id, hidden: !open}, open && contents(project)));
   }
@@ -181,7 +183,7 @@
       button('Set up', event => QM.checkup(folder, event.currentTarget), 'primary', {'aria-label': `Set up ${folder.name}`}))))),
     remote.length > 0 && h('h2', {class: 'section'}, 'On your other devices'), remote.map(remoteCard),
     deleted.length > 0 && h('h2', {class: 'section'}, 'Deleted from this computer'), deleted.map(project => h('section', {class: 'card project'},
-      h('div', {class: 'card-head'}, h('div', {class: 'key-name'}, h('h2', null, project.name), h('span', {class: 'muted small path'}, project.path)), h('div', {class: 'actions'}, forgetButton(project))), goneFiles(project))));
+      h('div', {class: 'card-head'}, h('div', {class: 'key-name'}, h('h2', null, project.name), h('span', {class: 'muted small path'}, project.path)), h('div', {class: 'actions'}, project.gone && forgetButton(project))), goneFiles(project))));
   }
 
   QM.views['/projects'] = {
