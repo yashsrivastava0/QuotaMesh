@@ -219,10 +219,10 @@ Added in 0.5.0 after reading what developers report: see [what people told](#wha
 | --- | --- | --- | --- |
 | 149 | Did my AI assistant write my keys into its own files? | Works | LEFTOVERS |
 | 150 | Is one of my keys in an old commit? | Works | HISTORY |
-| 151 | End dates in my own calendar, also when QuotaMesh is closed | Works | CALENDAR |
-| 152 | A list for a client or a successor: what exists, whose account, no secrets | Works | HANDOVER |
-| 153 | Take everything with me to another password manager | Works | EXPORT |
-| 154 | Bring my passwords from a browser or another manager | Works | IMPORT |
+| 151 | End dates in my own calendar, also when QuotaMesh is closed | Works | `test_end_dates_reach_the_calendar`, `test_a_second_import_updates_the_same_entries` |
+| 152 | A list for a client or a successor: what exists, whose account, no secrets | Works | `test_a_project_list_says_everything_but_the_secrets`, `test_an_owner_list_holds_what_they_pay_and_what_their_projects_use` |
+| 153 | Take everything with me to another password manager | Works | A CSV file that opens after a clear yes: `test_everything_leaves_and_comes_back_unchanged` |
+| 154 | Bring my passwords from a browser or another manager | Works | `test_exports_are_taken_over`. Codes and cards are left out: `test_codes_and_cards_in_notes_are_never_saved` |
 | 155 | Did I sign in with Google, GitHub or a password? | Works | `test_dates_ways_to_sign_in_and_whom_a_key_was_given` [16] |
 | 156 | I share my screen, or copied a key and forgot it | Works | A shown key hides itself, and the desktop apps empty the clipboard, both after a minute |
 | 157 | This warning is fine for me, do not show it again | Works | `test_a_notice_is_hidden_and_shown_again`. It returns when its cause changes [17] |

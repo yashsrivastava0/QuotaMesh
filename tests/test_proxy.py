@@ -264,6 +264,16 @@ async def test_a_key_of_another_owner_is_never_used(library, project, call, upst
     assert (await call()).status_code == 401
 
 
+async def test_a_replaced_key_is_never_used_again(library, call, upstream):
+    """It may have leaked, so a project that lost its key does not fall back to it."""
+    old = add(library, CLAUDES[1])
+    library.update_key(old, {"replaced": True})
+    upstream.answers[CLAUDES[0]] = REVOKED
+    assert (await call()).status_code == 401 and upstream.used == [CLAUDES[0]]
+    library.update_key(old, {"replaced": False})
+    assert (await call()).status_code == 200 and upstream.used[-1] == CLAUDES[1]
+
+
 async def test_rate_limits_move_on_and_come_back(app, library, call, upstream):
     first, second = library.all_keys()[0]["id"], add(library, CLAUDES[1])
     upstream.answers[CLAUDES[0]] = (*SLOW, {"retry-after": "30"})

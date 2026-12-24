@@ -111,3 +111,5 @@ def test_the_commands_start_without_the_server():
     heavy = "{'fastapi','httpx','uvicorn','keyring'}"
     code = f"import sys, quotamesh.cli; sys.exit(bool({heavy} & set(sys.modules)))"
     assert subprocess.run([sys.executable, "-c", code], check=False).returncode == 0
+def test_a_crash_never_prints_values():
+    assert cli.pretty_exceptions_show_locals is False

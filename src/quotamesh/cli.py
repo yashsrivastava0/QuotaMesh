@@ -43,6 +43,7 @@ app = typer.Typer(
     cls=Commands,
     no_args_is_help=True,
     help="Finds the keys in your projects, checks them and keeps your apps on a working one.",
+    pretty_exceptions_show_locals=False,  # older versions of Typer would print keys
 )
 console = Console()
 

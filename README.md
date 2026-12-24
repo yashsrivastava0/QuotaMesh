@@ -79,6 +79,7 @@ More than a hundred situations it was built for, with the state of each, are in
   before.
 - **Passwords:** add one by hand, or export them from Chrome, Edge, Firefox, 1Password, Bitwarden
   or LastPass as CSV and paste the file into **Add key**. Delete the CSV file afterwards.
+  Notes with keys can be pasted the same way. One-time codes and card numbers are never saved.
 - **This computer's tools:** if you allow it, QuotaMesh also reads the keys that AWS, npm, Docker,
   Git, Vercel, Cursor and about 40 other tools keep in your home folder. It never changes them.
 
@@ -114,6 +115,19 @@ Open a key and choose **Change this key**, for example because it leaked or some
    key. QuotaMesh keeps testing the old key and tells you when it is really off.
 
 QuotaMesh never deletes a key at its service by itself.
+
+## Lists to take along
+
+In **Settings**:
+
+- **End dates for your calendar:** a file with every key, credit, certificate and AI model that ends,
+  with reminders 30 days, a week and a day before. It reminds you while QuotaMesh is closed. Import
+  it again when dates change; entries are updated, not doubled.
+- **List of accounts and keys:** for a client, a colleague who takes over, or yourself in a year:
+  which services a project or an owner uses, whose account it is, how to sign in and what ends when.
+  A page to print or a table, without any key or password.
+- **Everything as readable text:** keys and passwords as a CSV file for another password manager.
+  Anyone who opens that file can read them, so QuotaMesh asks first. Delete it after the import.
 
 ## Your other computers
 
@@ -222,12 +236,35 @@ searchable and copyable, but not checked. The checks were tried with made-up key
 | `quotamesh open [--port 8787] [--print]` | A new one-time link to a running QuotaMesh (valid for 2 minutes) |
 | `quotamesh scan [FOLDER]` | Add a folder and find the keys in it. Without a folder, scan the saved ones |
 | `quotamesh list [TEXT] [--ids]` | Saved keys, their account, state and where they are used. Values are never shown |
+| `quotamesh check [FOLDER] [--staged] [--code]` | What would leak or not work in a project. See below |
+| `quotamesh run -- npm run dev` | Start a program with the `.env` values QuotaMesh keeps. See below |
 | `quotamesh backup FILE` | Write a recovery file, protected by a passphrase |
 | `quotamesh restore FILE` | Unlock or rebuild your keys from a recovery file (stop QuotaMesh first) |
 | `quotamesh demo [--port 8788]` | Sample projects and made-up keys, deleted when you stop it |
 | `quotamesh key` | The local key for apps that still use `qm/<name>` models |
 
 Set `QUOTAMESH_DATA_DIR` to use another data folder.
+
+### `quotamesh check`
+
+Names `.env` files that are in Git or would get there, keys written in code, missing variables and
+values that will not work. It saves nothing and never shows a value. `--code` adds variables that
+the code reads and no file sets. The exit code is 0 when all is fine, 1 when something would leak
+or not work, and 2 when the folder cannot be read.
+
+To have Git ask it before every commit, run this in the project. It replaces a hook that is
+already there:
+
+```sh
+printf '#!/bin/sh\nexec quotamesh check --staged\n' > .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit
+```
+
+### `quotamesh run`
+
+Starts a program with the values QuotaMesh keeps for the project, so the `.env` file need not be
+there. Of `.env`, `.env.development`, `.env.local` and `.env.development.local` the later one wins.
+`--file .env.production` picks another file and `--folder` another project. Variables your shell
+already has win, unless you add `--override`. The program can read the values.
 
 ## Data and privacy
 

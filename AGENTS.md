@@ -36,6 +36,8 @@ running apps on a Claude subscription, and AI identification of keys.
 - `src/quotamesh/wiring.py`, `envwrite.py`, `autostart.py`: Connect, Undo, Change this key, start with Windows or at login in the Mac app.
 - `src/quotamesh/checkup.py`, `care.py`, `fill.py`, `routes/care.py`: the check-up of a project's files (pure functions, names only), what is remembered of it, and the changes it offers.
 - `src/quotamesh/registry/pages.toml`: where the keys and the credit of a service are, how long credit lasts, and what a service is about to switch off.
+- `src/quotamesh/lists.py`, `routes/lists.py`: the calendar file, the list of accounts and keys without secrets, and the readable export of everything.
+- `src/quotamesh/review.py`, `launch.py`: the commands `quotamesh check` (names only, saves nothing) and `quotamesh run`.
 - `src/quotamesh/routes/library.py`, `routes/dashboard.py`, `routes/session.py`, `security.py`, `ui/`: dashboard API, page shell, local access checks, plain JavaScript.
 - `src/quotamesh/routes/gateway.py`, `routing.py`, `engine/`, `registry/`: the older `/v1/chat/completions` with `qm/<name>`, kept working. `engine/classify.py` also reads refusals for checks and the proxy.
 - `src/quotamesh/desktop.py`, `macos.py`, `windows.py`, `instance.py`, `routes/desktop.py`, `packaging/`: the Mac and Windows apps: server on a thread, native window and dialogs, builds. See [`docs/mac-app.md`](docs/mac-app.md) and [`docs/windows-app.md`](docs/windows-app.md).

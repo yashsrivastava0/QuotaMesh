@@ -15,6 +15,8 @@ When this document and the code differ, the code is right.
 | `vault.py` | Encryption, the master key, codes |
 | `exchange.py`, `sync.py`, `recovery.py` | Saved keys as one package; the shared folder and one-time shares; the recovery file |
 | `checkup.py`, `care.py`, `fill.py`, `routes/care.py` | The check-up of a project's files, and the changes it offers |
+| `lists.py`, `routes/lists.py` | The calendar, the list of accounts and keys, and the export of everything |
+| `review.py`, `launch.py` | `quotamesh check` and `quotamesh run` |
 | `store.py` | SQLite schema (version 8), migrations, attempts and usage totals |
 | `library.py` | Keys, projects, owners, folders, credit, events: what the dashboard shows |
 | `check.py`, `monitor.py` | One check per service, balances, and when to repeat them |
@@ -243,6 +245,9 @@ All on `127.0.0.1`, with the browser session or the local key (`quotamesh key`) 
 | `GET /api/devices/places`, `POST` and `DELETE /api/devices`, `POST /api/devices/sync`, `code`, `name` | Other devices. Starting and the code need the browser session |
 | `GET` and `POST /api/keys/{id}/replace` | Show, then write another key |
 | `PATCH /api/projects/{id}`, `POST /api/projects/owner` | Owner and spending limits |
+| `POST /api/projects/{id}/checkup` | The check-up; with a change, its lines, then the change |
+| `GET /api/calendar`, `GET /api/handover` | End dates as a calendar file; the list of accounts and keys, without values |
+| `POST /api/passwords` | Everything as readable CSV. Browser session and a clear yes only |
 | `GET` and `POST /api/projects/{id}/connect`, `POST /api/projects/{id}/disconnect` | Show, connect, undo |
 | `POST /api/settings`, `POST /api/session/link` | Settings; a one-time link for `quotamesh open` |
 
