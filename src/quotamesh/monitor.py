@@ -19,6 +19,7 @@ from quotamesh.check import run_all
 FILES_EVERY = 10
 FOLDERS_EVERY = 600
 CHECKS_EVERY = 5
+DEVICES_EVERY = 20
 logger = logging.getLogger("quotamesh")
 
 
@@ -112,5 +113,16 @@ async def watch_folders(app) -> None:
         await asyncio.sleep(FILES_EVERY)
 
 
+async def watch_devices(app) -> None:
+    """Exchange with the person's other devices, when a shared folder is set."""
+    while True:
+        try:
+            if await run_in_threadpool(app.state.sync.run):
+                app.state.activity.changed()
+        except Exception as exc:  # noqa: BLE001 - one bad round must not end the exchange
+            logger.warning("Device sync failed: %s", type(exc).__name__)
+        await asyncio.sleep(DEVICES_EVERY)
+
+
 async def run(app) -> None:
-    await asyncio.gather(watch_folders(app), watch_checks(app))
+    await asyncio.gather(watch_folders(app), watch_checks(app), watch_devices(app))

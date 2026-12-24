@@ -28,6 +28,7 @@ from quotamesh.routes.proxy import router as proxy_router
 from quotamesh.routes.session import router as session_router
 from quotamesh.security import api_error, local_host_guard
 from quotamesh.store import Store
+from quotamesh.sync import Sync
 from quotamesh.vault import VaultError
 
 UI = Path(__file__).parent / "ui"
@@ -115,6 +116,7 @@ def create_app(
     app.state.accounting_failed = not store.settle_accounting()
     app.state.activity = ActivityFeed()
     app.state.library = Library(store)
+    app.state.sync = Sync(app.state.library)
     app.state.demo_folder = None  # the only folder `quotamesh demo` may read
     app.state.desktop = None  # the desktop app's native dialogs, when it runs inside one
     app.state.scan = None  # progress of a running folder scan
