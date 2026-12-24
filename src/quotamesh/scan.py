@@ -7,7 +7,9 @@ be printed.
 
 from __future__ import annotations
 
+import csv
 import fnmatch
+import io
 import json
 import os
 import re
@@ -17,6 +19,7 @@ from collections.abc import Iterator
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from quotamesh import formats
 from quotamesh.envfile import MAX_BYTES, MAX_VALUE, EnvFileError, Secret, assignments
@@ -246,6 +249,7 @@ class Found:
     login: Secret | None = None  # the account's password, when the comment holds it
     tags: tuple[str, ...] = ()
     testable: bool = True
+    site: str | None = None  # the website of a login
 
 
 @dataclass(frozen=True)
@@ -618,9 +622,87 @@ def recognise_rows(
     return scan
 
 
+# Column names in the exports of browsers and password managers, without spaces and marks.
+LOGIN_COLUMNS = {
+    "password": ("password", "loginpassword"),
+    "username": ("username", "loginusername", "login", "user", "email"),
+    "site": ("url", "loginuri", "website", "weburl", "address", "urls"),
+    "name": ("name", "title", "account"),
+    "note": ("note", "notes", "extra", "comments"),
+}
+
+
+def read_logins(text: str) -> FileScan | None:
+    """Logins exported as CSV by a browser or a password manager. None when it is something else."""
+    head = text.partition("\n")[0].lower()
+    if head.count(",") < 2 or "password" not in head or "=" in head:
+        return None
+    found = []
+    try:
+        rows = csv.DictReader(io.StringIO(text))
+        names = {re.sub(r"[^a-z]", "", name.lower()): name for name in rows.fieldnames or ()}
+        columns = {
+            field: next((names[name] for name in known if name in names), None)
+            for field, known in LOGIN_COLUMNS.items()
+        }
+        if not columns["password"]:
+            return None
+        for line, row in enumerate(rows, 2):
+            cell = {f: (row.get(c) or "").strip() if c else "" for f, c in columns.items()}
+            value = cell["password"]
+            if not value or len(value) > MAX_VALUE:
+                continue
+            match = recognize("API_KEY", value)
+            if not match or not match.certain:
+                match = Match("password", "password", False)
+            site = website(cell["site"])
+            host = urlsplit(site).hostname.removeprefix("www.") if site else ""
+            name = cell["name"] if "://" not in cell["name"] else ""
+            label = (name or host or cell["username"] or "Login")[:100]
+            user = cell["username"][:200] or None
+            email = user if user and EMAIL.fullmatch(user) else None
+            note = cell["note"][:500] or None
+            found.append(
+                Found(
+                    re.sub(r"\W+", "_", label).strip("_").upper() + "_PASSWORD",
+                    Secret(value),
+                    match,
+                    line,
+                    False,
+                    label,
+                    user,
+                    email=email,
+                    note=note,
+                    site=site,
+                )
+            )
+    except csv.Error:
+        return FileScan(problem="This CSV file could not be read.")
+    return FileScan(found, problem=None if found else "No password was found in this CSV file.")
+
+
+def website(text: str | None) -> str | None:
+    """The address of a site without its path: the same for every page of it."""
+    text = (text or "").strip()
+    if not text or any(ch.isspace() for ch in text):
+        return None
+    try:
+        url = urlsplit(text if "://" in text else "https://" + text)
+        if url.scheme not in ("http", "https") or "." not in (url.hostname or ""):
+            return None
+        port = f":{url.port}" if url.port else ""
+    except ValueError:
+        return None
+    return f"{url.scheme}://{url.hostname}{port}"[:300]
+
+
 def read_pasted(text: str) -> FileScan:
-    """Recognise a pasted key, ``NAME=value`` line, or whole file."""
-    text = text.strip()
+    """Recognise a pasted key, ``NAME=value`` line, exported logins, or whole file."""
+    text = text.strip().removeprefix("\ufeff")
+    if logins := read_logins(text):
+        return logins
+    if len(text) > MAX_BYTES:
+        return FileScan(problem="That is too long. Add the project's folder instead.")
     if re.match(r"\{\s*\"", text):
         account = _service_account(text)
         return account if account.found else recognise_rows(list(formats.tree(text)))

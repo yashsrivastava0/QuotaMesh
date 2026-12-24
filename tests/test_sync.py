@@ -155,6 +155,45 @@ def test_the_latest_change_wins_and_new_keys_flow_both_ways(cloud, windows, mac)
     assert {f.name: f.stat().st_mtime_ns for f in (cloud / FOLDER).iterdir()} == before
 
 
+def test_a_changed_password_replaces_the_old_one_everywhere(cloud, windows, mac):
+    login = windows.library.add_secret(
+        name="Shop", value="old-pass-1", username="me", note=None, owner=None, site="shop.example"
+    )
+    pair(cloud, windows, mac)
+    assert [k["site"] for k in mac.library.all_keys()] == ["https://shop.example"]
+    windows.library.update_key(login, {"value": "new-pass-2"})
+    windows.sync.run()
+    mac.sync.run()
+    (key,) = mac.library.all_keys()
+    assert mac.library.reveal(key["id"]) == "new-pass-2"
+    windows.sync.run()
+    assert len(windows.library.all_keys()) == 1
+    # A device that has not noticed yet does not bring the old password back.
+    mac.library.update_key(key["id"], {"value": "newest-pass-3"})
+    windows.sync.store.set_setting("sync_written", None)
+    windows.sync.run()
+    mac.sync.seen.clear()
+    mac.sync.run()
+    assert [mac.library.reveal(k["id"]) for k in mac.library.all_keys()] == ["newest-pass-3"]
+    windows.sync.run()
+    assert [windows.library.reveal(k["id"]) for k in windows.library.all_keys()] == [
+        "newest-pass-3"
+    ]
+
+
+def test_a_value_that_a_project_still_uses_is_never_replaced_from_outside(cloud, windows, mac):
+    windows.library.add_pasted(read_pasted(f"STRIPE_SECRET_KEY={STRIPE}"))
+    pair(cloud, windows, mac)
+    mac.project("shop", f"STRIPE_SECRET_KEY={STRIPE}\n")
+    (key,) = windows.library.all_keys()
+    other = fake("sk" + "_live_", 30, "ZYXWVUTSRQPONMLKJIHGFEDCBA9876543210")
+    windows.library.update_key(key["id"], {"value": other})
+    windows.sync.run()
+    mac.sync.run()
+    values = {mac.library.reveal(k["id"]): k for k in mac.library.all_keys()}
+    assert set(values) == {STRIPE, other} and values[STRIPE]["places"]
+
+
 def test_the_same_key_found_on_both_devices_stays_one(cloud, windows, mac):
     windows.project("shop", ENV)
     mac.project("shop", f"ANTHROPIC_API_KEY={CLAUDE}\n")

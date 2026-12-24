@@ -38,13 +38,15 @@ def utc_now() -> str:
     return datetime.now(UTC).isoformat()
 
 
-def identity(kind: str, service: str, username: str | None, value: str) -> str:
+def identity(
+    kind: str, service: str, username: str | None, value: str, site: str | None = None
+) -> str:
     """What makes a saved entry the same one again.
 
     That is its value, except that two logins may share a password, and two services an ID.
     """
-    if kind == "password" and username:
-        return f"password\0{username.lower()}\0{value}"
+    if kind == "password" and (username or site):
+        return "\0".join(["password", (username or "").lower(), value, *([site] if site else [])])
     return f"id\0{service}\0{value}" if kind == "id" else value
 
 
@@ -475,6 +477,7 @@ class Store:
                 "tags TEXT NOT NULL DEFAULT '[]'",
                 "variable TEXT",  # the name it was found or pasted under
                 "email TEXT",
+                "site TEXT",  # the website of a login
                 "account_json TEXT",  # what the service itself reports
                 "login_id INTEGER",  # the saved password of this account
                 "expires_at TEXT",

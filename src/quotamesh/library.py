@@ -46,6 +46,7 @@ from quotamesh.scan import (
     project_root,
     read_file,
     walk,
+    website,
 )
 from quotamesh.services import CATEGORIES, service, services
 from quotamesh.store import Store, identity, utc_now
@@ -81,6 +82,16 @@ REASONS = {
 # A name worth writing into a .env file; "in code" and a lone "KEY" are not.
 VARIABLE = re.compile(r"(?!(?:API_)?KEY$|ID$)[A-Za-z_]\w{1,99}")
 BLOCKED = frozenset(["region_blocked", "switched_off"])
+
+
+# Changes worth a notification, and how it says them.
+NEWS = {
+    "rejected": "was rejected by the service",
+    "empty": "has no credit",
+    "blocked": "is blocked",
+    "ending": "expires within a week",
+    "expired": "has expired",
+}
 
 
 class LibraryError(ValueError):
@@ -485,7 +496,8 @@ class Library:
         self, conn, found: Found, owner: str | None, *, source: str
     ) -> tuple[int | None, bool]:
         value, match, vault = found.value.reveal(), found.match, self.store.vault
-        digest = vault.digest(identity(match.kind, match.service, found.username, value))
+        same = identity(match.kind, match.service, found.username, value, found.site)
+        digest = vault.digest(same)
         plain = vault.digest(value)
         row = self._same_entry(conn, found, digest, plain)
         if row and row["deleted_at"]:
@@ -533,6 +545,7 @@ class Library:
             "owner": owner,
             "username": found.username,
             "email": found.email,
+            "site": found.site,
             "note": found.note,
             "tags": json.dumps(clean_tags(list(found.tags))),
             "expires_at": ends,
@@ -852,12 +865,26 @@ class Library:
             for found in (*scan.found, *scan.ids):
                 identifier, new = self._save_found(conn, found, clean(owner, 40), source="paste")
                 (added if new else existing).append(identifier)
-                if new:
-                    self._event(conn, "added", identifier)
+        self.announce(added)
         return {"added": added, "existing": existing}
 
+    def announce(self, added: list[int]) -> None:
+        """One line per new key, or a single one for many."""
+        if len(added) > 5:
+            self.event("imported", detail=f"{len(added)} entries added")
+        else:
+            for identifier in added:
+                self.event("added", identifier)
+
     def add_secret(
-        self, *, name: str, value: str, username: str | None, note: str | None, owner: str | None
+        self,
+        *,
+        name: str,
+        value: str,
+        username: str | None,
+        note: str | None,
+        owner: str | None,
+        site: str | None = None,
     ) -> int:
         """Save something typed in by hand, such as a website password or a team ID."""
         label = clean(name)
@@ -868,7 +895,8 @@ class Library:
             known = identify(re.sub(r"\W+", "_", label), value)
             match = known or Match("password", "password", False)
         tags = tuple(tags_for("", value, match))
-        found = Found(label, Secret(value), match, 1, False, label, clean(username, 200), tags=tags)
+        user, place = clean(username, 200), website(site)
+        found = Found(label, Secret(value), match, 1, False, label, user, tags=tags, site=place)
         if found.username and EMAIL.fullmatch(found.username):
             found = replace(found, email=found.username)
         with self.store.connection() as conn:
@@ -904,6 +932,10 @@ class Library:
             values["username"] = clean(changes["username"], 200)
         if "email" in changes:
             values["email"] = clean(changes["email"], 200)
+        if "site" in changes:
+            values["site"] = website(changes["site"])
+            if changes["site"] and not values["site"]:
+                raise LibraryError("Enter the website's address, such as example.com.")
         if "tags" in changes:
             values["tags"] = json.dumps(clean_tags(changes["tags"] or []))
         if "expires" in changes:
@@ -954,13 +986,14 @@ class Library:
                 "UPDATE credentials SET " + ",".join(k + "=?" for k in values) + " WHERE id=?",
                 [*values.values(), identifier],
             )
-            if {"username", "service"} & changes.keys():
+            if {"username", "service", "site"} & changes.keys():
                 self._refresh_identity(conn, identifier)
 
     def _refresh_identity(self, conn, identifier: int) -> None:
         """A login is its user name and password together, and an ID belongs to its service."""
         row = conn.execute("SELECT * FROM credentials WHERE id=?", (identifier,)).fetchone()
-        same = identity(row["kind"], row["provider_id"], row["username"], self.reveal(identifier))
+        value = self.reveal(identifier)
+        same = identity(row["kind"], row["provider_id"], row["username"], value, row["site"])
         digest = self.store.vault.digest(same)
         if conn.execute(
             "SELECT 1 FROM credentials WHERE digest=? AND id!=? AND deleted_at IS NULL",
@@ -979,7 +1012,7 @@ class Library:
             ).fetchone():
                 raise LibraryError("Change it in the project's file. QuotaMesh notices by itself.")
             plain = self.store.vault.digest(value)
-            same = identity(key["kind"], key["provider_id"], key["username"], value)
+            same = identity(key["kind"], key["provider_id"], key["username"], value, key["site"])
             digest = self.store.vault.digest(same)
             if conn.execute(
                 "SELECT 1 FROM credentials WHERE digest=? AND id!=? AND deleted_at IS NULL",
@@ -1284,6 +1317,42 @@ class Library:
                 )
             ]
 
+    def note_endings(self, now: datetime | None = None) -> None:
+        """Say once that a key in use ends within a week, and once that it has ended."""
+        now = now or datetime.now(UTC)
+        with self.store.connection() as conn:
+            for row in conn.execute(
+                "SELECT id,expires_at FROM credentials c WHERE deleted_at IS NULL AND enabled=1 "
+                "AND expires_at IS NOT NULL AND EXISTS(SELECT 1 FROM sightings s "
+                "WHERE s.credential_id=c.id AND s.gone_at IS NULL AND s.commented=0)"
+            ).fetchall():
+                ends = datetime.fromisoformat(row["expires_at"])
+                if ends > now + timedelta(days=7):
+                    continue
+                kind = "expired" if ends <= now else "ending"
+                if not conn.execute(
+                    "SELECT 1 FROM events WHERE kind=? AND credential_id=? AND detail=?",
+                    (kind, row["id"], row["expires_at"]),
+                ).fetchone():
+                    self._event(conn, kind, row["id"], detail=row["expires_at"])
+
+    def news(self, after: int | None) -> tuple[int, str | None]:
+        """What a person should hear about since event ``after``, as one short text."""
+        with self.store.connection() as conn:
+            last = conn.execute("SELECT coalesce(max(id),0) FROM events").fetchone()[0]
+            rows = conn.execute(
+                "SELECT e.kind,c.label FROM events e JOIN credentials c ON c.id=e.credential_id "
+                f"WHERE e.id>? AND e.id<=? AND e.kind IN ({','.join('?' * len(NEWS))}) "
+                "AND c.deleted_at IS NULL ORDER BY e.id",
+                (last if after is None else after, last, *NEWS),
+            ).fetchall()
+        kinds = {row["label"]: row["kind"] for row in rows}
+        if len(kinds) == 1:
+            label, kind = next(iter(kinds.items()))
+            return last, f"{label} {NEWS[kind]}."
+        names = ", ".join(list(kinds)[:3]) + (" and more" if len(kinds) > 3 else "")
+        return last, f"{len(kinds)} keys need attention: {names}." if kinds else None
+
     # --- Views --------------------------------------------------------------------------------
 
     def all_keys(self, now: datetime | None = None) -> list[dict[str, Any]]:
@@ -1412,6 +1481,7 @@ class Library:
             "owner": row["owner"],
             "username": row["username"],
             "email": row["email"],
+            "site": row["site"],
             "account": json.loads(row["account_json"]) if row["account_json"] else None,
             "tags": json.loads(row["tags"]),
             "note": row["note"],

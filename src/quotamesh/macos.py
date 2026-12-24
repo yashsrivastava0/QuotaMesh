@@ -13,6 +13,7 @@ from pathlib import Path
 
 import AppKit
 import Foundation
+import objc
 import WebKit
 from PyObjCTools import AppHelper
 
@@ -85,6 +86,23 @@ class MacShell:
             board.setString_forType_("", CONCEALED)
 
         self.app.on_main(write)
+
+    def notify(self, text: str) -> None:
+        def show():
+            # The newer notification service needs a signed app, so use the older one if present.
+            try:
+                center = objc.lookUpClass(
+                    "NSUserNotificationCenter"
+                ).defaultUserNotificationCenter()
+                note = objc.lookUpClass("NSUserNotification").alloc().init()
+            except objc.nosuchclass_error:
+                return
+            if center is not None:
+                note.setTitle_("QuotaMesh")
+                note.setInformativeText_(text)
+                center.deliverNotification_(note)
+
+        self.app.later(show)
 
     def restore(self) -> None:
         self.app.later(self.app.restore)

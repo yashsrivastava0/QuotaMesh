@@ -20,6 +20,7 @@ FILES_EVERY = 10
 FOLDERS_EVERY = 600
 CHECKS_EVERY = 5
 DEVICES_EVERY = 10
+NEWS_EVERY = 10
 logger = logging.getLogger("quotamesh")
 
 
@@ -124,5 +125,20 @@ async def watch_devices(app) -> None:
         await asyncio.sleep(DEVICES_EVERY)
 
 
+async def watch_news(app) -> None:
+    """Notice end dates, and let the desktop app say when a key needs its owner."""
+    library, last = app.state.library, None
+    while True:
+        try:
+            await run_in_threadpool(library.note_endings)
+            last, text = await run_in_threadpool(library.news, last)
+            shell = app.state.desktop
+            if text and shell and library.store.setting("notify", "1") == "1":
+                await run_in_threadpool(shell.notify, text)
+        except Exception as exc:  # noqa: BLE001 - one bad round must not end the news
+            logger.warning("Notification failed: %s", type(exc).__name__)
+        await asyncio.sleep(NEWS_EVERY)
+
+
 async def run(app) -> None:
-    await asyncio.gather(watch_folders(app), watch_checks(app), watch_devices(app))
+    await asyncio.gather(watch_folders(app), watch_checks(app), watch_devices(app), watch_news(app))

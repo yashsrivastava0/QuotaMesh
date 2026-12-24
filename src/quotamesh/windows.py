@@ -165,6 +165,13 @@ class WindowsShell:
 
         self.app.on_main(write)
 
+    def notify(self, text: str) -> None:
+        def show():
+            if self.app.tray is not None:
+                self.app.tray.ShowBalloonTip(8000, "QuotaMesh", text, Forms.ToolTipIcon.Info)
+
+        self.app.later(show)
+
     def restore(self) -> None:
         self.app.later(self.app.restore)
 
@@ -537,6 +544,7 @@ class WindowsApp(DesktopApp):
         tray.Icon = Drawing.Icon(str(PARTS / "QuotaMesh.ico"), small)
         tray.Text, tray.ContextMenuStrip, tray.Visible = NAME, menu, True
         tray.MouseClick += self.tray_clicked
+        tray.BalloonTipClicked += lambda sender, event: self.show()
         return tray
 
     def tray_clicked(self, sender, event) -> None:

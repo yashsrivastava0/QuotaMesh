@@ -144,7 +144,8 @@
   function checks() {
     return h('section', {class: 'card'}, h('h2', null, 'Checking keys'),
       option('checks_enabled', 'Check keys automatically', 'New keys at once, empty ones every 30 minutes, the rest about once a day. Each key is sent only to its own service.'),
-      option('paid_checks', 'Test credit on Claude and OpenAI', 'These two show an empty balance only when asked to write something. QuotaMesh asks for one token when it finds a key, when it retries an empty one and when you press Check. That costs a tiny fraction of a cent.'));
+      option('paid_checks', 'Test credit on Claude and OpenAI', 'These two show an empty balance only when asked to write something. QuotaMesh asks for one token when it finds a key, when it retries an empty one and when you press Check. That costs a tiny fraction of a cent.'),
+      QM.state.desktop && option('notify', 'Tell me when a key needs me', 'A short message on the screen when a key runs out of credit, is rejected or is about to expire.'));
   }
 
   // How the desktop app starts when the person signs in to the computer.

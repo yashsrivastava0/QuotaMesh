@@ -312,6 +312,5 @@ def open_share(library: Library, text: str, code: str, owner: str | None = None)
         for entry in package.get("keys", []):
             entry["owner"] = owner
     merged, _ = join(library, package, "share")
-    for identifier in merged.added:
-        library.event("added", identifier)
+    library.announce(merged.added)
     return {"added": merged.added, "existing": [None] * (merged.total - len(merged.added))}

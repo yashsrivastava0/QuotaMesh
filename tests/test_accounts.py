@@ -228,6 +228,70 @@ def test_saved_keys_become_env_lines_that_read_back(library, shop):
     }
 
 
+CHROME = """name,url,username,password,note
+github.com,https://github.com/session,octo@example.com,Tr0ub4dor&3,
+Shop admin,https://shop.example.com/admin?x=1,admin,"with, comma",second floor
+blog.example.com,https://blog.example.com/,octo@example.com,Tr0ub4dor&3,
+empty,https://empty.example.com/,me,,
+"""
+
+
+def test_passwords_exported_from_a_browser_are_added_by_website(library):
+    result = library.add_pasted(read_pasted(CHROME), "Mine")
+    assert len(result["added"]) == 3 and not result["existing"]
+    keys = {key["label"]: key for key in library.all_keys()}
+    assert set(keys) == {"github.com", "Shop admin", "blog.example.com"}
+    github, shop = keys["github.com"], keys["Shop admin"]
+    assert (github["email"], github["site"]) == ("octo@example.com", "https://github.com")
+    assert (shop["username"], shop["note"]) == ("admin", "second floor")
+    assert library.reveal(shop["id"]) == "with, comma"
+    # The same email and password on two websites are two logins, and that is worth a warning.
+    assert github["reused"] == 1 and keys["blog.example.com"]["reused"] == 1
+    assert library.add_pasted(read_pasted(CHROME))["added"] == []
+    with pytest.raises(LibraryError, match="website's address"):
+        library.update_key(shop["id"], {"site": "javascript:alert(1)"})
+
+
+@pytest.mark.parametrize(
+    "head,row",
+    [
+        ('"url","username","password","httpRealm"', '"https://a.example.com","me","pw-12345",""'),
+        ("Title,Url,Username,Password,OTPAuth", "Acme,https://a.example.com,me,pw-12345,"),
+        (
+            "folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password",
+            ",,login,Acme,,,0,https://a.example.com,me,pw-12345",
+        ),
+        ("url,username,password,totp,extra,name", "https://a.example.com,me,pw-12345,,,Acme"),
+    ],
+)
+def test_exports_of_other_password_managers_are_read(head, row):
+    found = read_pasted(f"\ufeff{head}\r\n{row}\r\n").found[0]
+    assert (found.username, found.value.reveal()) == ("me", "pw-12345")
+    assert found.site == "https://a.example.com" and found.label in {"Acme", "a.example.com"}
+
+
+def test_many_new_entries_are_one_line_of_news(library):
+    rows = "".join(f"s{n},https://s{n}.example.com,me,password-{n}\n" for n in range(9))
+    library.add_pasted(read_pasted("name,url,username,password\n" + rows))
+    assert [e["detail"] for e in library.events()] == ["9 entries added"]
+
+
+def test_an_end_date_is_announced_once(library, shop):
+    scan(library, shop.parent)
+    now = datetime.now(UTC)
+    library.update_key(
+        only(library, "anthropic")["id"], {"expires": f"{now + timedelta(3):%Y-%m-%d}"}
+    )
+    last, _ = library.news(None)
+    for _ in range(2):
+        library.note_endings()
+    last, text = library.news(last)
+    assert text == "Claude expires within a week." and library.news(last)[1] is None
+    library.note_endings(now + timedelta(days=10))
+    library.event("empty", only(library, "stripe")["id"])
+    assert library.news(last)[1] == "2 keys need attention: Claude, Stripe."
+
+
 # --- Code and Git ----------------------------------------------------------------------------------
 
 
@@ -312,7 +376,7 @@ def test_env_files_are_kept_encrypted_with_their_versions(library, shop):
         library.scan_file(str(shop / ".env"))
     versions = library.file_versions(files(library)[".env"]["id"])
     assert len(versions) == 10 and versions[0]["current"] and not versions[1]["current"]
-    assert library.kept_file(versions[1]["id"])["content"].endswith("N=10\n")
+    assert library.kept_file(versions[1]["id"])["content"].splitlines()[-1] == "N=10"
 
 
 def test_a_missing_env_file_is_put_back_and_never_overwritten(library, shop):

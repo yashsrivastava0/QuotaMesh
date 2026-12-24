@@ -127,7 +127,7 @@ def test_v4_migration_preserves_spend_and_rolls_back_conflicts(tmp_path):
 
 ADDED_IN_V7 = {
     "credentials": (
-        "uid tags variable email account_json login_id expires_at expires_source testable edited_at"
+        "uid tags variable email site account_json login_id expires_at expires_source testable edited_at"
     ),
     "project_profiles": "remote git_email",
     "sightings": "tracked",

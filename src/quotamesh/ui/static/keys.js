@@ -30,7 +30,7 @@
       dialog.close();
       if (result.added.length === 1) QM.openKey(result.added[0]);
     }},
-    QM.field('Paste a key, a line, a whole .env file or a share', paste, 'QuotaMesh works out which service each key belongs to.'),
+    QM.field('Paste a key, a line, a whole .env file or a share', paste, 'QuotaMesh works out which service each key belongs to. Passwords exported from a browser, 1Password or Bitwarden as CSV work too.'),
     h('div', {class: 'actions'}, h('label', {class: 'button', for: 'env-file'}, 'Choose a file…'), file),
     shared,
     h('div', {class: 'field'}, h('span', null, 'Who pays'), QM.ownerSelect(null, value => { owner = value; })),
@@ -39,6 +39,7 @@
 
     let passwordOwner = null, passwordTags = [];
     const input = (name, props) => h('input', {name, type: 'text', autocomplete: 'off', ...props});
+    const secret = input('value', {type: 'password', required: true, autocomplete: 'new-password'});
     const passwordForm = h('form', {class: 'stack', hidden: true, onsubmit: async event => {
       event.preventDefault();
       const values = Object.fromEntries(new FormData(event.target));
@@ -47,7 +48,8 @@
     }},
     QM.field('Name', input('name', {required: true, maxlength: 100, placeholder: 'Hosting login'})),
     QM.field('Email or user name', input('username', {maxlength: 200})),
-    QM.field('Password, secret or ID', input('value', {type: 'password', required: true, autocomplete: 'new-password'})),
+    QM.field('Password, secret or ID', h('span', {class: 'inline'}, secret, button('Make one', () => { secret.type = 'text'; secret.value = QM.random(); }))),
+    QM.field('Website', input('site', {maxlength: 300, placeholder: 'example.com'})),
     QM.field('Note', h('textarea', {name: 'note', rows: 2, maxlength: 500})),
     h('div', {class: 'field'}, h('span', null, 'Who pays'), QM.ownerSelect(null, value => { passwordOwner = value; })),
     h('div', {class: 'field'}, h('span', null, 'Tags'), QM.tagPicker([], value => { passwordTags = value; })),
@@ -166,6 +168,8 @@
       said && h('p', null, h('strong', null, said), h('span', {class: 'muted'}, `, says ${key.service_name}`)),
       text('Email', 'email', {maxlength: 200, type: 'email', placeholder: key.account?.email || 'name@example.com'}),
       (isLogin || key.username) && text('User name or ID', 'username', {maxlength: 200}),
+      key.kind === 'password' && text('Website', 'site', {maxlength: 300, placeholder: 'example.com'}),
+      key.site && h('p', null, h('a', {href: key.site, target: '_blank', rel: 'noreferrer'}, `Open ${key.site.replace(/^https?:\/\//, '')}`)),
       !isLogin && (key.login
         ? h('p', null, 'Password saved as ', h('button', {type: 'button', class: 'link', onclick: () => { open.id = key.login.id; open.revealed = null; drawKey(); }}, key.login.label), '.')
         : h('form', {class: 'inline', onsubmit: event => { event.preventDefault(); if (password.value) { password.blur(); save({password: password.value}); } }},
@@ -227,7 +231,7 @@
     if (filter.kind && key.kind !== filter.kind) return false;
     if (filter.tag && !key.tags.includes(filter.tag)) return false;
     if (!filter.text) return true;
-    const text = [key.label, key.service_name, key.kind_name, key.owner, key.username, key.email, key.account?.email, key.account?.name, key.note, key.hint, ...key.tags,
+    const text = [key.label, key.service_name, key.kind_name, key.owner, key.username, key.email, key.site, key.account?.email, key.account?.name, key.note, key.hint, ...key.tags,
       ...key.places.flatMap(place => [place.project, place.file, place.name]),
       ...key.elsewhere.flatMap(place => [place.project, place.device, place.name])].join(' ').toLowerCase();
     return filter.text.toLowerCase().split(/\s+/).every(word => text.includes(word));

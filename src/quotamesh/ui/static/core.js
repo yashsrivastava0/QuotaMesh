@@ -130,6 +130,17 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
     return left === 1 ? 'Expires today' : `Expires in ${left} days`;
   };
 
+  // A random secret without letters that look alike.
+  QM.random = (length = 40) => {
+    const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
+    const most = 256 - (256 % letters.length);
+    let text = '';
+    while (text.length < length) {
+      for (const byte of crypto.getRandomValues(new Uint8Array(length))) if (byte < most && text.length < length) text += letters[byte % letters.length];
+    }
+    return text;
+  };
+
   // --- Redrawing -------------------------------------------------------------------------------
 
   // True while someone is typing or choosing here; a redraw would take it from under them.

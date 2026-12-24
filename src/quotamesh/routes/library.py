@@ -19,7 +19,6 @@ from starlette.concurrency import run_in_threadpool
 
 from quotamesh import autostart, monitor, wiring
 from quotamesh.check import run_all, run_check
-from quotamesh.envfile import MAX_BYTES
 from quotamesh.library import LibraryError
 from quotamesh.recovery import export
 from quotamesh.scan import SKIPPED, read_pasted
@@ -97,6 +96,7 @@ def snapshot(app) -> dict:
             "checks_enabled": library.checks_on(),
             "paid_checks": store.setting("paid_checks", "1") == "1",
             "scan_code": store.setting("scan_code", "1") == "1",
+            "notify": store.setting("notify", "1") == "1",
             # None until the person answered, so Home can ask once.
             "tool_files": {"1": True, "0": False}.get(store.setting("tool_files") or ""),
             "autostart": autostart.enabled() if autostart.supported() and not demo else None,
@@ -231,6 +231,7 @@ class Typed(Body):
     name: str = Field(min_length=1, max_length=200)
     value: str = Field(min_length=1, max_length=20_000)
     username: str | None = Field(None, max_length=400)
+    site: str | None = Field(None, max_length=2000)
     note: str | None = Field(None, max_length=1000)
     owner: str | None = Field(None, max_length=100)
     tags: Tags = []
@@ -240,6 +241,7 @@ class KeyChanges(Body):
     label: str | None = Field(None, max_length=200)
     owner: str | None = Field(None, max_length=100)
     email: str | None = Field(None, max_length=400)
+    site: str | None = Field(None, max_length=2000)
     password: str | None = Field(None, max_length=20_000)
     value: str | None = Field(None, max_length=20_000)
     tags: Tags | None = None
@@ -276,8 +278,6 @@ def paste_keys(request: Request, body: Pasted):
         if not body.code:
             raise LibraryError("This is a share from QuotaMesh. Enter its code as well.")
         result = open_share(library, body.text, body.code, body.owner)
-    elif len(body.text) > MAX_BYTES:
-        raise LibraryError("That is too long. Add the project's folder instead.")
     else:
         result = library.add_pasted(read_pasted(body.text), body.owner)
     if body.tags and result["added"]:
@@ -378,6 +378,7 @@ class Preferences(Body):
     checks_enabled: bool | None = None
     paid_checks: bool | None = None
     scan_code: bool | None = None
+    notify: bool | None = None
     tool_files: bool | None = None
     autostart: bool | None = None
 

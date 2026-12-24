@@ -51,6 +51,9 @@ class Shell(Protocol):
 
     def copy(self, text: str) -> None: ...
 
+    def notify(self, text: str) -> None:
+        """Say something in the corner of the screen, without asking for an answer."""
+
     def restore(self) -> None:
         """Start asking for a recovery file, and return at once: QuotaMesh stops to use it."""
 

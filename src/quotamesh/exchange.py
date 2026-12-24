@@ -15,7 +15,7 @@ from typing import Any
 from quotamesh.envfile import MAX_BYTES, MAX_VALUE, Secret
 from quotamesh.library import Library, clean, clean_tags, end_date
 from quotamesh.recognize import Match
-from quotamesh.scan import Found
+from quotamesh.scan import Found, website
 from quotamesh.services import service
 from quotamesh.store import identity, utc_now
 
@@ -25,6 +25,7 @@ CHOSEN = (
     "owner",
     "username",
     "email",
+    "site",
     "note",
     "plan_type",
     "starting_credit_usd",
@@ -171,22 +172,55 @@ def _plain(key: dict[str, Any]) -> dict[str, Any] | None:
     except ValueError:
         row["expires_at"], account = None, None
     row["account_json"] = row["account_json"] if isinstance(account, dict) else None
+    row["site"] = website(row["site"])  # it becomes a link
     tags = key.get("tags")
     row["tags"] = clean_tags([t for t in tags if isinstance(t, str)]) if tags else []
-    return row | {"value": value, "login": _text(key.get("login"))}
+    held = bool(_rows(key.get("places")))  # a project on that device still uses this value
+    return row | {"value": value, "login": _text(key.get("login")), "held": held}
 
 
 PLANS = frozenset(["FREE", "PAID", "UNKNOWN", "TRIAL_CREDIT"])
 
 
+SAME = ("kind", "provider_id", "username", "site")  # what identity() looks at besides the value
+
+
+def _same_uid(conn: sqlite3.Connection, uid: str | None) -> dict[str, Any] | None:
+    row = conn.execute(
+        "SELECT * FROM credentials WHERE uid=? AND deleted_at IS NULL", (uid or "-",)
+    ).fetchone()
+    return dict(row) if row else None
+
+
+def _in_use(conn: sqlite3.Connection, identifier: int):
+    return conn.execute(
+        "SELECT 1 FROM sightings WHERE credential_id=? AND gone_at IS NULL", (identifier,)
+    ).fetchone()
+
+
+def _update(conn: sqlite3.Connection, identifier: int, values: dict[str, Any]) -> None:
+    conn.execute(
+        "UPDATE credentials SET " + ",".join(k + "=?" for k in values) + " WHERE id=?",
+        [*values.values(), identifier],
+    )
+
+
 def _join_key(library: Library, conn: sqlite3.Connection, key: dict, source: str, merged: Merged):
     """Add one key or bring it up to date. Returns its id here, or None when it stays removed."""
     vault = library.store.vault
-    same = identity(key["kind"], key["provider_id"], key["username"], key["value"])
+    same = identity(key["kind"], key["provider_id"], key["username"], key["value"], key["site"])
     mine = library._saved(conn, vault.digest(same))
     gone = mine["deleted_at"] if mine and source == "device" else None
     if gone and (key["created_at"] or "") <= gone:
         return None  # removed here; the other device has not noticed yet
+    known = mine is None and source == "device" and _same_uid(conn, key["uid"])
+    if known and _in_use(conn, known["id"]) is None:
+        if (key["edited_at"] or "") > (known["edited_at"] or ""):
+            # Its value was changed there, so it is replaced here as well.
+            values = library._new_value({**known, **{n: key[n] for n in SAME}}, key["value"])
+            _update(conn, known["id"], values)
+        elif not key["held"]:
+            return known["id"]  # changed here; the other device still has the old value
     match = Match(key["provider_id"], key["kind"], False)
     found = Found(
         key["variable"] or "in code",
@@ -197,6 +231,7 @@ def _join_key(library: Library, conn: sqlite3.Connection, key: dict, source: str
         key["label"],
         key["username"],
         email=key["email"],
+        site=key["site"],
         note=key["note"],
         tags=tuple(key["tags"]),
         testable=key["testable"],
@@ -221,14 +256,11 @@ def _join_key(library: Library, conn: sqlite3.Connection, key: dict, source: str
         values["base_url"] = key["base_url"]
     if key["account_json"] and not row["account_json"]:
         values["account_json"] = key["account_json"]
-    if key["uid"] and (new or key["uid"] < row["uid"]):
+    if key["uid"] and (new or key["uid"] < row["uid"]) and not _same_uid(conn, key["uid"]):
         values["uid"] = key["uid"]  # both devices settle on the same one
     values = {k: v for k, v in values.items() if v != row[k]}
     if values:
-        conn.execute(
-            "UPDATE credentials SET " + ",".join(k + "=?" for k in values) + " WHERE id=?",
-            [*values.values(), identifier],
-        )
+        _update(conn, identifier, values)
     if new:
         merged.added.append(identifier)
     elif values:
