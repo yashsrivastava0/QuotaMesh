@@ -420,14 +420,18 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
       .sort((a, b) => a.rank - b.rank);
     const ending = state.keys.filter(key => QM.ending(key) && used(key)).sort(QM.byEnd);
     const unknown = state.keys.filter(key => key.service === 'unknown');
+    // First what strangers can use or what is broken now, then what ends, costs or can wait.
     return QM.solid([
-      state.folders.filter(folder => !folder.exists || folder.problem).map(folder => ({kind: 'folder', folder})),
-      broken,
-      ending.length > 0 && {kind: 'ending', keys: ending},
-      state.sync.problem && {kind: 'sync'},
-      unknown.length > 0 && {kind: 'unknown', keys: unknown},
-    ]);
+      state.folders.filter(folder => !folder.exists || folder.problem).map(folder => ({kind: 'folder', folder, weight: 0})),
+      broken.map(item => ({...item, weight: item.rank < 0 ? 2 : 3})),
+      ending.length > 0 && {kind: 'ending', keys: ending, weight: 5},
+      state.sync.problem && {kind: 'sync', weight: 5},
+      unknown.length > 0 && {kind: 'unknown', keys: unknown, weight: 6},
+      QM.careIssues(state),
+    ]).sort((a, b) => a.weight - b.weight);
   };
+  // What can wait never shows as a number in the menu.
+  QM.urgent = state => QM.attention(state).filter(item => item.weight < 7).length;
 
   // Habits that make a leak likely. Nothing is broken, so these never show as a number in the menu.
   QM.RISKS = {

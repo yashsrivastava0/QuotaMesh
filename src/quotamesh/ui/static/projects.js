@@ -98,6 +98,17 @@
       h('span', {class: 'muted'}, [project.owner, QM.count(project.keys.length, 'key')].filter(Boolean).join(' · ')));
   }
 
+  // What a look at the files found, as a number that says whether opening it is worth it.
+  const troubles = project => {
+    const {lost = [], odd = [], missing = [], open = [], baked = [], mixed = [], overridden = []} = project.checkup || {};
+    return lost.length + odd.length + missing.filter(gap => gap.needed.length && (gap.exists || project.checkup.files.length)).length
+      + [open, baked, mixed, overridden].filter(rows => rows.length).length;
+  };
+  const checkupButton = project => {
+    const found = troubles(project);
+    return button(found ? `Check-up (${found})` : 'Check-up', event => QM.checkup(project, event.currentTarget), '', {'aria-label': `Check-up of ${project.name}${found ? `: ${found} to look at` : ''}`});
+  };
+
   function card(project) {
     const change = owner => QM.act(null, () => QM.api(`/api/projects/${project.id}`, {owner}, 'PATCH'), 'Saved');
     const open = isOpen(project), id = `project-${project.id}`;
@@ -109,6 +120,7 @@
         open ? h('div', {class: 'actions'}, QM.ownerSelect(project.owner, change, `Who pays for ${project.name}`),
           project.connected_at && button('Limit', () => QM.limitDialog(project), '', {'aria-label': `Spending limit for ${project.name}`}),
           project.connected_at && button('Undo Connect', event => QM.disconnect(project, event.currentTarget), '', {'aria-label': `Undo Connect for ${project.name}`}),
+          project.exists && !project.computer && checkupButton(project),
           QM.canConnect(project) && button('Connect', event => QM.connect(project, event.currentTarget), 'primary', {'aria-label': `Connect ${project.name}`})) : summary(project)),
       h('div', {id, hidden: !open}, open && contents(project)));
   }
@@ -149,12 +161,19 @@
     const projects = QM.state.projects.filter(project => project.exists || project.connected_at || project.keys.length);
     const deleted = QM.state.projects.filter(project => !projects.includes(project) && missing(project).length && found(project.name, project.path));
     const remote = QM.state.elsewhere.filter(item => item.files.length && found(item.project, item.device, item.remote, ...labels(item.keys)));
+    const waiting = QM.state.waiting.filter(folder => found(folder.name, folder.path));
     const shown = projects.filter(project => found(project.name, project.path, project.owner, project.remote, ...labels([...project.keys.map(entry => entry.id), ...project.ids])));
     count.textContent = shown.length === projects.length ? QM.count(projects.length, 'project') : `${shown.length} of ${QM.count(projects.length, 'project')}`;
-    QM.fill(list, shown.length ? shown.map(card) : !deleted.length && !remote.length && h('div', {class: 'empty'},
+    QM.fill(list, shown.length ? shown.map(card) : !deleted.length && !remote.length && !waiting.length && h('div', {class: 'empty'},
       h('h2', null, projects.length ? 'Nothing matches' : 'No projects yet'),
       !projects.length && h('p', null, 'A project shows up here once one of your folders contains a file with keys.'),
       !projects.length && h('div', {class: 'actions center'}, button('Choose a folder', () => QM.pickFolder(path => QM.addFolders([path])), 'primary'))),
+    waiting.length > 0 && h('h2', {class: 'section'}, 'Folders without a .env file yet'),
+    waiting.length > 0 && h('section', {class: 'card'}, h('ul', {class: 'rows'}, waiting.map(folder => h('li', {class: 'issue'},
+      h('div', {class: 'key-name'}, h('strong', null, folder.name), h('span', {class: 'muted wrap'}, folder.source
+        ? `The same project ${folder.source.device ? `on ${folder.source.device}` : `in ${folder.source.path}`} has ${QM.count(folder.source.files.length, 'file')} to take over.`
+        : `Its example file asks for ${QM.count(folder.missing.reduce((sum, gap) => sum + gap.needed.length + gap.preset.length, 0), 'variable')}.`)),
+      button('Set up', event => QM.checkup(folder, event.currentTarget), 'primary', {'aria-label': `Set up ${folder.name}`}))))),
     remote.length > 0 && h('h2', {class: 'section'}, 'On your other devices'), remote.map(remoteCard),
     deleted.length > 0 && h('h2', {class: 'section'}, 'Deleted from this computer'), deleted.map(project => h('section', {class: 'card project'},
       h('div', {class: 'key-name'}, h('h2', null, project.name), h('span', {class: 'muted small path'}, project.path)), goneFiles(project))));

@@ -291,6 +291,29 @@ progress::-moz-progress-bar { background: var(--accent); }
 .bar > .toast { position: absolute; bottom: calc(100% + 10px); }
 .toast.bad { background: var(--bad-soft); color: var(--bad); border: 1px solid currentcolor; }
 
+/* Check-up and changing a key */
+.notice.good { background: var(--accent-soft); color: var(--accent-strong); }
+.notice a { color: inherit; }
+.notice .button.quiet { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.part { padding-top: 16px; border-top: 1px solid var(--line); }
+.part:first-child { padding-top: 0; border-top: 0; }
+.part > h3 { margin-bottom: 2px; font-size: 1rem; color: var(--text); }
+.part > :not(h3) + * { margin-top: 10px; }
+.ask li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px 0; }
+.ask .key-name { flex: 1 1 190px; }
+.ask select, .ask input { flex: 1 1 210px; width: auto; min-width: 0; }
+.steps { display: grid; gap: 18px; margin: 0; padding-left: 22px; }
+.steps > li::marker { font-weight: 650; color: var(--accent); }
+.steps > li > * + * { margin-top: 10px; }
+.todo { display: grid; gap: 10px; }
+.todo .option { margin-top: 0; }
+.todo .option > span { display: block; }
+.todo input:checked + span { color: var(--muted); text-decoration: line-through; }
+.scroll { margin-top: 12px; overflow-x: auto; }
+.scroll table { border-collapse: collapse; font-size: .87rem; }
+.scroll th, .scroll td { padding: 5px 12px 5px 0; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
+.scroll td.none { color: var(--warn); }
+
 @media (max-width: 860px) {
   body { grid-template-columns: minmax(0, 1fr); align-content: start; }
   .rail { position: static; height: auto; padding: 12px 16px; flex-flow: row wrap; align-items: center; gap: 8px 16px; border-right: 0; border-bottom: 1px solid var(--line); }

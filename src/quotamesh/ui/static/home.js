@@ -128,15 +128,18 @@
     ending: ({keys: [key, ...others], keys}) => (others.length
       ? {title: `${keys.length} keys expire soon`, text: `First ${QM.called(key)}: ${QM.endText(key).toLowerCase()}. Then ${QM.names(others)}.`, main: button('Show', () => QM.showKeys({state: 'ending'}))}
       : {key, title: `${QM.where(key)}${QM.called(key)} ${QM.endText(key).toLowerCase()}`, text: [placeText(key), accountText(key)], main: renew(key, 'Get a new key')}),
+    ...QM.CARE_ROWS,
     unknown: ({keys}) => (keys.length === 1
       ? {title: `${QM.where(keys[0])}${keys[0].label} has no known service`, text: 'Say which service it belongs to, so that it can be checked.', main: button('Name it', () => QM.openKey(keys[0].id))}
       : {title: `${keys.length} keys have no known service`, text: QM.names(keys), main: button('Name them', () => QM.showKeys({text: 'unknown'}))}),
   };
+  // "It is fine as it is": gone until its cause changes.
+  const hideButton = (subject, title) => subject && button('Hide', event => QM.hide(subject, event.currentTarget), 'quiet', {'aria-label': `Hide: ${title}`});
   const issue = item => {
     const {key, title, text, main} = ISSUES[item.kind](item);
     return h('li', {class: 'issue', 'data-id': key && `issue-${key.id}`}, key && tile(key),
       h('div', {class: 'key-name'}, h('strong', null, title), h('span', {class: 'muted wrap'}, text)),
-      h('div', {class: 'actions'}, main, key && button('Details', () => QM.openKey(key.id), 'quiet', {'aria-label': `Details: ${title}`})));
+      h('div', {class: 'actions'}, main, key && button('Details', () => QM.openKey(key.id), 'quiet', {'aria-label': `Details: ${title}`}), hideButton(item.subject, title)));
   };
 
   const EVENTS = {
@@ -156,6 +159,9 @@
     connected: event => [event.project || 'A project', ' connected'],
     disconnected: event => [event.project || 'A project', ' disconnected'],
     replaced: event => [event.label || 'A key', ' written to ', event.project || 'a project'],
+    paid: event => [event.label || 'A key', ' has credit again'],
+    retired: event => [event.label || 'A key', ' is off now, as you wanted'],
+    lost: event => [event.project || 'A project', ': ', event.detail, ' lost some of its lines'],
   };
 
   function dashboard() {
@@ -164,10 +170,12 @@
     const tally = name => secrets.filter(key => key.state === name).length;
     const chip = (name, label, filterBy = name) => tally(name) > 0 && h('button', {type: 'button', class: 'stat ' + name, onclick: () => QM.showKeys({state: filterBy})},
       h('strong', null, String(tally(name))), h('span', null, label));
+    const money = QM.moneyLeft();
     const items = QM.attention(state), unowned = state.projects.filter(project => !project.owner);
     QM.fill(root,
       h('div', {class: 'page-head'}, h('div', null, h('h1', null, 'Home'),
-        h('p', {class: 'muted'}, `${QM.count(secrets.length, 'key')} in ${QM.count(state.projects.length, 'project')}`)),
+        h('p', {class: 'muted'}, `${QM.count(secrets.length, 'key')} in ${QM.count(state.projects.length, 'project')}`),
+        money.total > 0 && h('p', {class: 'muted small'}, `${QM.dollars(money.total)} of credit left at ${QM.count(money.services, 'service')}, as far as known`)),
       button('Add key', QM.addKey, 'primary')),
       h('div', {class: 'stats'}, chip('working', 'working'), chip('no_credit', 'no credit'), chip('limited', 'rate limited'), chip('rejected', 'rejected'), chip('expired', 'expired'), chip('blocked', 'blocked'), chip('unchecked', 'not checked')),
       scanning(),
@@ -202,11 +210,17 @@
     reused: 'One leak opens every account with that password.',
   };
   function safety() {
-    const risks = QM.risks();
+    const leaks = new Set(QM.careIssues(QM.state).filter(item => item.kind === 'leak').map(item => item.key.id)); // these are above
+    const habits = QM.risks().map(risk => ({...risk, keys: risk.keys.filter(key => risk.kind !== 'browser' || !leaks.has(key.id))}))
+      .filter(risk => risk.keys.length).map(({kind, name, keys}) => ({
+        subject: QM.subject(kind, keys.map(key => key.id)), title: `${name}: ${QM.count(keys.length, kind === 'reused' ? 'login' : 'key')}`,
+        text: ADVICE[kind] || QM.RISKS[kind].advice, label: 'Show', run: () => (keys.length === 1 ? QM.openKey(keys[0].id) : QM.showKeys({state: kind})),
+      })).filter(risk => !QM.state.waved_off.includes(risk.subject));
+    const risks = [...QM.projectRisks().map(risk => ({...risk, run: event => QM.checkup(risk.project, event.currentTarget)})), ...habits];
     return risks.length > 0 && h('section', {class: 'card'}, h('h2', null, 'Worth making safer'),
-      h('ul', {class: 'rows'}, risks.map(({kind, name, keys}) => h('li', {class: 'issue'},
-        h('div', {class: 'key-name'}, h('strong', null, `${name}: ${QM.count(keys.length, kind === 'reused' ? 'login' : 'key')}`), h('span', {class: 'muted wrap'}, ADVICE[kind])),
-        button('Show', () => (keys.length === 1 ? QM.openKey(keys[0].id) : QM.showKeys({state: kind})), '', {'aria-label': `Show: ${name}`})))));
+      rows('safety', risks.map(({subject, title, text, label, run}) => h('li', {class: 'issue'},
+        h('div', {class: 'key-name'}, h('strong', null, title), h('span', {class: 'muted wrap'}, text)),
+        h('div', {class: 'actions'}, button(label, run, '', {'aria-label': `${label}: ${title}`}), hideButton(subject, title))))));
   }
 
   function scanning() {

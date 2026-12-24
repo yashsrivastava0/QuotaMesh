@@ -1,15 +1,15 @@
 'use strict';
-// Changing a project's files: connect it, undo that, or write another key. Lines are shown first.
+// Changing a project's files: connect it and undo that. Lines are shown first.
 {
   const {h, button} = QM;
   const list = words => new Intl.ListFormat('en').format(words);
 
-  const changes = plan => plan.changes.map(change => h('div', {class: 'file'}, h('h3', null, change.file),
+  const changes = QM.changes = plan => plan.changes.map(change => h('div', {class: 'file'}, h('h3', null, change.file),
     h('ul', {class: 'lines'}, change.lines.map(line => [
       line.old !== null && h('li', {class: 'old'}, h('span', {class: 'visually-hidden'}, 'Before: '), line.old),
       h('li', {class: 'new'}, h('span', {class: 'visually-hidden'}, 'After: '), line.new)]))));
 
-  const kept = plan => plan.kept.length > 0 && h('details', {open: !plan.changes.length},
+  const kept = QM.kept = plan => plan.kept.length > 0 && h('details', {open: !plan.changes.length},
     h('summary', null, plan.kept.length === 1 ? '1 key stays as it is' : `${plan.kept.length} keys stay as they are`),
     h('ul', {class: 'places'}, plan.kept.map(row => h('li', null, h('strong', null, row.label), h('code', null, `${row.name} in ${row.file}`), h('span', null, row.reason)))));
 
@@ -21,10 +21,10 @@
     return key && entry.places.some(place => open(key, place));
   });
   QM.canConnectKey = key => QM.state.projects.find(project => project.owner && project.exists && key.places.some(place => place.project_id === project.id && open(key, place)));
-  // Files with this key that "Use another key" can write to.
+  // Files with this key that "Change this key" can write to.
   QM.replaceable = key => QM.current(key).some(place => !place.commented && !place.connected && !place.code
     && QM.state.projects.some(project => project.id === place.project_id && project.exists));
-  QM.siblings = key => QM.state.keys.filter(other => other.id !== key.id && other.enabled && other.service === key.service && other.owner === key.owner && !QM.BROKEN.includes(other.state));
+  QM.siblings = key => QM.state.keys.filter(other => other.id !== key.id && other.enabled && other.service === key.service && other.owner === key.owner && !other.replaced_at && !QM.BROKEN.includes(other.state));
 
   QM.connect = async (project, control) => {
     if (!project.owner) { QM.toast('Choose who pays for this project first.', true); return; }
@@ -55,28 +55,6 @@
     const sure = await QM.confirm(`Undo Connect for ${project.name}?`, 'Its files get their own keys back, exactly as they were. It will no longer switch keys by itself.', 'Undo Connect', false);
     if (sure) await QM.act(control, () => QM.api(`/api/projects/${project.id}/disconnect`, {}),
       result => (result.missed.length ? `Undone, but some lines had been changed by hand in ${list(result.missed)}. Please check them.` : 'Undone. Restart the app so it reads its settings again.'));
-  };
-
-  QM.replaceKey = async key => {
-    const others = QM.siblings(key);
-    let plan = null;
-    const area = h('div', {class: 'stack'});
-    const write = button('Change the files', event => QM.act(event.currentTarget, async () => {
-      const result = await QM.api(`/api/keys/${key.id}/replace`, {key: Number(choice.value), version: plan.version});
-      dialog.close();
-      return result;
-    }, result => `Changed ${QM.count(result.files, 'file')}. Restart the app so it reads its settings again.`), 'primary');
-    const show = async () => {
-      write.disabled = true;
-      plan = await QM.load(`/api/keys/${key.id}/replace?key=${choice.value}`);
-      area.replaceChildren(...QM.solid(plan ? [plan.changes.length ? changes(plan) : h('p', null, 'No file uses this key directly.'), kept(plan)] : []));
-      write.disabled = !plan?.changes.length;
-    };
-    const choice = h('select', {onchange: show}, others.map(other => h('option', {value: other.id}, `${other.label} (${other.hint})`)));
-    const dialog = QM.dialog(`Replace ${key.label}`, h('div', {class: 'stack'},
-      QM.field('Write this key instead', choice), area,
-      h('div', {class: 'actions end'}, button('Cancel', () => dialog.close()), write)), 'wide');
-    await show();
   };
 
   QM.limitDialog = project => {

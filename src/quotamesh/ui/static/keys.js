@@ -1,9 +1,10 @@
 'use strict';
 {
   const {h, button, status, tile} = QM;
-  const EMPTY = {text: '', state: '', owner: '', kind: '', tag: ''};
+  const EMPTY = {text: '', state: '', owner: '', kind: '', tag: '', place: ''};
   const filter = {...EMPTY};
   const ORDER = ['rejected', 'expired', 'no_credit', 'blocked', 'limited', 'working', 'unchecked', 'stored', 'off'];
+  const SHOWN = 60000; // a key hides itself after a minute, for instance when the screen is shared
   let list, count, clear, controls, lists, bar, tools, group = 'kind';
   let picked = null; // the ids ticked while selecting several keys
 
@@ -25,7 +26,7 @@
     const pasteForm = h('form', {class: 'stack', onsubmit: async event => {
       event.preventDefault();
       const result = await QM.act(event.submitter, () => QM.api('/api/keys', {text: paste.value, owner, tags, code: shared.hidden ? null : code.value}),
-        saved => saved.added.length ? `Added ${QM.count(saved.added.length, 'entry', 'entries')}` : 'Already saved');
+        saved => [saved.added.length ? `Added ${QM.count(saved.added.length, 'entry', 'entries')}.` : 'Already saved.', leftOut(saved.left_out)].filter(Boolean).join(' '));
       if (!result) return;
       dialog.close();
       if (result.added.length === 1) QM.openKey(result.added[0]);
@@ -101,6 +102,8 @@
       if (open.revealed) open.revealed = null;
       else {
         try { open.revealed = (await QM.api(`/api/keys/${key.id}/reveal`, {})).value; } catch (error) { QM.toast(error.message, true); }
+        const shown = open.revealed;
+        setTimeout(() => { if (open?.revealed === shown) { open.revealed = null; drawKey(); } }, SHOWN);
       }
       drawKey();
     });
@@ -129,7 +132,7 @@
     const credit = key.state !== 'stored' && h('section', null, h('h3', null, 'Credit'), QM.creditBlock(key),
       key.credit?.source !== 'service' && h('form', {class: 'inline', onsubmit: event => { event.preventDefault(); if (amount.value !== '') send(amount, {credit_usd: Number(amount.value)}); }},
         h('span', {class: 'prefix'}, '$'), amount, h('button', {class: 'button'}, key.credit?.source === 'entered' ? 'Update' : 'Set credit'),
-        key.credit?.source === 'entered' && button('Clear', () => save({credit_usd: null}))));
+        key.credit?.source === 'entered' && button('Clear', () => save({credit_usd: null}))), QM.keyMoney(key, send));
     const ends = key.kind !== 'id' && QM.field('Expires', expires, {value: 'Read from the key itself.', service: `Reported by ${key.service_name}.`}[key.expires_source]);
     const service = QM.field('Service', services);
 
@@ -138,6 +141,7 @@
         key.checkable && h('div', {class: 'check'}, h('span', {class: 'muted small'}, key.checked_at ? ['Checked ', QM.time(key.checked_at)] : 'Not checked yet'), button('Check now', event => QM.check(key, event.currentTarget)))),
       key.reason && h('p', {class: 'notice bad'}, key.reason),
       (key.state === 'expired' || QM.ending(key)) && h('p', {class: key.state === 'expired' ? 'notice bad' : 'notice'}, QM.endText(key) + '.'),
+      QM.keyNotes(key, save),
       key.reused > 0 && h('p', {class: 'notice'}, `The same password is saved for ${QM.count(key.reused, 'other login')}. One leak opens all of them.`),
       key.limited.length ? h('p', {class: 'notice'}, 'Rate limited: ', key.limited.map((limit, index) => [index ? ', ' : '', limit.model === '*' ? 'all models' : limit.model, ' until ', new Date(limit.until).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'})])) : '',
       h('div', {class: 'secret-row'}, value, reveal, button('Copy', event => QM.copyKey(key, event.currentTarget), 'primary')),
@@ -147,10 +151,11 @@
         h('ul', {class: 'places'}, places.map(place), key.elsewhere.map(item => h('li', null,
           h('strong', null, `${item.project} on ${item.device}`), h('span', null, item.file), h('code', null, item.name))), gone.map(place)),
         h('div', {class: 'actions'},
-          QM.replaceable(key) && QM.siblings(key).length > 0 && button('Use another key there', () => QM.replaceKey(key)),
+          QM.changeButtons(key),
           project && button(`Connect ${project.name}`, event => QM.connect(project, event.currentTarget)),
-          broken && key.manage_url && QM.external(key.state === 'no_credit' ? 'Add credit' : 'Get a new key', key.manage_url, 'button'))),
-      key.kind !== 'id' && accountOf(key, text),
+          broken && key.state !== 'no_credit' && key.manage_url && QM.external('Get a new key', key.manage_url, 'button'))),
+      QM.givenTo(key),
+      key.kind !== 'id' && accountOf(key, text, send),
       key.expires_at && ends,
       h('div', {class: 'field'}, h('span', null, 'Tags'), QM.tagPicker(key.tags, tags => save({tags}))),
       key.kind !== 'id' && h('div', {class: 'field'}, h('span', null, 'Who pays'), QM.ownerSelect(key.owner, owner => save({owner}))),
@@ -158,12 +163,13 @@
         text('Name', 'label', {maxlength: 100, required: true}),
         !unknown && service,
         !key.expires_at && ends,
+        key.kind !== 'id' && QM.renewField(key, send),
         text('Note', 'note', {rows: 2, maxlength: 500}, 'textarea'),
         passwordOf(key, send),
         !key.credit && credit)),
       h('div', {class: 'actions'},
-        button('Share…', event => QM.shareKeys([key], event.currentTarget)),
-        !places.length && button('Enter a new value', () => newValue(key)),
+        button('Share…', () => QM.shareKeys([key])),
+        !places.length && isLogin(key) && button('Enter a new value', () => newValue(key)),
         key.kind !== 'id' && button(key.enabled ? 'Turn off' : 'Turn on', event => QM.act(event.currentTarget, () => QM.api(`/api/keys/${key.id}`, {enabled: !key.enabled}, 'PATCH'))),
         button('Remove', async event => {
           const sure = await QM.confirm(`Remove ${key.label}?`, places.length ? 'It is deleted from QuotaMesh only. Your project files keep it, and the next scan will leave it out.' : 'Its value is deleted from this computer and cannot be brought back.', 'Remove');
@@ -185,11 +191,12 @@
   }
 
   // Whose account the key belongs to: what the service says, the email and the way to sign in.
-  function accountOf(key, text) {
+  function accountOf(key, text, send) {
     const said = key.account && [key.account.name, key.account.email].filter(Boolean).join(' · ');
     return h('section', {class: 'stack'}, h('h3', null, 'Account'),
       said && h('p', null, h('strong', null, said), h('span', {class: 'muted'}, `, says ${key.service_name}`)),
       text('Email', 'email', {maxlength: 200, type: 'email', placeholder: key.account?.email || 'name@example.com'}),
+      !isLogin(key) && QM.signIn(key, send),
       (isLogin(key) || key.username) && text('User name or ID', 'username', {maxlength: 200}),
       key.kind === 'password' && text('Website', 'site', {maxlength: 300, placeholder: 'example.com'}),
       key.site && h('p', null, QM.external(`Open ${key.site.replace(/^https?:\/\//, '')}`, key.site)),
@@ -216,18 +223,36 @@
   }
 
   // Encrypted text for a chat or an email, and the code to give in another way.
-  QM.shareKeys = async (keys, control) => {
-    const share = await QM.act(control, () => QM.api('/api/keys/share', {ids: keys.map(key => key.id)}));
-    if (!share) return;
-    const text = h('textarea', {rows: 4, readonly: true, spellcheck: 'false', 'aria-label': 'Encrypted text', 'data-done': 'true'});
-    text.value = share.text;
-    QM.dialog(`Share ${keys.length === 1 ? keys[0].label : QM.count(keys.length, 'key')}`, h('div', {class: 'stack'},
-      h('p', null, 'Send this text in any way you like. It is encrypted, and useless without the code.'),
-      text, h('div', {class: 'actions'}, QM.copyButton('Copy the text', share.text, 'primary')),
-      h('p', null, 'Give the code in another way, for example by phone.'),
-      h('div', {class: 'secret-row'}, h('code', {class: 'secret code'}, share.code), QM.copyButton('Copy the code', share.code)),
-      h('p', {class: 'muted small'}, 'The other person opens QuotaMesh, chooses Add key, pastes the text and enters the code. This code is not shown again.')));
+  QM.shareKeys = keys => {
+    const people = [...new Set(QM.state.keys.flatMap(key => key.given.map(({person}) => person)))].sort();
+    const person = h('input', {type: 'text', name: 'person', maxlength: 60, list: 'people', autocomplete: 'off', placeholder: 'Name or email'});
+    const area = h('form', {class: 'stack', onsubmit: async event => {
+      event.preventDefault();
+      const share = await QM.act(event.submitter, () => QM.api('/api/keys/share', {ids: keys.map(key => key.id), person: person.value}));
+      if (share) show(share);
+    }}, QM.field('Who gets it', person, 'Not required. If they leave one day, QuotaMesh can tell which keys to change.'),
+    h('datalist', {id: 'people'}, people.map(name => h('option', {value: name}))),
+    h('div', {class: 'actions end'}, button('Cancel', () => dialog.close()), h('button', {class: 'button primary'}, 'Make the text')));
+    const show = share => {
+      const text = h('textarea', {rows: 4, readonly: true, spellcheck: 'false', 'aria-label': 'Encrypted text', 'data-done': 'true'});
+      text.value = share.text;
+      area.replaceWith(h('div', {class: 'stack'},
+        h('p', null, 'Send this text in any way you like. It is encrypted, and useless without the code.'),
+        text, h('div', {class: 'actions'}, QM.copyButton('Copy the text', share.text, 'primary')),
+        h('p', null, 'Give the code in another way, for example by phone.'),
+        h('div', {class: 'secret-row'}, h('code', {class: 'secret code'}, share.code), QM.copyButton('Copy the code', share.code)),
+        h('p', {class: 'muted small'}, 'The other person opens QuotaMesh, chooses Add key, pastes the text and enters the code. This code is not shown again.')));
+      dialog.querySelector('.actions .primary').focus();
+    };
+    const dialog = QM.dialog(`Share ${keys.length === 1 ? keys[0].label : QM.count(keys.length, 'key')}`, area);
+    person.focus();
   };
+
+  // An export of a password manager also has things that are no logins, or that do not belong here.
+  const leftOut = left => left && [
+    left.codes > 0 && `${QM.count(left.codes, 'code')} for two-factor sign-in ${left.codes === 1 ? 'was' : 'were'} left out, so keep them where they are.`,
+    left.rows > 0 && `${QM.count(left.rows, 'row')} had no key or password.`,
+    left.notes > 0 && `${QM.count(left.notes, 'note')} may hold a secret and ${left.notes === 1 ? 'was' : 'were'} not taken over.`].filter(Boolean).join(' ');
 
   QM.creditBlock = key => {
     const credit = key.credit;
@@ -254,8 +279,9 @@
     if (filter.owner && (key.owner || '-') !== filter.owner) return false;
     if (filter.kind && key.kind !== filter.kind) return false;
     if (filter.tag && !key.tags.includes(filter.tag)) return false;
+    if (filter.place && !QM.places(key).includes(filter.place)) return false;
     if (!filter.text) return true;
-    const text = [key.label, key.service_name, key.kind_name, key.owner, key.username, key.email, key.site, key.account?.email, key.account?.name, key.note, key.hint, ...key.tags,
+    const text = [key.label, key.service_name, key.kind_name, key.owner, key.username, key.email, key.site, key.account?.email, key.account?.name, key.note, key.hint, key.sign_in, ...key.tags, ...key.given.map(({person}) => person), ...QM.places(key),
       ...key.places.flatMap(place => [place.project, place.file, place.name]),
       ...key.elsewhere.flatMap(place => [place.project, place.device, place.name])].join(' ').toLowerCase();
     return filter.text.toLowerCase().split(/\s+/).every(word => text.includes(word));
@@ -297,7 +323,7 @@
     if (QM.busy(controls)) return;
     const {keys, kinds, owners} = QM.state;
     const states = new Map(keys.map(key => [key.state, key.state_name]));
-    const tags = [...new Set(keys.flatMap(key => key.tags))].sort();
+    const tags = [...new Set(keys.flatMap(key => key.tags))].sort(), places = [...new Set(keys.flatMap(QM.places))].sort();
     const special = [['attention', 'Needs attention'], ['ending', 'Expires soon'], ...QM.risks().map(risk => [risk.kind, risk.name])]
       .filter(([kind]) => kind === 'attention' || kind === filter.state || keys.some(key => key.kind !== 'id' && STATE_TESTS[kind](key)));
     QM.fill(controls,
@@ -306,7 +332,8 @@
       choice('state', 'Any status', [...special, ...ORDER.filter(state => states.has(state)).map(state => [state, states.get(state)])]),
       choice('kind', 'Any type', kinds.filter(({id}) => keys.some(key => key.kind === id)).map(({id, name}) => [id, name])),
       owners.length > 0 && choice('owner', 'Any owner', [...owners.map(name => [name, name]), ['-', 'No owner']]),
-      tags.length > 0 && choice('tag', 'Any tag', tags.map(tag => [tag, tag])));
+      tags.length > 0 && choice('tag', 'Any tag', tags.map(tag => [tag, tag])),
+      places.length > 0 && choice('place', 'Anywhere', places.map(place => [place, `Also on ${place}`])));
   }
 
   // IDs would drown the keys, so they are listed only where they help: by type, by project or on request.
@@ -377,7 +404,8 @@
         some && [
           button('Tags…', () => tagKeys(keys)),
           QM.ownerSelect(undefined, owner => change({owner}), 'Who pays for the selected keys'),
-          button('Share…', event => QM.shareKeys(keys, event.currentTarget)),
+          button('Share…', () => QM.shareKeys(keys)),
+          button('To change', () => change({renew: new Date(Date.now() - 86400000).toLocaleDateString('sv')}, 'Home lists them until each one is changed')),
           button('Copy as .env', event => QM.copyEnv(keys, event.currentTarget)),
           button('Remove', async event => {
             const control = event.currentTarget;

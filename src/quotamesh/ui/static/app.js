@@ -6,7 +6,7 @@
   let current = null;
 
   function badges() {
-    const numbers = {home: QM.attention(QM.state).length, keys: QM.secrets().length, projects: QM.state.projects.length};
+    const numbers = {home: QM.urgent(QM.state), keys: QM.secrets().length, projects: QM.state.projects.length};
     for (const badge of document.querySelectorAll('[data-badge]')) {
       const value = numbers[badge.dataset.badge] || 0;
       badge.textContent = value;

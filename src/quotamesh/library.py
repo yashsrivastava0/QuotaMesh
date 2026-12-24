@@ -1518,7 +1518,7 @@ class Library:
                 for row in conn.execute(
                     """SELECT c.*,s.env_name FROM credentials c
                     JOIN secrets s ON s.credential_id=c.id
-                    WHERE c.deleted_at IS NULL AND c.enabled=1 AND c.testable=1
+                    WHERE c.deleted_at IS NULL AND c.enabled=1 AND c.testable=1 AND c.replaced_at IS NULL
                     AND c.provider_id=? AND c.owner=? AND (c.expires_at IS NULL OR c.expires_at>?)
                     ORDER BY EXISTS(SELECT 1 FROM sightings g WHERE g.credential_id=c.id
                     AND g.project_id=? AND g.gone_at IS NULL AND g.commented=0) DESC,

@@ -148,7 +148,7 @@
       const used = inUse(key), live = !['rejected', 'expired'].includes(key.state);
       const money = ['ai', 'search', 'payments', 'messaging'].includes(key.kind) && !key.tags.includes('Public');
       if (key.state === 'working' && money && QM.current(key).some(place => place.browser && !place.commented)) add('leak', 1, [key.id], {key});
-      if (key.replaced_at && used) add('stale', 4, [key.id, key.replaced_at], {key});
+      if (key.replaced_at && used && live) add('stale', 4, [key.id, key.replaced_at], {key});
       else if (key.replaced_at && live) add('old', 6, [key.id, key.replaced_at], {key});
       if (key.replaced_at) continue;
       if (key.credit_ends_at && daysTo(key.credit_ends_at) < 30 && key.credit?.remaining !== 0) add('credit', 5, [key.id, key.credit_ends_at], {key});
@@ -262,6 +262,11 @@
   QM.changeButtons = key => key.kind !== 'id' && !key.replaced_at && [
     button('Change this key…', () => QM.replaceKey(key)),
     !LOGINS.includes(key.kind) && button('It leaked', () => QM.replaceKey(key, {leaked: true}), 'quiet')];
+
+  Object.assign(QM.RISKS, {
+    forgotten: {name: 'Works, but not used', test: QM.forgotten, advice: 'Nobody would notice if somebody else used it. Delete what you do not need at its service.'},
+    ends: {name: 'A kind of key that is being switched off', test: key => key.notice?.kind === 'ends' && inUse(key), advice: 'Its service replaces it with a new kind. The key says what to do.'},
+  });
 
   // Where a key is besides this computer's files: "Vercel" when its project is deployed there, or a device.
   QM.places = key => {
