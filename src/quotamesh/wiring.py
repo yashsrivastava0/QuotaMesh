@@ -17,7 +17,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from quotamesh import envwrite, formats
-from quotamesh.envfile import Assignment, EnvFileError, assignments
+from quotamesh.envfile import Assignment, EnvFileError, assignments, contents
 from quotamesh.envwrite import Edit
 from quotamesh.library import Library, LibraryError
 from quotamesh.recognize import TOKEN_PREFIX, service_for_url, username_for, words
@@ -120,10 +120,8 @@ def _fixed_gemini(root: Path, file: Path) -> str | None:
     text = ""
     for folder in {root, file.parent}:
         for name in MANIFESTS:
-            try:
-                text += (folder / name).read_text(encoding="utf-8", errors="replace")[:200_000]
-            except OSError:
-                continue
+            with suppress(OSError, EnvFileError):
+                text += contents(folder / name, 1024 * 1024).decode("utf-8", "replace")
     if "google-genai" in text or "@google/genai" in text:
         return None
     return next((name.strip('"') for name in FIXED_GEMINI if name in text), None)
