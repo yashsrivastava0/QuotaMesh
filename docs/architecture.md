@@ -47,6 +47,12 @@ When this document and the code differ, the code is right.
   environments and build folders. The walk goes 10 levels deep.
 - A file belongs to its Git repository, or else to the topmost project-like folder, so
   `frontend/.env` and `backend/.env` are one project.
+- A file that cannot be read never ends a scan. It is listed with the reason in `folders.unread`.
+  Only ordinary files are opened, because a named pipe would keep the scan waiting. What a folder
+  holds that cannot be opened right now stays as it was. A `.env` file in UTF-16 or an old Windows
+  encoding is read, but never kept or changed.
+- A project whose folder was moved or renamed keeps its owner, limits, kept files and connection:
+  the new folder has its token, the same Git address, or else the same kept `.env` text.
 - Recognition order: the value's own pattern, the variable name, a neighbouring address such as
   `LLM_BASE_URL`, then general words such as SECRET or PASSWORD. Ordinary settings such as `PORT`
   and placeholders are ignored.
@@ -57,7 +63,8 @@ When this document and the code differ, the code is right.
 - The account of a key comes from a comment beside it, from a line such as `CLOUDFLARE_EMAIL`, from
   the service's own reply to the check, or from the user, who always wins.
 - Two logins may share a password, so a password is the same entry only with the same user name and
-  website. For everything else the value decides.
+  website. For everything else the value decides. An entry that somebody corrected stays with its
+  place in the file.
 - Every `.env` file of a project is kept, sealed, with its last ten versions. A connected file is
   kept with its real lines. **Put it back** creates the file only when it is missing, and ends
   Connect for it, because the file no longer goes through QuotaMesh.
@@ -139,8 +146,11 @@ carries: OneDrive, iCloud Drive, Dropbox, a network folder or a USB stick.
 - A file holds everything the device knows: keys, tags, accounts, places, `.env` files and what was
   removed. Every ten seconds a device reads the files that changed and writes its own when needed.
 - Entries are the same when their identity is the same, or their `uid`. The latest change made by a
-  person (`edited_at`) wins. A value that a project here still uses is never replaced or removed
+  person (`edited_at`) wins. Every change is written as later than what it changes, so clocks that
+  differ do no harm. A value that a project here still uses is never replaced or removed
   from outside; it stays as an entry of its own.
+- A project of another device is one here by its Git address, or by its name together with a key or
+  file that both have. Otherwise the person chooses the folder.
 - What arrives is checked like typed input. An address to send a key to is never taken from it.
 - A **one-time share** is the same package for chosen keys, without notes, credit and the password of the account,
   sealed with a fresh code of 16 letters and digits, as text that starts with `quotamesh-share:`.
@@ -211,7 +221,11 @@ and monthly limits (UTC) are checked before each call; calls already running can
 - Every change is planned and shown first. Applying it needs the version of the shown plan, so a
   file that changed in between is never edited blindly. All files are written, or none.
 - A file is replaced in one step, and only the edited lines change.
-- Undo restores the saved lines, newest change first. Lines changed by hand are left and named.
+- Undo restores the saved lines, newest change first. A line is found by its content, else by its
+  variable and value, also when the file or the variable was renamed. A key and its address go back
+  together or not at all. What cannot be put back is named (`left`) and stays saved, so Undo works
+  again later; `{"leave": true}` gives it up.
+- Use another key changes only the variables that hold the key and its user name.
 - Connect refuses until a recovery file exists that contains the keys.
 - Only Claude, OpenAI and Gemini have a standard address variable. Other switchable services need
   an address line that is already in the file.
@@ -255,7 +269,7 @@ All on `127.0.0.1`, with the browser session or the local key (`quotamesh key`) 
 | `GET /api/files/{id}/versions`, `POST /api/files/{id}/create` | Kept `.env` files |
 | `GET /api/devices/places`, `POST` and `DELETE /api/devices`, `POST /api/devices/sync`, `code`, `name` | Other devices. Starting and the code need the browser session |
 | `GET` and `POST /api/keys/{id}/replace` | Show, then write another key |
-| `PATCH` and `DELETE /api/projects/{id}`, `POST /api/projects/owner` | Owner and spending limits; take a project off the list whose folder is gone |
+| `PATCH` and `DELETE /api/projects/{id}`, `POST /api/projects/owner` | Owner and spending limits; take a project off the list whose folder is gone; its keys stay |
 | `POST /api/projects/{id}/checkup` | The check-up; with a change, its lines, then the change |
 | `POST /api/leftovers`, `POST /api/projects/{id}/history` | Copies of saved keys: tool or file, and which key. Browser session only |
 | `GET /api/calendar`, `GET /api/handover` | End dates as a calendar file; the list of accounts and keys, without values |

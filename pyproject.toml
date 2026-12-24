@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "quotamesh"
-version = "0.4.0"
+version = "0.5.0"
 license = "MIT"
 license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
 authors = [{name = "Yash Srivastava"}]

@@ -20,15 +20,17 @@ folders and scan at once.
 | Page | What is there |
 | --- | --- |
 | **Home** `/` | Counts by state (each opens Keys filtered), "Needs attention" with the most urgent first, **Add a project folder** while no folder is watched, one question about this computer's tools, "Who pays for these projects?" (**Undo** after setting all of them), "Worth making safer" (in code, in Git, sent to browsers, same password twice), and recent changes. Long lists show five rows and **Show all** |
-| **Keys** `/keys` | Search, grouping by type, project, account, owner, tag or device, filters with **Clear filters**, Copy on each row, **Select** (tags, who pays, share, copy as `.env`, remove; it counts ticked keys that a filter hides), **Check all** and **Add key**. "Expires soon" is sorted by date. IDs and public keys are folded away at the end |
-| **Projects** `/projects` | Each project's files and keys, its IDs, kept copies of `.env` files, who pays, the key in use now, requests and dollars in 30 days, the spending limit, **Connect**, **Undo Connect** and **Limit**. With more than five projects each one is folded to its name, path, owner, number of keys and state; a search or a deleted file opens it. Below: projects of other devices, and deleted projects whose `.env` files are kept |
-| **Settings** `/settings` | Folders (scan now, add, stop watching), where to look (code, tools), your devices, automatic checks, the paid one-token check, notifications (apps), the recovery file (the apps can also restore one), and Start with Windows (Windows) or Open at login (Mac app) |
+| **Keys** `/keys` | Search, grouping by type, project, account, owner, tag or device, filters with **Clear filters** (also "Not used", "Deployed on" and "Also on" a device), Copy on each row, **Select** (tags, who pays, share, copy as `.env`, remove; it counts ticked keys that a filter hides), **Check all** and **Add key**. "Expires soon" is sorted by date. IDs and public keys are folded away at the end |
+| **Projects** `/projects` | Each project's files and keys, its IDs, kept copies of `.env` files, who pays, the key in use now, requests and dollars in 30 days, the spending limit, **Check-up** with the number of things to look at, **Connect**, **Undo Connect** and **Limit**. With more than five projects each one is folded to its name, path, owner, number of keys and state; a search or a deleted file opens it. Below: folders without a `.env` file yet (**Set up**), projects of other devices, and deleted projects whose `.env` files are kept |
+| **Settings** `/settings` | Folders (scan now, add, stop watching), where to look (code, tools), copies of your keys in chats and command histories, your devices, automatic checks, the paid one-token check, notifications (apps), the recovery file (the apps can also restore one), Start with Windows (Windows) or Open at login (Mac app), and lists to take along (calendar, accounts and keys, everything as text, hidden notices) |
 
-"Needs attention" is ordered by `QM.attention` in `core.js`: a missing folder; a broken key that no
-working key can replace; rejected or expired; no credit; blocked; ending soon (the soonest first);
-a problem with the shared folder; unknown services. Each row names the project first and offers one
-step (Use another key, Add credit, Get a new key, Name it) and **Details**. The number in the menu
-is the number of these rows.
+"Needs attention" is ordered by weight, in `QM.attention` (`core.js`) and `QM.careIssues` (`care.js`):
+a missing folder; a key visitors of a website can take; a broken key that no working key can replace;
+a file that lost its lines; rejected or expired; no credit; blocked; ending soon (the soonest first);
+a problem with the shared folder; credit that ends or runs low; unknown services; a replaced key that
+still works; missing variables. Each row names the project first and offers one step (Use another key,
+Bring them back, Add credit, Get a new key, Name it) and **Details** or **Hide**. What was hidden comes
+back from Settings, or by itself when it changes. The number in the menu leaves out what can wait.
 
 ## Dialogs
 
@@ -41,7 +43,11 @@ is the number of these rows.
 - **Share**: the encrypted text and, separately, its code.
 - **Share with your other devices**: choose a folder, then see the code or enter it.
 - **Kept copies**: the versions of a `.env` file, shown only on a click.
-- **Connect** and **Use another key**: the exact lines before and after, with secrets masked, and
+- **Check-up**: what is wrong in a project's files, each with its repair; comparing files; an example
+  file; old commits.
+- **Change this key**: open the service's page, paste the new key, see the lines, then what is left
+  to do. **Use another key** takes a saved one instead.
+- **Connect** and **Change this key**: the exact lines before and after, with secrets masked, and
   the keys that stay as they are with the reason.
 - **Recovery file**: two passphrase fields; the file downloads.
 - Removing a key, undoing a connection and leaving a folder ask first.
@@ -75,10 +81,11 @@ is the number of these rows.
 `browser_smoke.py` walks through a new user's whole path in a real browser with made-up keys and
 stand-in services: find keys, say who pays, use another key, connect, undo, notice a recharge,
 search, reveal, set credit, save a password, tag and share several keys, put a deleted `.env` file
-back and join a second device. `small_mishaps` repeats what once went wrong: lost text, wrong
+back and join a second device. `care_journey` walks through the check-up, a new checkout, a leaked key,
+notices, dates, copies, old commits and the lists. `small_mishaps` repeats what once went wrong: lost text, wrong
 dates, ticks hidden by a filter, double clicks, Back and lost focus. It then checks every page at desktop and phone width, and the demo
-in dark mode. It fails on any console error it did not expect. `--only first-run`, `desktop` or
-`demo` runs one part, so the three can run at the same time.
+in dark mode. It fails on any console error it did not expect. `--only first-run`, `desktop`,
+`demo` or `care` runs one part, so the four can run at the same time.
 
 `scripts/record_demo.py` records a video of the same walk-through. `quotamesh demo` is the manual
 way to look around.

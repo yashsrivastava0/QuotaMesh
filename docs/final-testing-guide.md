@@ -23,23 +23,28 @@ A browser opens on port 8788. The footer says "Demo with made-up keys".
 
 | Do | Expect |
 | --- | --- |
-| Look at **Home** | 20 keys in 4 projects; one Claude key without credit; "client-site: GitHub key expires in 5 days"; "Written in code: 1 key"; "research-agent switched to" a Gemini key |
+| Look at **Home** | 24 keys in 4 projects; "online-shop: visitors can take the Gemini key"; "blog: .env.local has lost 3 lines"; one Claude key without credit; "client-site: GitHub key expires in 5 days"; "Written in code: 1 key"; "research-agent switched to" a Gemini key |
+| Press **Bring them back** beside `blog`, then **Bring them back** and **Change the file** | The three lines are shown first, then they are in the file again |
 | Under "Who pays for these projects?", choose an owner for `blog` | The card disappears |
-| Press **Use another key** on the Claude key, then **Change the files** | The lines are shown first; then "Changed 1 file" |
+| Press **Use another key** on the Claude key, **Show the lines**, then **Change 1 file** | The lines are shown first; then "Changed 1 file" and what is left to do |
 | Open **Keys**, press `/`, type `stripe_secret` | One row; its value is masked |
 | Open that key, press **Reveal**, then **Hide** | The value shows, then hides |
 | Press **Add key**, then **Password or other secret**, and save one | It appears under Passwords |
 | Open the GitHub key | Its account, "example-studio · dev@example.com, says GitHub"; type another email, and a password under **More** |
 | On **Keys**, change "By type" to "By account", then to "By device" | Groups per email address; then "This device" and "Office PC" |
 | Press **Select**, tick two keys, press **Tags…** and choose Client | Both rows show Client |
-| Press **Share…** | An encrypted text and a code. Remove the two keys, then paste the text under **Add key** and enter the code: they are back |
+| Press **Share…**, type who gets it and press **Make the text** | An encrypted text and a code. Remove the two keys, then paste the text under **Add key** and enter the code: they are back |
 | Open **Projects**, open "4 IDs and public keys" of `online-shop` | Vercel project and team, a Stripe public key, a Google Cloud project |
 | Delete `research-agent/.env` in the folder that the terminal names, wait ten seconds, press **Put it back** | The file is there again, with its own keys. The project was connected, so the message says it no longer is |
 | Scroll to "On your other devices", press **Create it in…** and choose the folder `blog` | "`.env` already exists there, so it was left as it is": files that exist are never changed |
+| Press **Check-up (2)** on `online-shop` | A variable that the example asks for, filled with the Resend key of the same owner; and files the next commit would take along |
+| Press **Set up** on `online-shop-new-design`, then **Take its files** | The `.env` files of `online-shop` are created there |
 | Press **Connect** on a project | The exact lines, before and after, and any key that stays with the reason |
 | Press **Connect** in that window | The project says Connected |
 | Press **Undo Connect** | Connected goes away |
 | Open **Settings** | Folders, where to look, checking, recovery file (and Start with Windows on Windows) |
+| Press **Look for copies** | A made-up chat of Claude Code and a command in Zsh hold a key each |
+| Press **Save calendar file** and open it | End dates with reminders, no key |
 | Press **Save a new one** and choose a passphrase | A `.qmr` file downloads |
 | Make the window narrow, then switch your system to dark mode | Nothing scrolls sideways; text stays readable |
 
@@ -91,6 +96,8 @@ diff .env ~/env.before && echo identical
 | `quotamesh scan` | One line per watched folder with the number of keys and files |
 | `quotamesh start` while it runs | It says QuotaMesh is busy or already running |
 | `quotamesh open` | A new browser tab, signed in |
+| `quotamesh check` in a project | Files, lines and variables that would leak or not work; no value. `echo $?` gives 0 or 1 |
+| `quotamesh run -- printenv PORT` in a project whose `.env` sets PORT | Its value, also after the file was moved away |
 | `quotamesh backup test.qmr` | Asks for a passphrase twice and writes the file |
 
 To try a restore without touching your data, use an empty data folder:
