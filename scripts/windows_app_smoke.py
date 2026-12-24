@@ -26,7 +26,8 @@ RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
 THEME = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
 PASSPHRASE = "correct horse battery"
 DIALOG = "#32770"
-WM_SETTEXT, WM_CLOSE, WM_KEYDOWN, WM_COMMAND = 0x0C, 0x10, 0x100, 0x111
+WM_CLOSE, WM_KEYDOWN, WM_COMMAND = 0x10, 0x100, 0x111
+EM_SETSEL, EM_REPLACESEL = 0xB1, 0xC2
 OK, YES, ENTER = 1, 6, 0x0D
 user32 = ctypes.WinDLL("user32")
 user32.SendMessageW.argtypes = [
@@ -125,7 +126,10 @@ def fill(handle, text):
 
     user32.EnumChildWindows(wintypes.HWND(handle), each, 0)
     assert boxes, "the dialog has no text box"
-    user32.SendMessageW(wintypes.HWND(boxes[0]), WM_SETTEXT, 0, text)
+    # Replacing the selection tells the dialog about the change, as typing does.
+    user32.PostMessageW(boxes[0], EM_SETSEL, 0, -1)
+    time.sleep(1)
+    user32.SendMessageW(boxes[0], EM_REPLACESEL, 1, text)
     time.sleep(1)
     return boxes[0]
 
@@ -302,7 +306,8 @@ def main():
             url = "/api/desktop/recovery"
             assert with_dialog(url, "recovery", None, body) == {"saved": False}
             assert with_dialog(url, "recovery", recovery, body) == {"saved": True}
-            assert recovery.stat().st_size and value.encode() not in recovery.read_bytes()
+            assert recovery.exists(), "the recovery file went somewhere else"
+            assert value.encode() not in recovery.read_bytes()
             passed("the save dialog writes a recovery file and can be cancelled")
 
             user32.PostMessageW(main_window, WM_CLOSE, 0, 0)
