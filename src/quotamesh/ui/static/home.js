@@ -126,7 +126,7 @@
         main: others && QM.replaceable(key) ? button('Use another key', () => QM.replaceKey(key)) : renew(key, key.state === 'no_credit' ? 'Add credit' : 'Get a new key')};
     },
     ending: ({keys: [key, ...others], keys}) => (others.length
-      ? {title: `${keys.length} keys expire soon`, text: `First ${QM.called(key)}: ${QM.endText(key).toLowerCase()}. Then ${QM.names(others)}.`, main: button('Show', () => QM.showKeys({state: 'ending'}))}
+      ? {title: `${keys.length} keys expire soon`, text: `${QM.where(key)}${QM.called(key)} ${QM.endText(key).toLowerCase()}. Then ${QM.names(others)}.`, main: button('Show', () => QM.showKeys({state: 'ending'}))}
       : {key, title: `${QM.where(key)}${QM.called(key)} ${QM.endText(key).toLowerCase()}`, text: [placeText(key), accountText(key)], main: renew(key, 'Get a new key')}),
     ...QM.CARE_ROWS,
     unknown: ({keys}) => (keys.length === 1
@@ -220,7 +220,7 @@
     return risks.length > 0 && h('section', {class: 'card'}, h('h2', null, 'Worth making safer'),
       rows('safety', risks.map(({subject, title, text, label, run}) => h('li', {class: 'issue'},
         h('div', {class: 'key-name'}, h('strong', null, title), h('span', {class: 'muted wrap'}, text)),
-        h('div', {class: 'actions'}, button(label, run, '', {'aria-label': `${label}: ${title}`}), hideButton(subject, title))))));
+        h('div', {class: 'actions'}, label && button(label, run, '', {'aria-label': `${label}: ${title}`}), hideButton(subject, title))))));
   }
 
   function scanning() {

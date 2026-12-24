@@ -619,12 +619,28 @@ def care_journey(browser, app, port, shots):
         expect(walk.dialog.get_by_text("Nothing is missing", exact=False)).to_be_visible()
         walk.button("Close", walk.dialog).click()
 
-        # A variable that a colleague added is filled from a saved key.
+        # A variable that a colleague added is filled from a saved key. Back keeps what was typed,
+        # and a file that changed meanwhile is shown again instead of leading nowhere.
         walk.go("Projects")
         walk.button("Check-up of online-shop", exact=False).click()
-        expect(walk.dialog.get_by_label("RESEND_API_KEY", exact=True)).to_contain_text("Resend")
+        choice = walk.dialog.get_by_label("RESEND_API_KEY", exact=True)
+        expect(choice).to_contain_text("Resend")
         walk.shot("22-missing", full=False)
+        resend = choice.input_value()
+        choice.select_option("text")
+        walk.dialog.get_by_label("Value of RESEND_API_KEY").fill("typed")
         walk.button("Show the lines", walk.dialog).first.click()
+        walk.button("Back", walk.dialog).click()
+        expect(walk.dialog.get_by_label("Value of RESEND_API_KEY")).to_have_value("typed")
+        choice.select_option(resend)
+        walk.button("Show the lines", walk.dialog).first.click()
+        expect(walk.dialog.locator(".lines")).to_be_visible()
+        shop = folder / "online-shop/backend/.env"
+        shop.write_text("# Changed meanwhile\n" + shop.read_text())
+        walk.expected += 1
+        walk.button("Change the file", walk.dialog).click()
+        walk.says("changed in the meantime")
+        expect(walk.button("Change the file", walk.dialog)).to_be_enabled()
         walk.button("Change the file", walk.dialog).click()
         walk.says("Done")
         resend = values(folder / "client-site/server/.env")["RESEND_API_KEY"]
@@ -639,8 +655,8 @@ def care_journey(browser, app, port, shots):
         # A new checkout takes the files of the other one.
         walk.button("Set up online-shop-new-design").click()
         walk.button("Take its files", walk.dialog).click()
-        walk.button("Create the file", walk.dialog).click()
-        expect(walk.button("Create the file", walk.dialog)).to_have_count(0)
+        walk.button("Create 3 files", walk.dialog).click()
+        expect(walk.button("Create 3 files", walk.dialog)).to_have_count(0)
         expect(walk.dialog.get_by_text("This copy has no .env file yet")).to_have_count(0)
         assert (folder / "online-shop-new-design/backend/.env").is_file()
         walk.button("Close", walk.dialog).click()

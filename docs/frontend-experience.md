@@ -50,6 +50,8 @@ back from Settings, or by itself when it changes. The number in the menu leaves 
 - **Connect** and **Change this key**: the exact lines before and after, with secrets masked, and
   the keys that stay as they are with the reason.
 - **Recovery file**: two passphrase fields; the file downloads.
+- **Still connected**: the lines that Undo Connect could not put back, with **Try again** and **Leave them
+  as they are**.
 - Removing a key, undoing a connection and leaving a folder ask first.
 
 ## Behaviour
@@ -57,7 +59,9 @@ back from Settings, or by itself when it changes. The number in the menu leaves 
 - **Live:** the page listens on `/events` and reloads its data when something changes. The note
   under the menu says "Only on this computer", or "QuotaMesh is not running".
 - **No lost typing:** an area is not redrawn while you type or choose in it, and a redraw keeps
-  text that is not saved yet. A click beside a dialog does not close it while it holds such text.
+  text that is not saved yet. A click beside a dialog does not close it while it holds such text, and
+  **Back** in a dialog finds the form as it was.
+- **Files that change meanwhile:** the lines on the screen are never written then. The new ones are shown.
 - **Keyboard:** `/` jumps to search. Dialogs close with Escape. Buttons and fields have labels.
   Focus returns to the same control after a redraw or a closed dialog, or to the row that took its
   place. In a list such as "Who pays" the arrow keys choose, and Enter or leaving it saves.

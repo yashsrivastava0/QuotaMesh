@@ -412,7 +412,7 @@
           button('Tags…', () => tagKeys(keys)),
           QM.ownerSelect(undefined, owner => change({owner}), 'Who pays for the selected keys'),
           button('Share…', () => QM.shareKeys(keys)),
-          button('To change', () => change({renew: new Date(Date.now() - 86400000).toLocaleDateString('sv')}, 'Home lists them until each one is changed')),
+          button('Mark to change', () => change({renew: new Date(Date.now() - 86400000).toLocaleDateString('sv')}, 'Home lists them until each one is changed')),
           button('Copy as .env', event => QM.copyEnv(keys, event.currentTarget)),
           button('Remove', async event => {
             const control = event.currentTarget;

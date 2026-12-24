@@ -103,7 +103,7 @@
   // What a look at the files found, as a number that says whether opening it is worth it.
   const troubles = project => {
     const {lost = [], odd = [], missing = [], open = [], baked = [], mixed = [], overridden = [], unread = []} = project.checkup || {};
-    return lost.length + odd.length + missing.filter(gap => gap.needed.length && (gap.exists || project.checkup.files.length)).length
+    return QM.lost(project.id, lost).length + odd.length + missing.filter(gap => gap.needed.length && (gap.exists || project.checkup.files.length)).length
       + [open, baked, mixed, overridden, unread].filter(rows => rows.length).length;
   };
   const checkupButton = project => {
