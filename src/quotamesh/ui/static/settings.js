@@ -7,9 +7,14 @@
     const {state} = QM;
     return h('section', {class: 'card'},
       h('div', {class: 'card-head'}, h('div', null, h('h2', null, 'Folders'), h('p', {class: 'muted'}, 'Changed files are noticed within seconds, new projects within ten minutes.')),
-        h('div', {class: 'actions'}, state.folders.length > 0 && button('Scan now', event => {
-          QM.act(event.currentTarget, () => QM.api('/api/scan', {}), result => (result.new ? `${QM.count(result.new, 'new key')} found` : 'No new keys'));
+        h('div', {class: 'actions'}, state.folders.length > 0 && button('Scan now', async event => {
+          const work = QM.act(event.currentTarget, () => QM.api('/api/scan', {}));
           QM.followScan();
+          const result = await work;
+          if (!result) return;
+          const lost = QM.state.folders.filter(folder => !folder.exists || folder.problem);
+          const found = result.new ? `${QM.count(result.new, 'new key')} found` : 'No new keys';
+          QM.toast(!lost.length ? found : lost.length > 1 ? `${lost.length} folders could not be read. ${found}` : lost[0].exists ? `${lost[0].path} cannot be read.` : `${lost[0].path} is missing.`, lost.length > 0);
         }), button('Add folder', () => QM.pickFolder(path => QM.addFolders([path])), 'primary'))),
       state.scan && h('p', {class: 'notice busy', role: 'status'}, `Looking in ${state.scan.folder}…`),
       state.folders.length ? h('ul', {class: 'rows'}, state.folders.map(folder => h('li', {class: 'issue'},

@@ -45,12 +45,14 @@
     if (!link || link.target || link.hash || link.origin !== location.origin || !QM.views[link.pathname]) return;
     if (event.ctrlKey || event.metaKey || event.shiftKey || event.button) return;
     event.preventDefault();
-    for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
+    closeAll();
     QM.go(link.pathname);
   });
-  window.addEventListener('popstate', () => QM.render());
+  const closeAll = () => { for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close(); };
+  // Back leaves the page, so whatever is open above it goes as well.
+  window.addEventListener('popstate', () => { closeAll(); QM.render(); });
   document.addEventListener('keydown', event => {
-    if (event.key !== '/' || event.ctrlKey || event.metaKey || document.activeElement.matches('input,textarea,select') || document.querySelector('dialog[open]')) return;
+    if (event.key !== '/' || event.ctrlKey || event.metaKey || document.activeElement.matches('input:not([type=checkbox]),textarea,select') || document.querySelector('dialog[open]')) return;
     event.preventDefault();
     if (!document.getElementById('search')) QM.go('/keys');
     document.getElementById('search').focus();
