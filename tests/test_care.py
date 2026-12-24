@@ -20,6 +20,7 @@ from test_recognize import CLAUDE, OPENAI, fake
 from quotamesh import care, fill, wiring
 from quotamesh.check import Result
 from quotamesh.library import Library, LibraryError
+from quotamesh.monitor import FileWatch
 from quotamesh.scan import read_pasted
 from quotamesh.store import Store
 
@@ -514,6 +515,23 @@ def test_after_paying_the_key_is_looked_at_often(library):
     assert soon < datetime.now(UTC) + timedelta(minutes=3)
     library.record_check(1, key["digest"], Result("working"))
     assert library.key(1)["paid_at"] is None and library.news(0)[1] == "OpenAI has credit again."
+
+
+def test_a_pulled_example_and_a_new_file_are_noticed_within_seconds(library, code):
+    write(code / "shop/.env", f"STRIPE_SECRET_KEY={STRIPE}\n")
+    write(code / "shop/.env.example", "STRIPE_SECRET_KEY=\n")
+    write(code / "clone/.env.example", "OPENAI_API_KEY=\n")
+    repository(code / "clone")
+    scan(library, code)
+    watch = FileWatch(library)
+    assert watch.check() == 0
+    write(code / "shop/.env.example", "STRIPE_SECRET_KEY=\nRESEND_API_KEY=\n")
+    assert watch.check() == 1 and watch.check() == 0
+    assert project(library)["checkup"]["missing"][0]["needed"] == ["RESEND_API_KEY"]
+    assert [folder["name"] for folder in library.waiting()] == ["clone"]
+    write(code / "clone/.env", f"OPENAI_API_KEY={OPENAI}\n")
+    assert watch.check() >= 1 and not library.waiting()
+    assert project(library, "clone")["keys"]
 
 
 def test_notices_stay_away_until_they_are_wanted_again(library):

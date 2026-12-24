@@ -405,6 +405,31 @@ class Library:
     def look_again(self, project: int) -> dict[str, Any] | None:
         return care.look(self, self.project(project))
 
+    def beside(self) -> dict[str, int]:
+        """Files that change what a check-up says, and their project: a pulled example file, the
+        rules of Git and Docker, and a ``.env`` file that somebody may be about to create."""
+        with self.store.connection() as conn:
+            rows = conn.execute(
+                "SELECT id,path,checkup FROM project_profiles "
+                "WHERE deleted_at IS NULL AND checkup IS NOT NULL"
+            ).fetchall()
+        result = {}
+        for row in rows:
+            found = json.loads(row["checkup"])
+            names = {*found["examples"], ".gitignore", ".dockerignore"}
+            names |= {gap["target"] for gap in found["missing"] if not gap["exists"]}
+            if not found["files"]:
+                names |= {".env", ".env.local"}
+            result |= {os.path.join(row["path"], *name.split("/")): row["id"] for name in names}
+        return result
+
+    def look_beside(self, path: str, project: int) -> None:
+        """One of the files of :meth:`beside` appeared, changed or went away."""
+        file = Path(path)
+        if file_kind(file.name, file.parent.name) == "env" and self._is_there(path):
+            self.record_file(file, Path(self.project(project)["path"]), self.read(file))
+        self.look_again(project)
+
     def scan_file(self, path: str) -> tuple[set[int], list[int]]:
         """Re-read one known file after it changed or disappeared."""
         file, result, there = Path(path), (set(), []), self._is_there(path)

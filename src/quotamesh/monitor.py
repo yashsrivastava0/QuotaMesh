@@ -70,8 +70,29 @@ class FileWatch:
     def __init__(self, library):
         self.library = library
         self.seen: dict[str, tuple[int, int] | None] = {}
+        self.near: dict[str, tuple[int, int] | None] = {}  # see Library.beside
 
     def check(self) -> int:
+        return self.check_known() + self.check_beside()
+
+    def check_beside(self) -> int:
+        changed, looked = 0, {}
+        for path, project in self.library.beside().items():
+            looked[path] = fingerprint(path)
+            if self.near.get(path, looked[path]) != looked[path]:
+                changed += 1
+                self.read(self.library.look_beside, path, project)
+        self.near = looked
+        return changed
+
+    def read(self, how, *what) -> None:
+        try:
+            with self.library.scan_lock:
+                how(*what)
+        except Exception as exc:  # noqa: BLE001 - the other files are looked at anyway
+            logger.warning("File check failed: %s", type(exc).__name__)
+
+    def check_known(self) -> int:
         changed = 0
         known = self.library.watched()
         for path, read in known.items():
@@ -83,11 +104,7 @@ class FileWatch:
             if before == current:
                 continue
             changed += 1
-            try:
-                with self.library.scan_lock:
-                    self.library.scan_file(path)
-            except Exception as exc:  # noqa: BLE001 - the other files are looked at anyway
-                logger.warning("File check failed: %s", type(exc).__name__)
+            self.read(self.library.scan_file, path)
         for path in set(self.seen) - set(known):
             del self.seen[path]
         return changed
