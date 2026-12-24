@@ -109,6 +109,11 @@
     return button(found ? `Check-up (${found})` : 'Check-up', event => QM.checkup(project, event.currentTarget), '', {'aria-label': `Check-up of ${project.name}${found ? `: ${found} to look at` : ''}`});
   };
 
+  const forgetButton = project => button('Remove from the list', async event => {
+    const sure = await QM.confirm(`Remove ${project.name} from the list?`, 'Its folder is gone. Its keys stay saved, and the kept copies of its .env files are deleted.', 'Remove');
+    if (sure) QM.act(event.target, () => QM.api(`/api/projects/${project.id}`, undefined, 'DELETE'), 'Removed');
+  }, 'quiet', {'aria-label': `Remove ${project.name} from the list`});
+
   function card(project) {
     const change = owner => QM.act(null, () => QM.api(`/api/projects/${project.id}`, {owner}, 'PATCH'), 'Saved');
     const open = isOpen(project), id = `project-${project.id}`;
@@ -120,7 +125,7 @@
         open ? h('div', {class: 'actions'}, QM.ownerSelect(project.owner, change, `Who pays for ${project.name}`),
           project.connected_at && button('Limit', () => QM.limitDialog(project), '', {'aria-label': `Spending limit for ${project.name}`}),
           project.connected_at && button('Undo Connect', event => QM.disconnect(project, event.currentTarget), '', {'aria-label': `Undo Connect for ${project.name}`}),
-          project.exists && !project.computer && checkupButton(project),
+          project.exists && !project.computer && checkupButton(project), !project.exists && !project.computer && forgetButton(project),
           QM.canConnect(project) && button('Connect', event => QM.connect(project, event.currentTarget), 'primary', {'aria-label': `Connect ${project.name}`})) : summary(project)),
       h('div', {id, hidden: !open}, open && contents(project)));
   }
@@ -176,7 +181,7 @@
       button('Set up', event => QM.checkup(folder, event.currentTarget), 'primary', {'aria-label': `Set up ${folder.name}`}))))),
     remote.length > 0 && h('h2', {class: 'section'}, 'On your other devices'), remote.map(remoteCard),
     deleted.length > 0 && h('h2', {class: 'section'}, 'Deleted from this computer'), deleted.map(project => h('section', {class: 'card project'},
-      h('div', {class: 'key-name'}, h('h2', null, project.name), h('span', {class: 'muted small path'}, project.path)), goneFiles(project))));
+      h('div', {class: 'card-head'}, h('div', {class: 'key-name'}, h('h2', null, project.name), h('span', {class: 'muted small path'}, project.path)), h('div', {class: 'actions'}, forgetButton(project))), goneFiles(project))));
   }
 
   QM.views['/projects'] = {

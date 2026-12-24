@@ -10,6 +10,7 @@ CHROMIUM_PATH chooses another browser than the one Playwright installs.
 import argparse
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -630,7 +631,8 @@ def care_journey(browser, app, port, shots):
         assert values(folder / "online-shop/backend/.env")["RESEND_API_KEY"] == resend
         walk.button("Keep them out of Git", walk.dialog).click()
         walk.button("Create the file", walk.dialog).click()
-        expect(walk.button("Keep them out of Git", walk.dialog)).to_have_count(0)
+        expect(walk.button("Create the file", walk.dialog)).to_have_count(0)
+        expect(walk.dialog.get_by_text("The next commit would take")).to_have_count(0)
         assert ".env" in (folder / "online-shop/.gitignore").read_text()
         walk.button("Close", walk.dialog).click()
 
@@ -638,6 +640,7 @@ def care_journey(browser, app, port, shots):
         walk.button("Set up online-shop-new-design").click()
         walk.button("Take its files", walk.dialog).click()
         walk.button("Create the file", walk.dialog).click()
+        expect(walk.button("Create the file", walk.dialog)).to_have_count(0)
         expect(walk.dialog.get_by_text("This copy has no .env file yet")).to_have_count(0)
         assert (folder / "online-shop-new-design/backend/.env").is_file()
         walk.button("Close", walk.dialog).click()
@@ -691,6 +694,18 @@ def care_journey(browser, app, port, shots):
         walk.shot("29-commits", full=False)
         page.keyboard.press("Escape")
         page.keyboard.press("Escape")
+
+        # A project whose folder was deleted leaves the list when asked, and its keys stay.
+        keys = len(library.all_keys())
+        shutil.rmtree(folder / "blog")
+        library.scan_folder(library.folders()[0]["id"])
+        page.reload()
+        walk.go("Projects")
+        walk.button("Remove blog from the list").click()
+        walk.button("Remove", walk.dialog).click()
+        walk.says("Removed")
+        expect(walk.button("Remove blog from the list")).to_have_count(0)
+        assert len(library.all_keys()) == keys
 
         # Lists to take along.
         walk.go("Settings")

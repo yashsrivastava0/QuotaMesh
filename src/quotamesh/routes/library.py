@@ -442,6 +442,14 @@ def update_project(request: Request, identifier: int, body: ProjectChanges):
     return {"saved": True}
 
 
+@router.delete("/api/projects/{identifier}")
+def forget_project(request: Request, identifier: int):
+    """For a project whose folder is gone. Its kept files go too, its keys stay."""
+    request.app.state.library.forget_project(identifier)
+    request.app.state.activity.changed()
+    return {"removed": True}
+
+
 @router.post("/api/projects/owner")
 def set_owner(request: Request, body: Owners):
     """Say who pays for several projects at once."""

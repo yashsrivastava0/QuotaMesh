@@ -7,6 +7,7 @@ else, and the recovery file. A package holds plain values, so it only ever leave
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -165,6 +166,13 @@ def _moment(value: Any) -> str | None:
 
 def _text(value: Any, limit: int = 200) -> str | None:
     return clean(value, limit) if isinstance(value, str) else None
+
+
+def _file(value: Any) -> str | None:
+    """A path inside a project. Some languages need invisible letters in a name, so they stay."""
+    if not isinstance(value, str) or re.search(r"[\0-\x1f\x7f\u202a-\u202e\u2066-\u2069]", value):
+        return _text(value, 400)
+    return value[:400] or None
 
 
 def _rows(value: Any) -> list[dict[str, Any]]:
@@ -341,7 +349,7 @@ def join_files(library: Library, conn, device: str, files: Any) -> int:
     here = {tuple(row[part] for part in parts): row["id"] for row in known}
     for entry in _rows(files):
         content, project = entry.get("content"), _text(entry.get("project"))
-        file, remote = _text(entry.get("file"), 400), _text(entry.get("remote"), 300)
+        file, remote = _file(entry.get("file")), _text(entry.get("remote"), 300)
         if not isinstance(content, str) or not project or not file or len(content) > MAX_BYTES:
             continue
         digest = vault.digest(content)
@@ -395,7 +403,7 @@ def join_device(library: Library, device: dict[str, str], package: dict[str, Any
                         identifier,
                         _text(place.get("project")) or "?",
                         _text(place.get("remote"), 300),
-                        _text(place.get("file"), 400) or "?",
+                        _file(place.get("file")) or "?",
                         line if isinstance(line, int) else 0,
                         _text(place.get("name")) or "?",
                         int(bool(place.get("commented"))),

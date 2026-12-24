@@ -18,7 +18,7 @@ import sys
 import threading
 import time
 from collections import Counter, defaultdict
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import suppress
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -288,10 +288,12 @@ class Library:
             with self.store.connection() as conn:
                 conn.execute("UPDATE folders SET problem=? WHERE id=?", (NOT_ALLOWED, identifier))
             return nothing
-        since = None
+        since, before = None, self._project_rows()
         if self.store.setting("scan_code", "1") == "1":
             read_at = row["read_at"] if not everything else None
             since = datetime.fromisoformat(read_at).timestamp() - 60 if read_at else 0.0
+            if since and self._code_moved(row["scanned_at"]):
+                since = 0.0  # moved files keep their old times
         cache: dict = {}
         repositories: dict[Path, gitinfo.Repository] = {}
         # Recorded by scan_tools(), under their own project.
@@ -300,6 +302,7 @@ class Library:
         present, code = set(), self._code_files()
         examples: dict[Path, list[Path]] = defaultdict(list)  # and certificates, by project
         unread: dict[str, str] = {}  # file or folder: why
+        tokens: dict[int, set[int]] = defaultdict(set)  # project: whose tokens its files have
 
         def also(name: str, path: str) -> None:
             if path != showable(path):
@@ -309,9 +312,18 @@ class Library:
             elif care.noticed(name):
                 examples[project_root(Path(path), folder, cache)].append(Path(path))
 
-        for file in walk(folder, code_since=since, also=also, closed=unread.__setitem__):
+        def every() -> Iterator[Path]:
+            yield from walk(folder, code_since=since, also=also, closed=unread.__setitem__)
+            if since:
+                # A project that is new here may have been moved, so all of its code is read.
+                for project in self._project_rows().keys() - before.keys():
+                    root = Path(self.project(project)["path"])
+                    if self._within(str(root), str(folder)):
+                        yield from walk(root, code_since=0.0)
+
+        for file in every():
             path = os.path.normcase(file)
-            if path in mine:
+            if path in mine or path in present:
                 continue
             present.add(path)
             try:
@@ -330,6 +342,9 @@ class Library:
             except Exception as exc:  # noqa: BLE001 - one odd file must not end the scan
                 unread[str(file)] = ODD_NAME if isinstance(exc, UnicodeError) else UNREADABLE
                 continue
+            for _, token in scan.tokens:
+                if (owner := self.project_for_token(token)) and owner["path"] != str(root):
+                    tokens[owner["id"]].add(self._project_at(root))
             files += not coded or bool(found)
             keys.update(found)
             new.extend(created)
@@ -365,6 +380,7 @@ class Library:
             if first and new:
                 count = "1 key" if len(new) == 1 else f"{len(new)} keys"
                 self._event(conn, "scanned", detail=f"{count} in {folder.name}")
+        self._reunite(before, tokens, lambda place: project_root(place / ".env", folder, cache))
         self._look_after(folder, examples)
         return {
             "files": files,
@@ -373,6 +389,206 @@ class Library:
             "unread": len(unread),
             "ms": int((time.monotonic() - started) * 1000),
         }
+
+    # --- Projects that moved ------------------------------------------------------------------
+
+    def _project_rows(self) -> dict[int, dict[str, Any]]:
+        with self.store.connection() as conn:
+            return {
+                row["id"]: dict(row)
+                for row in conn.execute(
+                    "SELECT * FROM project_profiles WHERE deleted_at IS NULL AND path IS NOT NULL"
+                )
+            }
+
+    def _project_at(self, root: Path) -> int | None:
+        with self.store.connection() as conn:
+            row = conn.execute(
+                "SELECT id FROM project_profiles WHERE path=? AND deleted_at IS NULL", (str(root),)
+            ).fetchone()
+        return row and row["id"]
+
+    def _is_gone(self, folder: str) -> bool:
+        """A project's folder does not exist any more, which is not the same as a missing drive."""
+        return not os.path.isdir(folder) and self._is_there(folder) is False
+
+    def _code_moved(self, scanned_at: str) -> bool:
+        """Whether a project with keys in its code has disappeared since the last scan."""
+        with self.store.connection() as conn:
+            rows = conn.execute(
+                "SELECT DISTINCT s.file,p.path FROM sightings s JOIN project_profiles p "
+                "ON p.id=s.project_id WHERE (s.gone_at IS NULL OR s.gone_at>?) "
+                "AND p.deleted_at IS NULL",
+                (scanned_at,),
+            ).fetchall()
+        return any(self._is_gone(p) for p in {r["path"] for r in rows if is_code(r["file"])})
+
+    def _reunite(
+        self,
+        before: dict[int, dict[str, Any]],
+        tokens: dict[int, set[int]],
+        root_of: Callable[[Path], Path],
+    ) -> None:
+        """Projects whose folder was moved or renamed, or whose root is another folder now.
+
+        ``before`` are the projects from before this scan, and ``tokens`` says in which projects
+        the token of another one was found.
+        """
+        rows = self._project_rows()
+        fresh = [row for number, row in rows.items() if number not in before]
+        if not fresh:
+            return
+        lost = [r for n, r in rows.items() if n in before and self._is_gone(r["path"])]
+        moves = [(o, n) for o in lost for n in fresh if self._same_project(o, n, tokens)]
+        seen = [row["id"] for move in moves for row in move]
+        for old, new in moves:
+            if seen.count(old["id"]) == seen.count(new["id"]) == 1:  # otherwise it is a guess
+                self._take_over([old], new)
+        for new in fresh:
+            # Its files were in projects of their own until package.json appeared above them.
+            parts = [
+                r
+                for n, r in rows.items()
+                if n in before
+                and Path(new["path"]) in Path(r["path"]).parents
+                and not self.project_files(n)
+                and root_of(Path(r["path"])) == Path(new["path"])
+            ]
+            connected = [part for part in parts if part["connected_at"]]
+            if len({part["owner"] for part in parts}) == 1 and len(connected) <= 1:
+                self._take_over(parts, new)
+
+    def _same_project(self, old: dict, new: dict, tokens: dict[int, set[int]]) -> bool:
+        if new["id"] in tokens[old["id"]] or old["remote"] and old["remote"] == new["remote"]:
+            return True
+        if old["remote"] and new["remote"]:
+            return False
+        with self.store.connection() as conn:
+            return bool(
+                conn.execute(
+                    "SELECT 1 FROM env_files a JOIN env_files b ON a.file=b.file "
+                    "AND a.digest=b.digest WHERE a.project_id=? AND b.project_id=? "
+                    "AND a.current=1 AND b.current=1 AND a.device_id IS NULL "
+                    "AND b.device_id IS NULL AND EXISTS(SELECT 1 FROM sightings s "
+                    "WHERE s.project_id=b.project_id AND s.gone_at IS NULL)",
+                    (old["id"], new["id"]),
+                ).fetchone()
+            )
+
+    def _take_over(self, parts: list[dict[str, Any]], new: dict[str, Any]) -> None:
+        """``new`` gets what was known about the same project in its former place."""
+        target, vault, again = new["id"], self.store.vault, set()
+        with self.store.connection() as conn:
+            self.store._begin_immediate(conn)
+            for old in parts:
+                number, moved = old["id"], not os.path.isdir(old["path"])
+                home = Path(new["path"]) if moved else Path(old["path"])
+                inside = "" if moved else self.short_name(old["path"], new["path"]) + "/"
+
+                def now_at(file: str, was: str = old["path"], home: Path = home) -> str:
+                    return str(home / os.path.relpath(file, was))
+
+                for row in conn.execute(
+                    "SELECT * FROM sightings WHERE project_id=?", (number,)
+                ).fetchall():
+                    conn.execute(
+                        "UPDATE OR IGNORE sightings SET project_id=?,file=?,gone_at=? WHERE id=?",
+                        (
+                            target,
+                            now_at(row["file"]),
+                            None if row["linked"] else row["gone_at"] or utc_now(),
+                            row["id"],
+                        ),
+                    )
+                for row in conn.execute(
+                    "SELECT * FROM env_files WHERE project_id=? AND device_id IS NULL ORDER BY id",
+                    (number,),
+                ).fetchall():
+                    file = inside + row["file"]
+                    same = conn.execute(
+                        "SELECT max(digest=?) AS held,count(*) AS here FROM env_files "
+                        "WHERE project_id=? AND file=? AND current=1",
+                        (row["digest"], target, file),
+                    ).fetchone()
+                    if not same["held"]:
+                        conn.execute(
+                            "UPDATE env_files SET project_id=?,file=?,current=? WHERE id=?",
+                            (target, file, int(row["current"] and not same["here"]), row["id"]),
+                        )
+                for row in conn.execute(
+                    "SELECT * FROM connections WHERE project_id=?", (number,)
+                ).fetchall():
+                    edits, file = vault.open(row["edits"], f"connection:{number}"), row["file"]
+                    again.add(now_at(file))
+                    conn.execute(
+                        "UPDATE connections SET project_id=?,file=?,edits=? WHERE id=?",
+                        (
+                            target,
+                            now_at(file),
+                            vault.seal(edits, f"connection:{target}"),
+                            row["id"],
+                        ),
+                    )
+                values = {
+                    name: old[name]
+                    for name in ("connected_at", "paid_daily_cap_usd", "paid_monthly_cap_usd")
+                    if old[name] is not None
+                }
+                if len(parts) == 1 and old["name"] != (
+                    clean(Path(old["path"]).name) or old["path"]
+                ):
+                    values["name"] = old["name"]
+                if old["connected_at"] and old["token"]:
+                    token = vault.open(old["token"], f"project:{number}")
+                    values["token"] = vault.seal(token, f"project:{target}")
+                    values["token_digest"] = old["token_digest"]
+                self._retire_project(conn, number)
+                if values:
+                    conn.execute(
+                        "UPDATE project_profiles SET "
+                        + ",".join(k + "=?" for k in values)
+                        + " WHERE id=?",
+                        [*values.values(), target],
+                    )
+                for table, column in (
+                    ("attempts", "profile_id"),
+                    ("usage_rollups", "profile_id"),
+                    ("daily_usage", "profile_id"),
+                    ("events", "project_id"),
+                ):
+                    conn.execute(
+                        f"UPDATE OR IGNORE {table} SET {column}=? WHERE {column}=?",
+                        (target, number),
+                    )
+        if parts[0]["owner"]:
+            self.update_project(target, {"owner": parts[0]["owner"]})
+        for file in sorted(again):
+            # The lines with a token count as uses of their keys once the project is connected.
+            self.record_file(Path(file), Path(new["path"]), self.read(Path(file)))
+
+    @staticmethod
+    def _retire_project(conn, identifier: int) -> None:
+        """Forget a project: its places and kept files. Its keys stay saved."""
+        for table in ("sightings", "env_files", "connections"):
+            conn.execute(f"DELETE FROM {table} WHERE project_id=?", (identifier,))
+        # The row stays for its history, without anything that would come back with the folder.
+        conn.execute(
+            "UPDATE project_profiles SET deleted_at=?,owner=NULL,token=NULL,token_digest=NULL,"
+            "connected_at=NULL,checkup=NULL,paid_daily_cap_usd=NULL,paid_monthly_cap_usd=NULL "
+            "WHERE id=?",
+            (utc_now(), identifier),
+        )
+
+    def forget_project(self, identifier: int) -> None:
+        """Take a project off the list once its folder is gone, with its kept files."""
+        project = self.project(identifier)
+        if not os.path.isdir(project["path"]):
+            if not self._is_gone(project["path"]):
+                raise LibraryError("Its folder cannot be reached right now, so it may come back.")
+        elif self.project_files(identifier) or project["connected_at"]:
+            raise LibraryError("This project is still in its folder. Remove it from there first.")
+        with self.store.connection() as conn:
+            self._retire_project(conn, identifier)
 
     def _look_after(self, folder: Path, examples: dict[Path, list[Path]]) -> None:
         """Look at the ``.env`` files of every project in a folder, also of one without any yet."""
@@ -2011,6 +2227,7 @@ class Library:
                 "path": row["path"],
                 "owner": row["owner"],
                 "exists": os.path.isdir(row["path"]),
+                "gone": self._is_gone(row["path"]),
                 "computer": os.path.normcase(row["path"]) == home,
                 "remote": row["remote"],
                 "git_email": row["git_email"],

@@ -255,7 +255,7 @@ All on `127.0.0.1`, with the browser session or the local key (`quotamesh key`) 
 | `GET /api/files/{id}/versions`, `POST /api/files/{id}/create` | Kept `.env` files |
 | `GET /api/devices/places`, `POST` and `DELETE /api/devices`, `POST /api/devices/sync`, `code`, `name` | Other devices. Starting and the code need the browser session |
 | `GET` and `POST /api/keys/{id}/replace` | Show, then write another key |
-| `PATCH /api/projects/{id}`, `POST /api/projects/owner` | Owner and spending limits |
+| `PATCH` and `DELETE /api/projects/{id}`, `POST /api/projects/owner` | Owner and spending limits; take a project off the list whose folder is gone |
 | `POST /api/projects/{id}/checkup` | The check-up; with a change, its lines, then the change |
 | `POST /api/leftovers`, `POST /api/projects/{id}/history` | Copies of saved keys: tool or file, and which key. Browser session only |
 | `GET /api/calendar`, `GET /api/handover` | End dates as a calendar file; the list of accounts and keys, without values |
