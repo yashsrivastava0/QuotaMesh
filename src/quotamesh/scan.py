@@ -25,10 +25,13 @@ from quotamesh import formats
 from quotamesh.envfile import MAX_BYTES, MAX_VALUE, EnvFileError, Secret, assignments
 from quotamesh.recognize import (
     EMAIL,
+    PASSWORD_WORDS,
     TOKEN_PREFIX,
     Match,
     addresses,
     email_for,
+    has_card,
+    holds_secret,
     identify,
     in_browser,
     label_for,
@@ -37,7 +40,9 @@ from quotamesh.recognize import (
     recognize,
     tags_for,
     username_for,
+    words,
 )
+from quotamesh.services import CATEGORIES, service, services
 
 MAX_DEPTH = 10
 MAX_DIRECTORIES = 200_000
@@ -259,6 +264,7 @@ class FileScan:
     tokens: list[tuple[str, str]] = field(default_factory=list)  # (variable, QuotaMesh token)
     problem: str | None = None
     text: Secret | None = None  # a whole .env file, which is kept encrypted
+    left_out: dict[str, int] | None = None  # rows, notes and codes of an export not taken over
 
 
 def is_link(entry: os.DirEntry) -> bool:
@@ -632,24 +638,42 @@ def recognise_rows(
     return scan
 
 
-# Column names in the exports of browsers and password managers, without spaces and marks.
+# --- Exports of browsers and password managers -------------------------------------------------
+
+# Column names, without spaces and marks.
 LOGIN_COLUMNS = {
     "password": ("password", "loginpassword"),
-    "username": ("username", "loginusername", "login", "user", "email"),
+    "username": ("username", "loginusername", "loginname", "login", "user", "email"),
+    "email": ("email",),
     "site": ("url", "loginuri", "website", "weburl", "address", "urls"),
     "name": ("name", "title", "account"),
     "note": ("note", "notes", "extra", "comments"),
+    "type": ("type",),
+    "fields": ("fields",),
+    "code": ("totp", "logintotp", "otpauth"),
 }
+PERSONAL = re.compile(r"card|bank|identity|passport|driver|insurance|social", re.IGNORECASE)
+# What signs a person in besides the password. Kept beside it, it would protect nothing.
+CODES = re.compile(
+    r"otp|\b[2m] ?fa\b|two.?factor|authenticator|\b(?:pin|cvv|cvc|seed)\b"
+    r"|\brecovery (?:code|key|phrase)|\bbackup (?:code|phrase)",
+    re.IGNORECASE,
+)
+PEM = re.compile(r"-----BEGIN ([A-Z ]*PRIVATE KEY)-----.{1,16000}?-----END \1-----", re.DOTALL)
+MAX_NOTE = 500
 
 
 def read_logins(text: str) -> FileScan | None:
-    """Logins exported as CSV by a browser or a password manager. None when it is something else."""
+    """Logins, and notes with keys, exported as CSV. None when it is something else.
+
+    One-time codes, cards and identities are not taken over. ``left_out`` counts what was not.
+    """
     head = text.partition("\n")[0].lower()
     if head.count(",") < 2 or "password" not in head or "=" in head:
         return None
-    found = []
+    scan = FileScan(left_out={"rows": 0, "notes": 0, "codes": 0})
     try:
-        rows = csv.DictReader(io.StringIO(text))
+        rows = csv.DictReader(io.StringIO(text, newline=""))
         names = {re.sub(r"[^a-z]", "", name.lower()): name for name in rows.fieldnames or ()}
         columns = {
             field: next((names[name] for name in known if name in names), None)
@@ -658,37 +682,129 @@ def read_logins(text: str) -> FileScan | None:
         if not columns["password"]:
             return None
         for line, row in enumerate(rows, 2):
-            cell = {f: (row.get(c) or "").strip() if c else "" for f, c in columns.items()}
-            value = cell["password"]
-            if not value or len(value) > MAX_VALUE:
-                continue
-            match = recognize("API_KEY", value)
-            if not match or not match.certain:
-                match = Match("password", "password", False)
-            site = website(cell["site"])
-            host = urlsplit(site).hostname.removeprefix("www.") if site else ""
-            name = cell["name"] if "://" not in cell["name"] else ""
-            label = (name or host or cell["username"] or "Login")[:100]
-            user = cell["username"][:200] or None
-            email = user if user and EMAIL.fullmatch(user) else None
-            note = cell["note"][:500] or None
-            found.append(
-                Found(
-                    re.sub(r"\W+", "_", label).strip("_").upper() + "_PASSWORD",
-                    Secret(value),
-                    match,
-                    line,
-                    False,
-                    label,
-                    user,
-                    email=email,
-                    note=note,
-                    site=site,
-                )
-            )
+            cell = {f: (row.get(c) or "") if c else "" for f, c in columns.items()}
+            if any(cell.values()):
+                _read_row(scan, line, cell)
     except csv.Error:
         return FileScan(problem="This CSV file could not be read.")
-    return FileScan(found, problem=None if found else "No password was found in this CSV file.")
+    if not scan.found and not scan.ids:
+        return FileScan(problem="No password or key was found in this CSV file.")
+    return scan
+
+
+def _read_row(scan: FileScan, line: int, cell: dict[str, str]) -> None:
+    """One row of an export: its login, and the keys that somebody wrote into its note."""
+    value, note = cell.pop("password"), cell.pop("note").strip()
+    cell = {name: text.strip() for name, text in cell.items()}
+    told = dict(row.rsplit(": ", 1) for row in cell["fields"].splitlines() if ": " in row)
+    own = _own(told)
+    if own and not value:
+        value, note = note, told.get("Note", "")
+    elif not own:
+        note = f"{note}\n{cell['fields']}".strip()
+    user = (cell["username"] or cell["email"])[:200]
+    site = website(re.split(r"[\s,]+", cell["site"])[0])
+    host = urlsplit(site).hostname.removeprefix("www.") if site else ""
+    name = cell["name"] if "://" not in cell["name"] else ""
+    label = (name or host or user or "Login")[:100]
+    email = next(
+        (e for e in (user, cell["email"], told.get("Email", "")) if EMAIL.fullmatch(e)), None
+    )
+
+    found = []
+    if value.strip() and len(value) <= MAX_VALUE and not cell["site"].startswith("chrome:"):
+        match = own or _match_login(label, value, user)
+        key = match.kind != "password"
+        variable = told.get("Variable") or "API_KEY"
+        if not key:
+            variable = re.sub(r"\W+", "_", label).strip("_").upper() + "_PASSWORD"
+        elif user == email and not service(match.service).username:
+            user = ""
+        found.append(
+            Found(
+                variable,
+                Secret(value if own or not key else value.strip()),
+                match,
+                line,
+                False,
+                label,
+                user or None,
+                email=email,
+                tags=tuple(tags_for(variable, value, match)) if key else (),
+                testable=not not_an_api_key(variable, match),
+                site=site if not key or match.service == "unknown" else None,
+            )
+        )
+    typed = re.match(r"NoteType:\s*(.+)", note)
+    personal = PERSONAL.search(cell["type"] or (typed[1] if typed else ""))
+    inside = [] if personal else _keys_in(label, note)
+    rest = note
+    for key in inside:
+        rest = rest.replace(key.value.reveal(), "\0")
+    if inside:
+        rest = "\n".join(text for text in rest.splitlines() if text.strip() and "\0" not in text)
+    if found or not has_card(rest):
+        alone = len(inside) == 1 and not found
+        for key in inside:
+            named = label if alone or key.match.kind == "password" else key.label or label
+            found.append(replace(key, line=line, label=named, email=key.email or email))
+
+    left = scan.left_out
+    left["codes"] += bool(cell["code"])
+    left["rows"] += not found
+    keep = rest[:MAX_NOTE] if rest and not holds_secret(rest) else None
+    left["notes"] += bool(found and rest and keep != rest)
+    for entry in found:
+        (scan.ids if entry.match.kind == "id" else scan.found).append(replace(entry, note=keep))
+
+
+def _own(told: dict[str, str]) -> Match | None:
+    """What QuotaMesh's own export says about an entry, so that it comes back as the same one."""
+    kind = next((id for id, name in CATEGORIES.items() if name == told.get("Kind")), None)
+    known = next((s.id for s in services().values() if s.name == told.get("Service")), None)
+    other = "password" if kind == "password" else "unknown"
+    return Match(known or other, kind, False) if kind else None
+
+
+def _match_login(label: str, value: str, user: str) -> Match:
+    """People keep keys in password managers too: "OpenWeather API key", without a user name."""
+    match = recognize("API_KEY", value)
+    if match and match.certain:
+        return match
+    named = None if user else recognize(formats.spoken(label), value)
+    return named if named and named.service != "unknown" else Match("password", "password", False)
+
+
+def _is_code(name: str, value: str) -> bool:
+    """One-time password seeds and recovery codes, by their name or by how they look."""
+    looks = re.fullmatch(r"(?i:otpauth:.*)|[A-Z2-7]{16,}=*", value)
+    return bool(looks or CODES.search(name.replace("_", " ")))
+
+
+def _keys_in(title: str, text: str) -> list[Found]:
+    """Keys and passwords in a note. Codes for signing in are left alone."""
+    if _is_code(title, ""):
+        return []
+    if text.startswith("{") and (account := _service_account(text)).found:
+        return account.found
+    name = formats.spoken(title)
+    rows = [(name, pem.group(), 1, False) for pem in PEM.finditer(text)]
+    text = PEM.sub("", text).strip()
+    parts = text.split()
+    rows += formats.tree(text) if text.startswith("{") else formats.note(text)
+    rows += [("in code", part, 1, False) for part in parts if "://" in part and "@" in part]
+    rows += [("in code", row[1], 1, False) for row in formats.code(text.encode())]
+    keys = recognise_rows([row for row in rows if not _is_code(*row[:2])]).found
+    if not keys and len(parts) == 1 and not _is_code(name, text):
+        keys = recognise_rows([(name, text, 1, False)]).found
+    found = {}
+    for key in keys:
+        value = key.value.reveal()
+        # "Password reset: ask Anna" is no password.
+        password = " " not in value and words(key.name)[-1] in PASSWORD_WORDS
+        if key.match.kind != "password" or password:
+            found.setdefault(value, key if key.name.isupper() else replace(key, name="API_KEY"))
+    return list(found.values())
 
 
 def website(text: str | None) -> str | None:
@@ -708,9 +824,9 @@ def website(text: str | None) -> str | None:
 
 def read_pasted(text: str) -> FileScan:
     """Recognise a pasted key, ``NAME=value`` line, exported logins, or whole file."""
-    text = text.strip().removeprefix("\ufeff")
-    if logins := read_logins(text):
+    if logins := read_logins(text.lstrip("\ufeff \t\r\n")):
         return logins
+    text = text.strip().removeprefix("\ufeff")
     if len(text) > MAX_BYTES:
         return FileScan(problem="That is too long. Add the project's folder instead.")
     if re.match(r"\{\s*\"", text):

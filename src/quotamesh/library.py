@@ -36,6 +36,7 @@ from quotamesh.recognize import (
     in_browser,
     not_an_api_key,
     recognize,
+    services_at,
     tags_for,
 )
 from quotamesh.scan import (
@@ -625,6 +626,20 @@ class Library:
         login_id, _ = self._save_found(conn, login, owner, source=source)
         conn.execute("UPDATE credentials SET login_id=? WHERE id=?", (login_id, identifier))
 
+    def _link_login(self, conn, identifier: int) -> None:
+        """Show a login beside the keys of its account: the same service and the same email."""
+        login = conn.execute("SELECT * FROM credentials WHERE id=?", (identifier,)).fetchone()
+        known, email = services_at(login["site"], login["label"]), (login["email"] or "").lower()
+        for row in conn.execute(
+            "SELECT id,provider_id,email,account_json FROM credentials WHERE login_id IS NULL "
+            "AND deleted_at IS NULL AND kind NOT IN ('password','id')"
+        ).fetchall():
+            account = row["email"] or json.loads(row["account_json"] or "{}").get("email") or ""
+            if email and account.lower() == email and row["provider_id"] in known:
+                conn.execute(
+                    "UPDATE credentials SET login_id=? WHERE id=?", (identifier, row["id"])
+                )
+
     @staticmethod
     def _login(name: str, password: Secret, username: str | None) -> Found:
         match = Match("password", "password", False)
@@ -929,14 +944,17 @@ class Library:
             raise LibraryError(scan.problem)
         if not scan.found and not scan.ids:
             raise LibraryError("No key was found in that text.")
-        added, existing = [], []
+        added, existing, logins = [], [], []
         with self.store.connection() as conn:
             self.store._begin_immediate(conn)
             for found in (*scan.found, *scan.ids):
                 identifier, new = self._save_found(conn, found, clean(owner, 40), source="paste")
                 (added if new else existing).append(identifier)
+                logins += [identifier] if found.match.kind == "password" else []
+            for identifier in logins:
+                self._link_login(conn, identifier)
         self.announce(added)
-        return {"added": added, "existing": existing}
+        return {"added": added, "existing": existing, "left_out": scan.left_out}
 
     def announce(self, added: list[int]) -> None:
         """One line per new key, or a single one for many."""
