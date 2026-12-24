@@ -12,6 +12,7 @@ import re
 from collections.abc import Collection, Iterable
 from contextlib import suppress
 from dataclasses import asdict, dataclass, field
+from dataclasses import replace as changed
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -43,6 +44,8 @@ class Change:
     service: str
     edits: list[Edit] = field(default_factory=list)
     shown: list[dict[str, Any]] = field(default_factory=list)
+    # Rows of ``connections`` with other lines for Undo. The file itself has a token there.
+    behind: dict[int, list[Edit]] = field(default_factory=dict)
 
 
 @dataclass
@@ -52,7 +55,10 @@ class Plan:
     keys: set[int] = field(default_factory=set)
 
     def version(self, library: Library) -> str:
-        content = [[c.file, c.service, [asdict(e) for e in c.edits]] for c in self.changes]
+        content = [
+            [c.file, c.service, [asdict(e) for e in sum(c.behind.values(), c.edits)]]
+            for c in self.changes
+        ]
         return library.store.vault.digest(json.dumps(content))[:32]
 
     def view(self, library: Library, root: str | None = None) -> dict[str, Any]:
@@ -266,7 +272,8 @@ def _write(changes: list[Change]) -> None:
     """Apply the edits to every file, or to none of them."""
     by_file: dict[str, list[Edit]] = {}
     for change in changes:
-        by_file.setdefault(change.file, []).extend(change.edits)
+        if change.edits:
+            by_file.setdefault(change.file, []).extend(change.edits)
     before = {file: envwrite.read(Path(file)) for file in by_file}
     after = {file: envwrite.apply(before[file], edits) for file, edits in by_file.items()}
     written = []
@@ -438,7 +445,10 @@ def _by_hand(library: Library, edit: Edit, line: int | None) -> dict[str, Any]:
 
 
 def plan_replace(library: Library, old_id: int, new_id: int) -> Plan:
-    """Write one saved key over another in every file that uses it directly."""
+    """Write one saved key over another in every file that uses it.
+
+    A connected file holds a token, so there the key changes in the lines that Undo puts back.
+    """
     old_key, new_key, plan = library.key(old_id), library.key(new_id), Plan()
     if old_id == new_id or old_key["provider_id"] != new_key["provider_id"]:
         raise LibraryError("Choose another key of the same service.")
@@ -451,6 +461,9 @@ def plan_replace(library: Library, old_id: int, new_id: int) -> Plan:
     hints = [(old_value, old_key["hint"]), (new_value, new_key["hint"])]
     for file in library.key_files(old_id):
         path = Path(file)
+        if behind := _behind(library, file, old_value, new_value, hints):
+            behind.service = old_key["provider_id"]
+            plan.changes.append(behind)
         found = [
             f for f in library.read(path).found if not f.commented and f.value.reveal() == old_value
         ]
@@ -493,6 +506,22 @@ def plan_replace(library: Library, old_id: int, new_id: int) -> Plan:
     return plan
 
 
+def _behind(library: Library, file: str, old: str, new: str, hints) -> Change | None:
+    """The same key in the lines that a connected file had before."""
+    project, change = library.project_of_file(file), None
+    rows = library.connected_edits(project).get(file, {}) if project else {}
+    for number, edits in rows.items():
+        for place, edit in enumerate(edits):
+            name, value = envwrite.pair(edit.old or "")
+            line = value == old and _with_value("env", edit.old, name, old, new)
+            if line:
+                change = change or Change(file, "")
+                after = change.behind.setdefault(number, list(edits))
+                after[place] = changed(edit, old=line)
+                change.shown.append(_show(edit.line, edit.old, line, hints))
+    return change
+
+
 def _rows(kind: str, lines: list[str]) -> list[tuple[str, str, int]]:
     """(variable, value, line) of every setting that counts."""
     text = "".join(lines).lstrip(envwrite.BOM)
@@ -531,9 +560,30 @@ def replace(
         except EnvFileError as exc:
             raise LibraryError(str(exc)) from None
         projects = {library.project_of_file(change.file) for change in plan.changes}
+        for change in plan.changes:
+            if change.behind:
+                _change_behind(library, change, old_id, new_id)
         for project in projects - {None}:
             library.event("replaced", new_id, project)
-        for change in plan.changes:
-            library.scan_file(change.file)
+        files = {change.file for change in plan.changes}
+        for file in files:
+            library.scan_file(file)
         retired = retire and library.retire(old_id, new_id)
-    return {"files": len(plan.changes), "retired": retired}
+    return {"files": len(files), "retired": retired}
+
+
+def _change_behind(library: Library, change: Change, old_id: int, new_id: int) -> None:
+    project, vault = library.project_of_file(change.file), library.store.vault
+    with library.store.connection() as conn:
+        for row, edits in change.behind.items():
+            text = json.dumps([asdict(edit) for edit in edits])
+            conn.execute(
+                "UPDATE connections SET edits=? WHERE id=?",
+                (vault.seal(text, f"connection:{project}"), row),
+            )
+        # The key behind the token in this file is the new one now.
+        conn.execute(
+            "UPDATE OR REPLACE sightings SET credential_id=? "
+            "WHERE credential_id=? AND file=? AND linked=1",
+            (new_id, old_id, change.file),
+        )

@@ -106,6 +106,8 @@ paid by the project's owner and is not known to be broken.
 1. `add_successor` saves the new key with the service, owner, account and tags of the old one. It is
    checked at once, so a rejected key never reaches a file.
 2. `wiring.plan_replace` shows the lines, and `replace` writes them in every file that has the old key.
+   A connected file holds a token instead, so there the key changes in the saved lines that Undo
+   puts back, and in the kept copy.
 3. With `retire`, the old key is marked as replaced. It keeps being tested. Until its service refuses
    it, Home says that it still works. The refusal is then good news, not an alarm.
 4. The page lists what only a person can do: other devices, servers, files in unusual formats, and
@@ -235,7 +237,7 @@ and monthly limits (UTC) are checked before each call; calls already running can
 
 ## Storage
 
-Schema version 7, in `quotamesh.db` in the data folder.
+Schema version 8, in `quotamesh.db` in the data folder.
 
 | Table | Holds |
 | --- | --- |

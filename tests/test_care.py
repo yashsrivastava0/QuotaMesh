@@ -17,10 +17,12 @@ from cryptography.x509.oid import NameOID
 from test_library import write
 from test_recognize import CLAUDE, OPENAI, fake
 
-from quotamesh import care, checkup, fill, review, wiring
+from quotamesh import care, checkup, fill, launch, review, wiring
 from quotamesh.check import Result
+from quotamesh.exchange import collect_device, join_device
 from quotamesh.library import Library, LibraryError
 from quotamesh.monitor import FileWatch
+from quotamesh.recognize import TOKEN_PREFIX
 from quotamesh.scan import read_pasted
 from quotamesh.store import Store
 
@@ -658,3 +660,71 @@ def test_pipes_and_other_encodings_do_not_stop_a_check_up(library, code):
     view = do(library, project(library)["id"], "fill", **options, template=".env.example")
     assert view["changes"][0]["new"]
     assert (root / ".env.local").read_text() == "ANTHROPIC_API_KEY=\nMAIL_TOKEN=\nA=1\n"
+
+
+# --- Changed keys in a connected project, and back again --------------------------------------------
+
+
+def connected(library, code):
+    """The project ``shop`` with one connected key, and its number."""
+    library.store.set_setting("recovery_saved_at", "2999-01-01T00:00:00+00:00")
+    write(code / "shop/.env", f"PORT=1\nANTHROPIC_API_KEY={CLAUDE}\n")
+    scan(library, code)
+    number, site = project(library)["id"], "http://127.0.0.1:8787"
+    library.update_project(number, {"owner": "Company"})
+    plan = wiring.plan_connect(library, number, site)
+    wiring.connect(library, number, site, plan.version(library))
+    return number
+
+
+def takes_over(library, old, value):
+    new = library.add_successor(old, value)
+    plan = wiring.plan_replace(library, old, new)
+    assert value not in json.dumps(plan.view(library))
+    return new, wiring.replace(library, old, new, plan.version(library), retire=True)
+
+
+def test_a_connected_project_gets_the_new_key_too(library, code):
+    number, file = connected(library, code), code / "shop/.env"
+    before, old = file.read_text(), library.all_keys()[0]["id"]
+    new, result = takes_over(library, old, NEW_CLAUDE)
+    assert result == {"files": 1, "retired": True}  # nothing here needs the old one any more
+    assert file.read_text() == before and TOKEN_PREFIX in before
+    assert [p["connected"] for p in saved(library, "Claude")["places"] if not p["gone"]] == [True]
+    assert [k["id"] for k in library.keys_for(library.project(number), "anthropic")] == [new]
+    started = launch.values(library.store, code / "shop")
+    assert started["ANTHROPIC_API_KEY"].startswith(TOKEN_PREFIX)
+    kept = library.kept_file(project(library)["files"][0]["id"])["content"]
+    assert kept == f"PORT=1\nANTHROPIC_API_KEY={NEW_CLAUDE}\n"
+    library.remove_key(old)  # Undo does not need it either
+    assert wiring.disconnect(library, number) == {"files": 1, "missed": [], "left": []}
+    assert file.read_text() == kept
+
+
+def test_going_back_to_the_earlier_key_puts_it_in_use_again(library, code):
+    write(code / "shop/.env", f"ANTHROPIC_API_KEY={CLAUDE}\n")
+    scan(library, code)
+    library.update_project(project(library)["id"], {"owner": "Company"})
+    first = library.all_keys()[0]["id"]
+    second, _ = takes_over(library, first, NEW_CLAUDE)
+    assert takes_over(library, second, CLAUDE)[0] == first
+    assert saved(library, "Claude")["id"] == first and not library.key(first)["replaced_at"]
+    assert library.key(second)["replaced_at"]
+    shop = library.project(project(library)["id"])
+    assert [key["id"] for key in library.keys_for(shop, "anthropic")] == [first]
+
+
+def test_a_replaced_key_stays_replaced_when_another_clock_is_ahead(library, code, tmp_path):
+    write(code / "shop/.env", f"ANTHROPIC_API_KEY={CLAUDE}\n")
+    scan(library, code)
+    old, ahead = library.all_keys()[0]["id"], "2999-01-01T00:00:00+00:00"
+    with library.store.connection() as conn:
+        conn.execute("UPDATE credentials SET edited_at=? WHERE id=?", (ahead, old))
+    other, device = Library(Store(tmp_path / "other")), {"id": "a" * 16, "name": "A", "system": ""}
+    join_device(other, device, collect_device(library))
+    takes_over(library, old, NEW_CLAUDE)
+    join_device(other, device, collect_device(library))
+    join_device(library, device | {"id": "b" * 16}, collect_device(other))
+    for each in (library, other):
+        assert saved(each, "Claude (old)")["replaced_at"]
+        assert not saved(each, "Claude")["replaced_at"]
