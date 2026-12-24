@@ -203,7 +203,7 @@ TRIVIAL = frozenset(
 FAKE = re.compile(
     r"(?i)(?:^|[^a-z])(?:your|my|the|insert|enter|add|paste|put|replace)[\w\- ]*"
     r"(?:key|token|secret|password|here|value)(?:$|[^a-z])|xxxx|placeholder|change[_-]?(?:me|this|it)"
-    r"|dummy|<[^>]+>|\*{4,}|\.\.\.|_here$|-here$"
+    r"|dummy|<[^>]+>|\*{4,}|\.\.\.|…|_here$|-here$"
 )
 REFERENCE = re.compile(
     r"^\$\{?[A-Za-z_]|\$\{[A-Za-z_]|^\{\{.*\}\}$|^op://|^\$\(|^vault:|^encrypted:"

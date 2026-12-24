@@ -718,7 +718,10 @@ def read_pasted(text: str) -> FileScan:
         if public := identify("KEY", text):
             found = Found("ID", Secret(text), public, 1, False, label_for("KEY", public))
             return FileScan(ids=[found])
-        match = recognize("API_KEY", text) or Match("unknown", "other", False)
+        match = recognize("API_KEY", text)
+        if not match and " " in text and not text.startswith("-----BEGIN"):
+            return FileScan(problem="No key was found in that text. Paste only the key itself.")
+        match = match or Match("unknown", "other", False)
         tags = tuple(tags_for("API_KEY", text, match))
         label = label_for("Key", match)
         return FileScan([Found("API_KEY", Secret(text), match, 1, False, label, tags=tags)])
