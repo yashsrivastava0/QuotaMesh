@@ -33,6 +33,15 @@ STOP_SECONDS = 2  # How long calls that are still running may take when the app 
 logger = logging.getLogger("quotamesh")
 
 
+# What the save dialog says about each kind of file: what it is, and a word of advice.
+SAVED_FILES = {
+    ".qmr": ("QuotaMesh recovery file", "Keep this file somewhere other than this computer"),
+    ".ics": ("Calendar file", "Save the end dates, then open the file in your calendar"),
+    ".html": ("Web page", "Save the list"),
+    ".csv": ("Table", "Save the list"),
+}
+
+
 class DesktopError(RuntimeError):
     """QuotaMesh cannot start. The message is written for the person using the app."""
 

@@ -129,6 +129,21 @@ def shell(text: str) -> Iterator[Row]:
             yield found[1], _clean(found[2]), number, False
 
 
+NOTE = re.compile(r"\s*(?:[-*•]\s+)?(?:export\s+)?([^\W\d][\w .()/-]{0,60}?)\s*[:=]\s*(\S.*)")
+
+
+def note(text: str) -> Iterator[Row]:
+    """``API key: …`` or ``NAME=value`` on a line of its own, as people write it into a note."""
+    for number, raw in enumerate(text.splitlines(), start=1):
+        if found := NOTE.match(raw):
+            yield spoken(found[1]), _clean(found[2]), number, False
+
+
+def spoken(text: str) -> str:
+    """A name as people say it, as a variable: "OpenAI API key" is about OPENAI, not OPEN_AI."""
+    return _name(text).upper()
+
+
 # --- Files of single tools -------------------------------------------------------------------
 
 LINKS = {

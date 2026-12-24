@@ -19,7 +19,7 @@ from pathlib import Path
 
 import clr
 
-from quotamesh.desktop import STOP_SECONDS, DesktopApp, forget_later
+from quotamesh.desktop import SAVED_FILES, STOP_SECONDS, DesktopApp, forget_later
 from quotamesh.instance import listen
 
 NAME = "QuotaMesh"
@@ -145,9 +145,10 @@ class WindowsShell:
     def choose_save_file(self, name: str) -> Path | None:
         def ask():
             dialog = Forms.SaveFileDialog()
-            dialog.Title = "Keep this file somewhere other than this computer"
+            ending = Path(name).suffix
+            kind, dialog.Title = SAVED_FILES[ending]
             dialog.FileName = name
-            dialog.Filter = "QuotaMesh recovery file (*.qmr)|*.qmr"
+            dialog.Filter = f"{kind} (*{ending})|*{ending}"
             with self.app.front() as owner:
                 chosen = dialog.ShowDialog(owner) == Forms.DialogResult.OK
             return Path(str(dialog.FileName)) if chosen else None

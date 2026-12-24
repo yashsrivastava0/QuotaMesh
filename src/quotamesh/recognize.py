@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import functools
 import json
 import math
 import re
@@ -308,6 +309,27 @@ def service_for_url(url: str) -> Service | None:
     return next((s for s in services().values() if host in s.hosts), None)
 
 
+def _domain(url: str) -> str:
+    return ".".join((urlsplit(url).hostname or "").split(".")[-2:])
+
+
+@functools.cache
+def _domains() -> dict[str, set[str]]:
+    """Which services have their pages or their API on a domain."""
+    found: dict[str, set[str]] = {}
+    for known in services().values():
+        for url in (known.manage_url, *(f"//{host}" for host in known.hosts)):
+            found.setdefault(_domain(url), set()).add(known.id)
+    return found
+
+
+def services_at(site: str | None, name: str) -> set[str]:
+    """Services that a login may be for: those on the same domain, and the one in its name."""
+    named = service_for_name(re.sub(r"\W+", "_", name).upper())
+    here = _domains().get(_domain(site), set()) if site else set()
+    return here | ({named.id} if named else set())
+
+
 ADDRESS_WORDS = frozenset(["BASE", "API", "URL", "URI", "ENDPOINT", "HOST", "SERVER"])
 
 
@@ -567,6 +589,32 @@ def identify(name: str, value: str) -> Match | None:
 
 EMAIL = re.compile(r"[\w.+-]{1,64}@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,24}")
 LOGIN_WORDS = ("EMAIL", "USER_EMAIL", "USERNAME", "USER", "USER_NAME", "LOGIN", "ACCOUNT", "ID")
+
+
+SECRET_TEXT = re.compile(
+    r"\b(?:pass(?:word|wd|phrase|code)?|pwd|pw|pin|cvv|cvc|t?otp|[2m]fa|seed)s?\b|otpauth:|-----BEGIN"
+    r"|\b(?:secret|token|key|code)s?\b\s*(?:[:=]\s*\S|is\b|(?=\S*\d)\S{3})",
+    re.IGNORECASE,
+)
+
+
+def has_card(text: str) -> bool:
+    """Whether a text holds the number of a payment card: 13 to 19 digits that add up."""
+    for found in re.finditer(r"(?<!\d)\d(?:[ -]?\d){12,18}(?!\d)", text):
+        digits = [int(char) for char in reversed(found.group()) if char.isdigit()]
+        if (sum(digits[::2]) + sum(sum(divmod(2 * d, 10)) for d in digits[1::2])) % 10 == 0:
+            return True
+    return False
+
+
+def holds_secret(text: str) -> bool:
+    """Whether a note may hold a password, a code or a card number.
+
+    It says yes too often on purpose: notes are stored and printed as readable text.
+    """
+    text = EMAIL.sub(" ", re.sub(r"https?://[^\s?@#]+(?=\s|$)", " ", text))
+    mixed = re.search(r"(?<!\S)(?=\S*\d)(?=\S*[^\W\d])\S{8,}", text)
+    return bool(SECRET_TEXT.search(text) or mixed) or has_card(text)
 
 
 def _before(parts: tuple[str, ...], stop: frozenset[str]) -> tuple[str, ...]:
