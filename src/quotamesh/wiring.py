@@ -255,8 +255,8 @@ def _plan_address(change, known, active, lines, key_item, here, key_name) -> str
 
 def needs_recovery(library: Library, keys: Iterable[int]) -> bool:
     """True while a key would exist only in the vault, without a recovery file that has it."""
-    saved = library.store.setting("recovery_saved_at")
-    return not saved or any(library.key(key)["created_at"] > saved for key in keys)
+    saved, rows = library.store.setting("recovery_saved_at"), map(library.key, keys)
+    return not saved or any(max(r["created_at"], r["arrived_at"] or "") > saved for r in rows)
 
 
 def _write(changes: list[Change]) -> None:

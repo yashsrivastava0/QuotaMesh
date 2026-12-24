@@ -58,7 +58,11 @@ def remote(root: Path) -> str | None:
         r"(?:\w+://)?(?:[^@/\s]+@)?([\w-]+(?:\.[\w-]+)+)(?::\d+(?=/))?[:/]+([^\s?#]+?)(?:\.git)?/?",
         address,
     )
-    return f"{found[1]}/{found[2]}".lower()[:300] if found else None
+    if not found:
+        return None
+    # "github.com-work" is a name from ~/.ssh/config that tells two accounts apart.
+    host = re.sub(r"^(github\.com|gitlab\.com|bitbucket\.org)-[\w-]+$", r"\1", found[1].lower())
+    return f"{host}/{found[2]}".lower()[:300]
 
 
 def email(root: Path) -> str | None:
