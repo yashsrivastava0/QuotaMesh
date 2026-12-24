@@ -728,3 +728,53 @@ def test_a_replaced_key_stays_replaced_when_another_clock_is_ahead(library, code
     for each in (library, other):
         assert saved(each, "Claude (old)")["replaced_at"]
         assert not saved(each, "Claude")["replaced_at"]
+
+
+# --- Links, files that are there already, and news that is told once --------------------------------
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs symbolic links")
+def test_a_worktree_with_a_link_to_the_file_lacks_nothing(library, code):
+    for name in ("shop", "shop-2"):
+        repository(code / name)
+        write(code / name / ".env.example", "ANTHROPIC_API_KEY=\n")
+    write(code / "shop/.env", f"ANTHROPIC_API_KEY={CLAUDE}\n")
+    (code / "shop-2/.env").symlink_to(code / "shop/.env")
+    scan(library, code)
+    assert library.waiting() == []
+    assert not any("no .env" in note.text for note in review.folder(code / "shop-2"))
+    (code / "shop-2/.env").unlink()
+    scan(library, code)
+    assert [row["name"] for row in library.waiting()] == ["shop-2"]
+
+
+def test_a_worktree_with_one_of_the_files_gets_the_others(library, code):
+    for name in ("shop", "shop-2"):
+        repository(code / name)
+    write(code / "shop/.env", f"ANTHROPIC_API_KEY={CLAUDE}\n")
+    write(code / "shop/apps/api/.env", "PORT=1\n")
+    write(code / "shop/apps/web/.env", f"STRIPE_SECRET_KEY={STRIPE}\n")
+    mine = write(code / "shop-2/apps/api/.env", "PORT=2\n")
+    scan(library, code)
+    row = library.waiting()[0]
+    files = [file["id"] for file in row["source"]["files"]]
+    view = do(library, row["id"], "copy", files=files)
+    assert [change["file"] for change in view["changes"]] == [".env", "apps/web/.env"]
+    assert (code / "shop-2/apps/web/.env").exists() and mine.read_text() == "PORT=2\n"
+
+
+def test_lost_lines_are_told_once(library, code):
+    text = f"ANTHROPIC_API_KEY={CLAUDE}\nSTRIPE_SECRET_KEY={STRIPE}\nOPENAI_API_KEY={OPENAI}\n"
+    file = write(code / "shop/.env", text)
+    scan(library, code)
+
+    def told(text, at):
+        file.write_text(text)
+        os.utime(file, (at, at))
+        library.scan_file(str(file))
+        return sum(event["kind"] == "lost" for event in library.events())
+
+    left = f"OPENAI_API_KEY={OPENAI}\n"
+    assert [told(left + f"PORT={n}\n", 1_900_000_000 + n) for n in range(4)] == [1, 1, 1, 1]
+    assert told("PORT=9\n", 1_900_000_010) == 2  # another line went away
+    assert told(text, 1_900_000_020) == 2 and told("PORT=9\n", 1_900_000_030) == 3

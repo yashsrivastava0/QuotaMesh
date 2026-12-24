@@ -60,6 +60,8 @@ class Prepared:
             raise LibraryError("There is nothing to change.")
         if self.version(library) != version:
             raise LibraryError("The files changed in the meantime. Look at the new lines first.")
+        if there := next((path.name for path, *_ in self.created if os.path.lexists(path)), None):
+            raise LibraryError(f"{there} already exists, so nothing was changed.")
         try:
             _write(self.changes)
         except EnvFileError as exc:
@@ -439,6 +441,8 @@ def copy(library: Library, project: dict, *, files: list[int]) -> Prepared:
             raise LibraryError("That file belongs to another project.")
         kept = library.kept_file(identifier)
         target = _env(project, kept["file"])
+        if target.exists():
+            continue  # it stays as it is, and the others are still wanted
         prepared.created.append((target, kept["content"], _listing(kept["content"])))
     return prepared
 
