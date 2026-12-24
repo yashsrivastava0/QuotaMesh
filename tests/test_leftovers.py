@@ -1,4 +1,4 @@
-"""Copies of saved keys in chats and command histories. Made-up keys and homes only."""
+"""Copies of saved keys in chats, command histories and old commits. Made-up keys and homes only."""
 
 from __future__ import annotations
 
@@ -7,7 +7,10 @@ import json
 import logging
 import os
 import re
+import subprocess
 import sys
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 from test_accounts import home, library, scan  # noqa: F401
@@ -231,18 +234,265 @@ def test_places_are_written_alike():
             assert not path.startswith("/") and "\\" not in path and "**" not in path
 
 
+# --- Old commits -----------------------------------------------------------------------------------
+
+
+class Repository:
+    def __init__(self, root: Path):
+        self.root, self.day = root, 0
+        root.mkdir(parents=True)
+        self.git("init", "-q", "-b", "main")
+
+    def git(self, *arguments, **options):
+        self.day += 1
+        moment = (datetime(2026, 1, 1, tzinfo=UTC) + timedelta(days=self.day)).isoformat()
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | {
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_AUTHOR_DATE": moment,
+            "GIT_COMMITTER_DATE": moment,
+        }
+        who = ["-c", "user.name=A", "-c", "user.email=a@example.com"]
+        done = subprocess.run(
+            ["git", *who, "-C", str(self.root), *arguments],
+            env=env,
+            check=False,
+            capture_output=True,
+            **options,
+        )
+        assert done.returncode == 0, done.stderr.decode()
+        return done.stdout.decode().strip()
+
+    def commit(self, files: dict[str, str | None]) -> str:
+        for name, text in files.items():
+            if text is None:
+                (self.root / name).unlink()
+            else:
+                write(self.root / name, text)
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "change")
+        return self.git("rev-parse", "HEAD")
+
+
+@pytest.fixture
+def shop(library, home):  # noqa: F811
+    """A project with a saved key, and its repository."""
+    repository = Repository(home / "code/shop")
+    write(repository.root / ".env", f"ANTHROPIC_API_KEY={CLAUDE}\n")
+    write(repository.root / ".gitignore", ".env\n")
+    scan(library, home / "code")
+    return repository
+
+
+def project(library):  # noqa: F811
+    return library.projects()[0]["id"]
+
+
+def test_a_deleted_key_is_found_in_an_old_commit(library, shop, caplog):  # noqa: F811
+    caplog.set_level(logging.DEBUG)
+    openai, claude = save(library, OPENAI), library.key_for_value(CLAUDE)["id"]
+    first = shop.commit({"config.js": f'const key = "{CLAUDE}"\n', "a b/ü.txt": f"-- {OPENAI}\n"})
+    shop.commit({"readme.md": "hello\n"})
+    second = shop.commit({"config.js": "const key = process.env.KEY\n"})
+    result = leftovers.history(library, project(library))
+    assert result["complete"] and result["keys"] == 2
+    rows = {row["key"]: row for row in result["found"]}
+    row = rows[claude]
+    assert (row["file"], row["removed"]) == ("config.js", True)
+    assert (row["oldest"]["commit"], row["newest"]["commit"]) == (first, second)
+    assert row["oldest"]["date"] < row["newest"]["date"] < "2026-03-01"
+    # Still there, so the only commit with it is its oldest and its newest one.
+    row = rows[openai]
+    assert (row["file"], row["removed"]) == ("a b/ü.txt", False)
+    assert row["oldest"] == row["newest"] and row["newest"]["commit"] == first
+    assert all(v not in json.dumps(result) + caplog.text for v in (CLAUDE, OPENAI, "const key"))
+
+
+def test_all_branches_and_merges_are_read(library, shop):  # noqa: F811
+    shop.commit({"a.txt": "one\n"})
+    shop.git("checkout", "-q", "-b", "other")
+    shop.commit({"a.txt": "two\n", "old.env": f"KEY={GOOGLE}\n"})
+    shop.commit({"old.env": None})
+    shop.git("checkout", "-q", "main")
+    shop.commit({"a.txt": "three\n"})
+    shop.git("merge", "-q", "--no-commit", "-s", "ours", "other")
+    write(shop.root / "a.txt", f"four {CLAUDE}\n")  # only the merge itself has this line
+    shop.git("add", "-A")
+    shop.git("commit", "-q", "-m", "merge")
+    shop.git("checkout", "-q", "-b", "short")  # merged without a trace, and then deleted
+    shop.commit({"side.txt": f"{OPENAI}\n"})
+    shop.git("checkout", "-q", "main")
+    shop.git("merge", "-q", "-m", "merge", "-s", "ours", "short")
+    shop.git("branch", "-q", "-D", "short")
+    google, openai = save(library, GOOGLE), save(library, OPENAI)
+    found = {
+        (r["key"], r["file"], r["removed"])
+        for r in leftovers.history(library, project(library))["found"]
+    }
+    claude = library.key_for_value(CLAUDE)["id"]
+    assert found == {
+        (google, "old.env", True),
+        (claude, "a.txt", False),
+        (openai, "side.txt", False),
+    }
+
+
+def test_attributes_and_long_lines_hide_nothing(library, shop, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(leftovers, "CHUNK", 1024)
+    monkeypatch.setattr(leftovers, "LONG_LINE", 4096)
+    long = "var a;" * 3000 + CLAUDE + ";b()" * 3000
+    shop.commit({".gitattributes": "* -diff\n*.js binary\n", "dist/app.js": long, "x.png": CLAUDE})
+    shop.commit({"dist/app.js": "var a;" * 3000})
+    shop.commit({"last.sql": f"--- a/dist/no.js\n+++ b/dist/no.js\n@@ -1 +1 @@\n{CLAUDE}"})
+    rows = leftovers.history(library, project(library))["found"]
+    assert [(row["file"], row["removed"]) for row in rows] == [
+        ("last.sql", False),
+        ("dist/app.js", True),
+    ]
+
+
+def test_a_private_key_is_found_by_its_lines(library, shop):  # noqa: F811
+    key = save(library, PEM)
+    shop.commit({"deploy.pem": PEM + "\n", "account.json": json.dumps({"private_key": PEM})})
+    rows = leftovers.history(library, project(library))["found"]
+    assert {(row["key"], row["file"]) for row in rows} == {
+        (key, "deploy.pem"),
+        (key, "account.json"),
+    }
+
+
+def test_a_foreign_repository_runs_nothing(library, shop, tmp_path):  # noqa: F811
+    traps = tmp_path / "traps"
+    traps.mkdir()
+
+    def run(name):
+        text = f"#!/bin/sh\ntouch '{(traps / name).as_posix()}'\ncat\n"
+        write(tmp_path / "bin" / name, text).chmod(0o755)
+        return (tmp_path / "bin" / name).as_posix()
+
+    lost = shop.git("hash-object", "-w", "--stdin", input=b"only elsewhere\n")
+    tree = shop.git("mktree", input=f"100644 blob {lost}\tlost.txt\n".encode())
+    partial = shop.git("commit-tree", tree, "-m", "partial")
+    shop.commit({".gitattributes": "*.txt diff=evil filter=evil\n", "a.txt": f"{CLAUDE}\n"})
+    shop.commit({"a.txt": "gone\n"})
+    signature = "gpgsig -----BEGIN PGP SIGNATURE-----\n \n x\n -----END PGP SIGNATURE-----"
+    signed = shop.git("cat-file", "commit", "HEAD").replace("\n\n", f"\n{signature}\n\n", 1)
+    signed = shop.git("hash-object", "-t", "commit", "-w", "--stdin", input=signed.encode() + b"\n")
+    shop.git("update-ref", "refs/heads/signed", signed)
+    commands = ["core.fsmonitor", "core.pager", "pager.log", "core.sshCommand", "core.askPass"]
+    commands += ["diff.external", "diff.evil.command", "diff.evil.textconv", "gpg.program"]
+    commands += ["filter.evil.clean", "filter.evil.smudge", "core.alternateRefsCommand"]
+    config = {name: run(name) for name in commands} | {
+        "alias.log": "!" + run("alias.log"),
+        "credential.helper": "!" + run("credential.helper"),
+        "log.showSignature": "true",
+        "log.showRoot": "false",
+        "diff.noprefix": "true",
+        "color.ui": "always",
+        "core.repositoryFormatVersion": "1",
+        "extensions.partialClone": "origin",
+        "remote.origin.promisor": "true",
+        "remote.origin.url": f"ext::sh -c touch% {(traps / 'fetched').as_posix()}",
+        "protocol.ext.allow": "always",
+    }
+    for name, value in config.items():
+        shop.git("config", name, value)
+    rows = leftovers.history(library, project(library))
+    assert rows["complete"] and [(r["file"], r["removed"]) for r in rows["found"]] == [
+        ("a.txt", True)
+    ]
+    # An older commit whose files lie elsewhere: nothing is fetched, and the answer says so.
+    shop.git("update-ref", "refs/heads/partial", partial)
+    stored = shop.root / ".git/objects" / lost[:2] / lost[2:]
+    stored.chmod(0o666)
+    stored.unlink()
+    rows = leftovers.history(library, project(library))
+    assert rows["found"] and not rows["complete"]
+    assert not list(traps.iterdir())
+    if os.name != "nt":  # the same repository does run them when nobody takes care
+        naive = ["git", "-C", str(shop.root), "-c", "log.showRoot=true", "log", "-p", "--all"]
+        for option in ("--ext-diff", "--no-ext-diff"):
+            subprocess.run([*naive, option], capture_output=True, check=False)
+        names = {trap.name for trap in traps.iterdir()}
+        assert {"gpg.program", "diff.evil.command", "diff.evil.textconv", "fetched"} <= names
+
+
+def test_a_worktree_has_the_same_history(library, shop, home):  # noqa: F811
+    shop.commit({"a.txt": CLAUDE})
+    shop.git("worktree", "add", "-q", "--detach", str(home / "code/copy"))
+    write(home / "code/copy/.env", f"ANTHROPIC_API_KEY={CLAUDE}\n")
+    scan(library, home / "code")
+    ids = [p["id"] for p in library.projects()]
+    assert len(ids) == 2 and all(leftovers.history(library, i)["found"] for i in ids)
+
+
+def test_no_key_is_in_the_command_line(library, shop, monkeypatch):  # noqa: F811
+    shop.commit({"a.txt": CLAUDE})
+    seen, real = [], subprocess.Popen
+
+    def popen(command, **options):
+        seen.append((command, options))
+        return real(command, **options)
+
+    monkeypatch.setattr(leftovers.subprocess, "Popen", popen)
+    monkeypatch.setenv("GIT_EXTERNAL_DIFF", "evil")
+    assert leftovers.history(library, project(library))["found"]
+    [(command, options)] = seen
+    assert isinstance(command, list) and not options.get("shell") and os.path.isabs(command[0])
+    assert CLAUDE not in str(command) + str(options["env"])
+    assert "GIT_EXTERNAL_DIFF" not in options["env"]
+
+
+def test_history_says_when_it_cannot_look(library, shop, home, monkeypatch):  # noqa: F811
+    assert leftovers.history(library, project(library))["found"] == []  # no commit yet
+    shop.commit({"a.txt": CLAUDE})
+    late = leftovers.history(library, project(library), seconds=0)
+    assert not late["complete"]
+    monkeypatch.setattr(leftovers, "_git", lambda: None)
+    with pytest.raises(LibraryError, match="not installed"):
+        leftovers.history(library, project(library))
+    monkeypatch.undo()
+    monkeypatch.setattr(Path, "home", lambda: home)
+    (shop.root / ".git/HEAD").write_text("broken")
+    with pytest.raises(LibraryError, match="could not read"):
+        leftovers.history(library, project(library))
+    (shop.root / ".git/HEAD").unlink()
+    with pytest.raises(LibraryError, match="no Git history"):
+        leftovers.history(library, project(library))
+
+
+def test_git_is_never_taken_from_the_current_folder(tmp_path, monkeypatch):
+    name = "git.exe" if os.name == "nt" else "git"
+    planted = write(tmp_path / name, "")
+    planted.chmod(0o755)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", os.pathsep.join(["", ".", "bin"]))
+    assert leftovers._git() != str(planted) and leftovers._git() != name
+    monkeypatch.setenv("PATH", str(tmp_path))
+    if leftovers.sys.platform != "darwin":
+        assert leftovers._git() == str(planted)
+
+
 # --- The routes ------------------------------------------------------------------------------------
 
 
-async def test_only_the_dashboard_may_look(app, browser, home):  # noqa: F811
-    added = await browser.post("/api/keys", json={"text": f"ANTHROPIC_API_KEY={CLAUDE}"})
+async def test_only_the_dashboard_may_look(app, browser, home, shop, library):  # noqa: F811
+    key = library.key_for_value(CLAUDE)["id"]  # the app has the same data folder
     write(home / ".bash_history", f"export ANTHROPIC_API_KEY={CLAUDE}\n")
-    reply = await browser.post("/api/leftovers", json={})
-    assert reply.json()["found"][0]["keys"] == [{"id": added.json()["added"][0], "times": 1}]
-    assert reply.headers["cache-control"] == "no-store" and CLAUDE not in reply.text
+    shop.commit({"a.txt": CLAUDE})
+    await browser.post("/api/folders", json={"paths": [str(home / "code")]})
+    folder = (await browser.get("/api/state")).json()["projects"][0]["id"]
+    paths = ("/api/leftovers", f"/api/projects/{folder}/history")
+    replies = [await browser.post(path, json={}) for path in paths]
+    assert [reply.status_code for reply in replies] == [200, 200]
+    assert replies[0].json()["found"][0]["keys"] == [{"id": key, "times": 1}]
+    assert replies[1].json()["found"][0]["key"] == key
+    for reply in replies:
+        assert reply.headers["cache-control"] == "no-store" and CLAUDE not in reply.text
     async with client_for(app) as program:
         program.headers["Authorization"] = "Bearer " + app.state.local_key
-        assert (await program.post("/api/leftovers", json={})).status_code == 401
+        assert [(await program.post(p, json={})).status_code for p in paths] == [401, 401]
+    assert (await browser.post("/api/projects/999/history", json={})).status_code == 404
     # The demo reads its own sample folder instead of the home.
     app.state.demo_folder = home / "samples"
     write(app.state.demo_folder / ".zsh_history", f"x {CLAUDE}")

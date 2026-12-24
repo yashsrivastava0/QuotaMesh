@@ -500,6 +500,12 @@ def find_leftovers(request: Request):
     return JSONResponse(leftovers.search(request.app.state.library, home), headers=NO_STORE)
 
 
+@router.post("/api/projects/{identifier}/history", dependencies=[Depends(in_browser)])
+def find_in_history(request: Request, identifier: int):
+    """Look for saved keys in the old commits of one project, after a press."""
+    return JSONResponse(leftovers.history(request.app.state.library, identifier), headers=NO_STORE)
+
+
 # --- Kept .env files -------------------------------------------------------------------------
 
 

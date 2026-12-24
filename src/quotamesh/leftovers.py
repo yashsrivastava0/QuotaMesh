@@ -1,4 +1,5 @@
-"""Copies of saved keys where people forget them: chats with AI assistants and command histories.
+"""Copies of saved keys where people forget them: chats with AI assistants, command histories and
+old commits.
 
 Only values that are saved already are looked for, and only after a press. Nothing is changed,
 kept or logged, and a result never holds a value or the text around it.
@@ -10,6 +11,7 @@ import json
 import os
 import re
 import stat
+import subprocess
 import sys
 import threading
 import time
@@ -25,9 +27,10 @@ from quotamesh.library import Library, LibraryError
 from quotamesh.recognize import TRIVIAL, looks_fake
 from quotamesh.scan import is_link
 
-SECONDS = 20
+SECONDS, GIT_SECONDS = 20, 60
 MAX_FILE = 200 * 1024 * 1024
 CHUNK = 1024 * 1024
+LONG_LINE = 4 * CHUNK
 MIN_LENGTH = 12  # shorter values also appear by chance
 MAX_DEPTH = 20
 
@@ -376,3 +379,181 @@ def _short(path: str, home: Path) -> str:
     with suppress(ValueError):
         return "~/" + Path(path).relative_to(home).as_posix()
     return Path(path).as_posix()
+
+
+# --- Old commits ---------------------------------------------------------------------------------
+
+# A repository's own settings may name programs that Git starts for it. Everything that could is
+# turned off here: https://git-scm.com/docs/git-config, https://git-scm.com/docs/git-log
+SAFE = {
+    "core.fsmonitor": "false",
+    "core.hooksPath": os.devnull,
+    "core.pager": "cat",
+    "core.quotePath": "false",
+    "diff.relative": "false",
+    "gc.auto": "0",
+    "log.follow": "false",
+    "log.showRoot": "true",
+    "log.showSignature": "false",
+    "maintenance.auto": "false",
+    "protocol.allow": "never",
+    "safe.bareRepository": "explicit",
+}
+OPTIONS = [
+    *["--all", "--patch", "--cc", "--full-history", "--unified=0", "--text", "--no-renames"],
+    *["--no-ext-diff", "--no-textconv", "--no-show-signature", "--no-notes", "--no-color"],
+    *["--submodule=short", "--src-prefix=a/", "--dst-prefix=b/", "--format=%x00%H %ct %cI"],
+]
+# ``--text`` also shows files that .gitattributes hides, so pictures and the like are left out.
+MEDIA = "png jpg jpeg gif webp avif ico icns bmp tif tiff psd pdf mp3 mp4 m4a mov avi webm wav ogg "
+MEDIA += "woff woff2 ttf otf eot zip gz tgz bz2 xz zst 7z rar jar whl dmg iso exe dll so dylib wasm"
+WITHOUT_MEDIA = [":/", *(f":(top,exclude,icase)*.{ending}" for ending in MEDIA.split())]
+
+# What tells the commit, the file and the start of the changed lines. Lines of a file always start
+# with a space, a plus or a minus, so nothing in a file can look like the first two or the last.
+MARK = re.compile(
+    rb"\n(?:\x00(?P<commit>[0-9a-f]+) (?P<time>\d+) (?P<date>\S*)|(?P<diff>diff )"
+    rb"|(?:---|\+\+\+) (?P<file>.+)|(?P<lines>@@+))"
+)
+
+
+MAC_TOOLS = (
+    "/Library/Developer/CommandLineTools",
+    "/Applications/Xcode.app",
+    "/var/db/xcode_select_link",
+)
+
+
+def _git() -> str | None:
+    """The program from the search path, never one that lies in the current folder."""
+    name = "git.exe" if os.name == "nt" else "git"
+    folders = os.environ.get("PATH", "").split(os.pathsep)
+    if os.name != "nt":
+        folders += ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"]  # an app starts without PATH
+    for folder in folders:
+        path = os.path.join(folder, name)
+        if not os.path.isabs(folder) or not os.path.isfile(path) or not os.access(path, os.X_OK):
+            continue
+        # Without its developer tools, macOS has a stand-in that asks to install them.
+        stand_in = sys.platform == "darwin" and path == "/usr/bin/git"
+        if not stand_in or any(map(os.path.exists, MAC_TOOLS)):
+            return path
+    return None
+
+
+def _command(git: str, root: Path) -> list[str]:
+    settings = [part for name, value in SAFE.items() for part in ("-c", f"{name}={value}")]
+    start = [git, "--no-pager", "--no-optional-locks", "--no-replace-objects", "-C", str(root)]
+    return [*start, *settings, "log", *OPTIONS, "--", *WITHOUT_MEDIA]
+
+
+def _environment(root: Path) -> dict[str, str]:
+    kept = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
+    return kept | {
+        "GIT_ALLOW_PROTOCOL": "",  # nothing is fetched, also not by Git before 2.45
+        "GIT_NO_LAZY_FETCH": "1",
+        "GIT_TERMINAL_PROMPT": "0",
+        "GIT_CEILING_DIRECTORIES": str(root.parent),
+    }
+
+
+def _file_name(text: bytes) -> str | None:
+    text = text.rstrip(b"\t\r")
+    if text[:1] == b'"':  # quoted like a string in C
+        text = text[1:-1].decode("unicode_escape").encode("latin-1", "replace")
+    return None if text == b"/dev/null" else text[2:].decode("utf-8", "replace")
+
+
+def _read_log(stream: BinaryIO, values: Values) -> dict[tuple[int, str], dict[str, Any]]:
+    """Where each key was added or taken out, from the output of ``git log``."""
+    found: dict[tuple[int, str], dict[str, Any]] = {}
+    commit, file, head, columns = (0, "", ""), "", False, 1
+    data, more = b"\n", True
+    while more:
+        chunk = stream.read(CHUNK)
+        more, data = bool(chunk), data + chunk
+        end = data.rfind(b"\n") if more else len(data)
+        if not end:  # one line without an end so far
+            if len(data) < LONG_LINE:
+                continue
+            end = len(data) - values.longest
+        hits = sorted(hit for hit in values.find(data) if hit[0] < end)
+        marks = MARK.finditer(data, 0, end)
+        mark = next(marks, None)
+        for at, value in [*hits, (end, b"")]:
+            while mark and mark.start() < at:
+                if mark["commit"]:
+                    commit = int(mark["time"]), mark["commit"].decode(), mark["date"].decode()
+                elif mark["diff"]:
+                    head, file = True, ""
+                elif mark["lines"]:
+                    head, columns = False, len(mark["lines"]) - 1
+                elif head:
+                    file = _file_name(mark["file"]) or file
+                mark = next(marks, None)
+            line = data.rfind(b"\n", 0, at) + 1
+            gone = b"-" in data[line : line + columns]
+            for key in values.keys[value] if value else ():
+                _note(found, (key, file), commit, gone)
+        # A line that is too long goes on with its first characters, which say what it is.
+        data = (b"" if data[end : end + 1] == b"\n" else data[: columns + 1]) + data[end:]
+    return found
+
+
+def _note(found: dict, place: tuple[int, str], commit: tuple[int, str, str], gone: bool) -> None:
+    row = found.setdefault(place, {"oldest": commit, "newest": commit, "removed": True})
+    if commit[0] > row["newest"][0]:
+        row |= {"newest": commit, "removed": True}
+    if commit[0] <= row["oldest"][0]:  # Git tells the newest first
+        row["oldest"] = commit
+    if commit == row["newest"] and not gone:
+        row["removed"] = False
+
+
+def history(library: Library, identifier: int, seconds: float = GIT_SECONDS) -> dict[str, Any]:
+    """Which saved keys are in the commits of a project, also in those of long ago."""
+    root = Path(library.project(identifier)["path"])
+    if not (root / ".git/HEAD").exists() and not (root / ".git").is_file():
+        raise LibraryError("This project has no Git history on this computer.")
+    git = _git()
+    if git is None:
+        raise LibraryError("Git is not installed, so old commits cannot be searched.")
+    with _alone():
+        values, left_out = saved_values(library)
+        result = {"complete": True, "keys": values.count, "left_out": left_out, "found": []}
+        if not values.count:
+            return result
+        found, status = _run(git, root, values, seconds)
+    if status and not found and status != LATE:
+        raise LibraryError("Git could not read the history of this project.")
+    result["complete"] = not status
+    for (key, file), row in sorted(found.items(), key=lambda item: -item[1]["newest"][0]):
+        moments = {n: {"commit": row[n][1], "date": row[n][2]} for n in ("newest", "oldest")}
+        result["found"].append({"key": key, "file": file, "removed": row["removed"]} | moments)
+    return result
+
+
+LATE = "late"
+
+
+def _run(git: str, root: Path, values: Values, seconds: float) -> tuple[dict, int | str]:
+    """What was found, and how Git ended: 0 when it told everything."""
+    process = subprocess.Popen(
+        _command(git, root),
+        env=_environment(root),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    late = threading.Event()
+    timer = threading.Timer(seconds, lambda: (late.set(), process.kill()))
+    timer.daemon = True
+    timer.start()
+    try:
+        with process.stdout as stream:  # once it is closed, Git ends by itself
+            found = _read_log(stream, values)
+    finally:
+        status = process.wait()
+        timer.cancel()
+    return found, LATE if late.is_set() else status
