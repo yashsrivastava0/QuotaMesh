@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from quotamesh import care, checkup, envwrite
-from quotamesh.envfile import Assignment, EnvFileError, assignments, text_of
+from quotamesh.envfile import Assignment, EnvFileError, assignments, decode, text_of
 from quotamesh.envwrite import Edit
 from quotamesh.library import Library, LibraryError
 from quotamesh.recognize import TOKEN_PREFIX, recognize, service_for_name, words
@@ -243,12 +243,11 @@ def _set(target: Path, wanted: dict[str, str], whole: dict[str, str] | None = No
     """
     try:
         lines = envwrite.read(target)
+        items = list(assignments("".join(lines)))
     except EnvFileError as exc:
         raise LibraryError(str(exc)) from None
     change, added = Change(str(target), ""), []
-    present = {
-        item.name: item for item in assignments("".join(lines)) if item.name and not item.commented
-    }
+    present = {item.name: item for item in items if item.name and not item.commented}
     script, whole = _is_script(target, lines, present.values()), whole or {}
     for name, value in wanted.items():
         item, hints = present.get(name), [(value, _hint(name, value))]
@@ -410,7 +409,7 @@ def example(library: Library, project: dict, *, file: str) -> Prepared:
     """Make an example file with the names only, or add the names that it lacks."""
     source = _env(project, file)
     try:
-        text = text_of(source)
+        text = decode(text_of(source))
     except (OSError, EnvFileError):
         raise LibraryError(f"{source.name} could not be read.") from None
     found, folder = care.look(library, project), file.rpartition("/")[0]

@@ -816,3 +816,42 @@ def test_a_typed_webhook_is_not_shown_in_full(library, code):
     shown = json.dumps(do(library, project(library)["id"], "fill", file=".env", values=values))
     assert "1234567" not in shown and "9f8e7d6c" not in shown
     assert "https://api.example.com/v1/users" in shown
+
+
+@pytest.mark.skipif(not GIT, reason="needs git")
+def test_the_repository_s_own_rules_count_in_its_worktrees(library, code):
+    main = code / "main"
+
+    def git(*command):
+        who = ("-c", "user.name=a", "-c", "user.email=a@example.com")
+        subprocess.run([GIT, *who, *command], cwd=main, check=True, capture_output=True)
+
+    write(main / "a.txt", "x")
+    for command in ("init -q", "add .", "commit -qm x", "worktree add -q ../copy -b copy"):
+        git(*command.split())
+    for root in (main, code / "copy"):
+        write(root / ".env", f"ANTHROPIC_API_KEY={CLAUDE}\n")
+    scan(library, code)
+    assert [p["checkup"]["open"] for p in library.projects()] == [[".env"], [".env"]]
+    write(main / ".git/info/exclude", ".env\n")
+    scan(library, code)
+    assert [p["checkup"]["open"] for p in library.projects()] == [[], []]
+
+
+def test_a_file_that_is_too_long_is_named_and_left_alone(library, code):
+    file = write(code / "shop/.env", f"ANTHROPIC_API_KEY={CLAUDE}\n")
+    scan(library, code)
+    text = f"ANTHROPIC_API_KEY=“{CLAUDE}”\n" + "# a\n" * 1000
+    file.write_text(text)
+    library.scan_file(str(file))
+    number, old = project(library)["id"], library.all_keys()[0]["id"]
+    for action, options in (("fill", {"values": {"A": {"text": "1"}}}), ("repair", {})):
+        with pytest.raises(LibraryError, match="1000 lines"):
+            fill.prepare(library, number, action, {"file": ".env"} | options)
+    with pytest.raises(LibraryError, match="could not be read"):
+        fill.prepare(library, number, "example", {"file": ".env"})
+    # Nobody should delete the old key because of a file that QuotaMesh did not name.
+    plan = wiring.plan_replace(library, old, library.add_successor(old, NEW_CLAUDE))
+    assert [row["name"] for row in plan.kept] == ["ANTHROPIC_API_KEY"] and not plan.changes
+    assert "1000 lines, so change it by hand" in plan.kept[0]["reason"]
+    assert file.read_text() == text

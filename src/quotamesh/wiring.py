@@ -466,9 +466,12 @@ def plan_replace(library: Library, old_id: int, new_id: int) -> Plan:
         if behind := _behind(library, file, old_value, new_value, hints):
             behind.service = old_key["provider_id"]
             plan.changes.append(behind)
-        found = [
-            f for f in library.read(path).found if not f.commented and f.value.reveal() == old_value
-        ]
+        scan = library.read(path)
+        found = [f for f in scan.found if not f.commented and f.value.reveal() == old_value]
+        if scan.problem and os.path.lexists(path):
+            name = old_key["variable"] or old_key["label"]
+            row = {"file": file, "name": name, "label": old_key["label"]}
+            plan.kept.append(row | {"reason": f"{scan.problem}, so change it by hand."})
         if not found:
             continue
         row = {"file": file, "name": found[0].name, "label": old_key["label"]}

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Request
@@ -77,8 +78,15 @@ async def add_successor(request: Request, identifier: int, body: Successor):
     new = await run_in_threadpool(library.add_successor, identifier, body.value, body.username)
     checks = await run_in_threadpool(library.checks_on)
     result = await run_check(request.app, new, manual=True) if checks else None
+    state = result.state if result else None
+    if checks and result is None:
+        # The background may have been quicker. A rejected key must not go into a file.
+        while new in request.app.state.checking:
+            await asyncio.sleep(0.05)
+        key = await run_in_threadpool(library.key, new)
+        state = "rejected" if key["status"] == "INVALID" else None
     request.app.state.activity.changed()
-    return {"id": new, "state": result.state if result else None}
+    return {"id": new, "state": state}
 
 
 @router.post("/api/keys/{identifier}/paid")

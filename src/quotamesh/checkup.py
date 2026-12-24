@@ -14,6 +14,7 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
+from quotamesh import gitinfo
 from quotamesh.envfile import (
     Assignment,
     EnvFileError,
@@ -330,8 +331,8 @@ def ignored(root: Path, file: str) -> bool:
     for depth in range(len(parts)):
         base = "/".join(parts[:depth])
         places = [root / base / ".gitignore"]
-        if not depth:
-            places.insert(0, root / ".git" / "info" / "exclude")
+        if not depth and (shared := gitinfo.exclude(root)):
+            places.insert(0, shared)
         for place in places:
             try:
                 text = contents(place).decode("utf-8-sig", "replace")
