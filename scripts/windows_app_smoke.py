@@ -26,8 +26,15 @@ RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
 THEME = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
 PASSPHRASE = "correct horse battery"
 DIALOG = "#32770"
-WM_CLOSE = 0x10
+WM_SETTEXT, WM_CLOSE, WM_KEYDOWN, WM_COMMAND = 0x0C, 0x10, 0x100, 0x111
+OK, YES, ENTER = 1, 6, 0x0D
 user32 = ctypes.WinDLL("user32")
+user32.SendMessageW.argtypes = [
+    wintypes.HWND,
+    wintypes.UINT,
+    wintypes.WPARAM,
+    wintypes.LPCWSTR,
+]
 user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
 
 
@@ -99,16 +106,38 @@ def dialog(what):
     )
 
 
-def answer_with(text):
-    """Paste into whatever has the keyboard and press Enter. Typing would meet autocompletion."""
-    paste = "Set-Clipboard -Value '{}'; $k::SendWait('^a^v'); Start-Sleep 1; ".format(
-        text.replace("'", "''")
-    )
-    powershell(
-        "Add-Type -AssemblyName System.Windows.Forms; $k = [System.Windows.Forms.SendKeys]; "
-        + (paste if text else "")
-        + "$k::SendWait('{ENTER}')"
-    )
+def press(handle, button):
+    """Press a button of a system dialog, whatever window has the keyboard."""
+    user32.PostMessageW(handle, WM_COMMAND, button, 0)
+
+
+def fill(handle, text):
+    """Put ``text`` in the dialog's text box and return the box."""
+    boxes = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def each(child, _):
+        kind = ctypes.create_unicode_buffer(200)
+        user32.GetClassNameW(wintypes.HWND(child), kind, 200)
+        if "edit" in kind.value.lower() and user32.IsWindowVisible(wintypes.HWND(child)):
+            boxes.append(child)
+        return True
+
+    user32.EnumChildWindows(wintypes.HWND(handle), each, 0)
+    assert boxes, "the dialog has no text box"
+    user32.SendMessageW(wintypes.HWND(boxes[0]), WM_SETTEXT, 0, text)
+    time.sleep(1)
+    return boxes[0]
+
+
+def choose(handle, path):
+    """Pick a file or folder. The folder dialog first opens the folder, then selects it."""
+    fill(handle, str(path))
+    for _ in range(10):
+        if not user32.IsWindow(wintypes.HWND(handle)):
+            return
+        press(handle, OK)
+        time.sleep(2)
 
 
 def web_view_connected():
@@ -214,7 +243,7 @@ def main():
                 shot(f"dialog-{name}")
                 user32.PostMessageW(handle, WM_CLOSE, 0, 0)
             else:
-                answer_with(answer)
+                choose(handle, answer)
             asking.join(30)
             assert replies, f"the {name} dialog did not finish"
             return replies[0]
@@ -267,12 +296,12 @@ def main():
 
             body = {"passphrase": PASSPHRASE}
             assert with_dialog("/api/desktop/folder", "folder", None) == {"path": None}
-            chosen = with_dialog("/api/desktop/folder", "folder", str(root / "more work"))
+            chosen = with_dialog("/api/desktop/folder", "folder", root / "more work")
             assert chosen == {"path": str(root / "more work")}, chosen
             passed("the folder dialog works and can be cancelled")
             url = "/api/desktop/recovery"
             assert with_dialog(url, "recovery", None, body) == {"saved": False}
-            assert with_dialog(url, "recovery", str(recovery), body) == {"saved": True}
+            assert with_dialog(url, "recovery", recovery, body) == {"saved": True}
             assert recovery.stat().st_size and value.encode() not in recovery.read_bytes()
             passed("the save dialog writes a recovery file and can be cancelled")
 
@@ -306,20 +335,22 @@ def main():
             with winreg.CreateKey(winreg.HKEY_CURRENT_USER, THEME) as theme:
                 winreg.SetValueEx(theme, "AppsUseLightTheme", 0, winreg.REG_DWORD, 0)
             launch()
-            dialog("question about the locked keys")
+            question = dialog("question about the locked keys")
             time.sleep(1)
             shot("locked")
-            answer_with("")  # Yes is the default
-            wait(lambda: window("Choose your QuotaMesh recovery file"), "no file dialog", 20)
+            press(question, YES)
+            title = "Choose your QuotaMesh recovery file"
+            files = wait(lambda: window(title), "no file dialog", 20)
             time.sleep(2)
-            answer_with(str(recovery))
-            wait(lambda: window("Open recovery file"), "no passphrase question", 20)
+            choose(files, recovery)
+            form = wait(lambda: window("Open recovery file"), "no passphrase question", 20)
             time.sleep(1)
             shot("passphrase")
-            answer_with(PASSPHRASE)
-            wait(lambda: window("Your keys are restored"), "the keys were not restored", 30)
+            user32.PostMessageW(fill(form, PASSPHRASE), WM_KEYDOWN, ENTER, 0)
+            restored = "Your keys are restored"
+            message = wait(lambda: window(restored), "the keys were not restored", 30)
             shot("restored")
-            answer_with("")
+            user32.PostMessageW(message, WM_CLOSE, 0, 0)
             wait(web_view_connected, "the window did not open after restoring")
             sign_in()
             assert len(state()["keys"]) == 1
