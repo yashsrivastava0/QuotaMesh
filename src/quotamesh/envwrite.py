@@ -13,7 +13,7 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
-from quotamesh.envfile import MAX_BYTES, EnvFileError
+from quotamesh.envfile import EnvFileError, contents
 
 BOM = "\ufeff"
 
@@ -34,11 +34,15 @@ def ending(line: str) -> str:
 def read(path: Path) -> list[str]:
     """Lines with their endings; the first one keeps a byte order mark."""
     try:
-        content = path.read_bytes()
-        if len(content) > MAX_BYTES:
-            raise EnvFileError(f"{path.name} is larger than 64 KiB")
-        return content.decode("utf-8").splitlines(keepends=True)
-    except (OSError, UnicodeDecodeError):
+        return contents(path).decode("utf-8").splitlines(keepends=True)
+    except UnicodeDecodeError:
+        raise EnvFileError(
+            f"{path.name} is not saved as UTF-8, so QuotaMesh does not change it. "
+            "Save it as UTF-8 in your editor first."
+        ) from None
+    except EnvFileError as exc:
+        raise EnvFileError(f"{path.name}: {exc}.") from None
+    except OSError:
         raise EnvFileError(f"{path.name} could not be read") from None
 
 

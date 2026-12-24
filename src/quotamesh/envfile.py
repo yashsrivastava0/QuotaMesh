@@ -71,6 +71,24 @@ def contents(path: Path, limit: int = MAX_BYTES) -> bytes:
     return path.read_bytes()
 
 
+WINDOWS = "an old Windows encoding"
+
+
+def decoded(content: bytes) -> tuple[str, str | None]:
+    """The text of a file, and its encoding when that is not UTF-8.
+
+    ``>`` in Windows PowerShell writes UTF-16, and old editors write accents as single bytes.
+    """
+    wide = content[:2] in {b"\xff\xfe", b"\xfe\xff"}
+    try:
+        text, encoding = content.decode("utf-16" if wide else "utf-8"), "UTF-16" if wide else None
+    except UnicodeDecodeError:
+        text, encoding = "\0" if wide else content.decode("cp1252", "replace"), WINDOWS
+    if encoding and re.search(r"[\0-\x08\x0e-\x1f\x7f]", text):
+        raise EnvFileError("Not readable text")
+    return text, encoding
+
+
 class Secret:
     """A value that does not print itself."""
 

@@ -11,7 +11,8 @@ import pytest
 from test_library import SERPER, by_service, write
 from test_recognize import OPENAI, fake
 
-from quotamesh import care, checkup
+from quotamesh import care, checkup, envwrite, wiring
+from quotamesh.envfile import EnvFileError
 from quotamesh.library import Library
 from quotamesh.monitor import FileWatch
 from quotamesh.scan import read_pasted
@@ -218,3 +219,70 @@ def test_a_file_overwritten_without_any_key_is_reported(library, code):
             "STRIPE_SECRET_KEY",
         }
     assert "lost" in [event["kind"] for event in library.events()]
+
+
+ACCENTS = f"# clé de René\nSTRIPE_SECRET_KEY={STRIPE}\nDB_PASSWORD=Pässw0rd-9\n"
+
+
+@pytest.mark.parametrize(
+    "text,encoding,name,found",
+    [
+        (f"STRIPE_SECRET_KEY={STRIPE}\r\nDB_PASSWORD=Pässw0rd-9\r\n", "utf-16", "UTF-16", 2),
+        (ACCENTS, "cp1252", "old Windows", 1),  # an ä may be another letter, so it is left out
+    ],
+)
+def test_files_in_another_encoding_are_read_but_never_changed(
+    library, code, text, encoding, name, found
+):
+    folder, number = code
+    env = folder / "shop/.env"
+    write(folder / "shop/package.json", "{}")
+    write(folder / "shop/.env.example", "STRIPE_SECRET_KEY=\nDB_PASSWORD=\n")
+    env.write_bytes(text.encode(encoding))
+    assert library.scan_folder(number)["unread"] == 1
+    assert name in unread(library)["shop/.env"] and "UTF-8" in unread(library)["shop/.env"]
+    project = next(p for p in library.projects() if p["name"] == "shop")
+    assert len(project["keys"]) == found and project["files"] == []
+    assert project["checkup"]["missing"] == []
+    assert [row["file"] for row in project["checkup"]["unread"]] == [".env"]
+
+    old = by_service(library)["stripe"]["id"]
+    added = library.add_pasted(read_pasted(fake("sk" + "_live_", 30)))["added"][0]
+    plan = wiring.plan_replace(library, old, added)
+    assert not plan.changes and "UTF-8" in plan.kept[0]["reason"]
+    with pytest.raises(EnvFileError, match="UTF-8"):
+        envwrite.read(env)
+    assert env.read_bytes() == text.encode(encoding)
+
+
+def test_connect_leaves_a_file_in_another_encoding_alone(library, code):
+    folder, number = code
+    write(folder / "shop/x", "").with_name(".env").write_bytes(
+        f"OPENAI_API_KEY={OPENAI}\n".encode("utf-16")
+    )
+    library.scan_folder(number)
+    project = next(p for p in library.projects() if p["name"] == "shop")["id"]
+    library.update_project(project, {"owner": "Me"})
+    plan = wiring.plan_connect(library, project, "http://127.0.0.1:1")
+    assert not plan.changes and "UTF-8" in plan.kept[0]["reason"]
+
+
+@pytest.mark.parametrize(
+    "content,why",
+    [
+        (b"A=1\n" * 1005, "1000 lines"),
+        (b"A=" + b"x" * 70_000, "64 KiB"),
+        (bytes(range(256)) * 4, "Not readable"),
+        (b"\xff\xfeA", "Not readable"),
+    ],
+)
+def test_env_files_that_were_skipped_are_named(library, code, content, why):
+    folder, number = code
+    library.scan_folder(number)
+    write(folder / "good/.env.example", "SERPER_API_KEY=\nMORE=\n")
+    (folder / "good/.env").write_bytes(content)
+    library.scan_folder(number)
+    assert why in unread(library)["good/.env"]
+    found = library.projects()[0]["checkup"]
+    assert [row["file"] for row in found["unread"]] == [".env"] and found["missing"] == []
+    assert places(library, "serper") == [(".env", False)]  # nobody knows better

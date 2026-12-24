@@ -314,8 +314,8 @@ class Library:
             present.add(path)
             try:
                 scan = read_file(file)
-                if scan.problem:
-                    unread[str(file)] = scan.problem
+                if why := scan.problem or scan.warning:
+                    unread[str(file)] = why
                 coded = file_kind(file.name, file.parent.name) is None
                 if coded and not scan.found and path not in code:
                     continue  # ordinary code

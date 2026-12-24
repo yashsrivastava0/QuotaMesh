@@ -26,10 +26,12 @@ from quotamesh.envfile import (
     MAX_BYTES,
     MAX_VALUE,
     NOT_A_FILE,
+    WINDOWS,
     EnvFileError,
     Secret,
     assignments,
     contents,
+    decoded,
 )
 from quotamesh.recognize import (
     EMAIL,
@@ -49,6 +51,10 @@ from quotamesh.recognize import (
 
 MAX_DEPTH = 10
 UNREADABLE = "Could not be read"
+NOT_UTF8 = (
+    "Saved in {}. Its keys were read, but QuotaMesh keeps no copy and does not change it. "
+    "Save it as UTF-8 in your editor"
+)
 MAX_DIRECTORIES = 200_000
 
 SKIPPED = frozenset(
@@ -268,6 +274,7 @@ class FileScan:
     tokens: list[tuple[str, str]] = field(default_factory=list)  # (variable, QuotaMesh token)
     problem: str | None = None
     text: Secret | None = None  # a whole .env file, which is kept encrypted
+    warning: str | None = None  # it was read, but it cannot be kept or changed
 
 
 def is_link(entry: os.DirEntry) -> bool:
@@ -502,22 +509,22 @@ def read_file(path: Path, kind: str | None = None, prefix: str = "") -> FileScan
     if kind == "code":
         return recognise_rows(list(formats.code(content)), certain=True)
     try:
+        original, encoding = decoded(content)
+        text = original.lstrip("\ufeff")
         if kind in {"env", ""}:
             rows = [
                 (item.name, item.value.reveal(), item.line, item.commented)
-                for item in assignments(content)
+                for item in assignments(text)
                 if item.value is not None
             ]
-            text = content.decode("utf-8")
-            scan = recognise_rows(rows, text.lstrip("\ufeff").splitlines())
-            return replace(scan, text=Secret(text)) if kind and rows else scan
-        text = content.decode("utf-8-sig")
-        if kind == "json":
+        elif kind == "json":
             account = _service_account(text)
-            return account if account.found else recognise_rows(list(formats.tree(text)))
-        if kind == "toml":
+            if account.found:
+                return account
+            rows = list(formats.tree(text))
+        elif kind == "toml":
             pairs = list(_flatten(tomllib.loads(text)))
-            rows = [(name, value, _line_of(content, value), False) for name, value in pairs]
+            rows = [(name, value, _line_of(text, value), False) for name, value in pairs]
         elif kind == "pem":
             return _private_key(path.name, text.strip())
         elif kind == "plain":  # a file that is nothing but one token
@@ -528,11 +535,17 @@ def read_file(path: Path, kind: str | None = None, prefix: str = "") -> FileScan
             rows = [*formats.link(text, fields), *_other_rows(path.name, text)]
         else:
             rows = list(READERS[kind](text))
-    except (EnvFileError, UnicodeDecodeError, tomllib.TOMLDecodeError, RecursionError) as exc:
+    except (EnvFileError, tomllib.TOMLDecodeError, RecursionError) as exc:
         return FileScan(problem=str(exc) if isinstance(exc, EnvFileError) else "Not readable text")
     if prefix:
         rows = [(f"{prefix}_{name}", *rest) for name, *rest in rows]
-    return recognise_rows(rows, text.splitlines())
+    if encoding == WINDOWS:
+        # Which letters such bytes stand for is a guess, so a value with them is left out.
+        rows = [row for row in rows if row[1].isascii()]
+    scan = recognise_rows(rows, text.splitlines())
+    if kind == "env" and encoding:
+        return replace(scan, warning=NOT_UTF8.format(encoding))
+    return replace(scan, text=Secret(original)) if kind == "env" and rows else scan
 
 
 def _other_rows(name: str, text: str) -> list[formats.Row]:
@@ -548,9 +561,8 @@ def _private_key(name: str, text: str) -> FileScan:
     return FileScan([Found(name, Secret(text), match, 1, False, name[:100], testable=False)])
 
 
-def _line_of(content: bytes, value: str) -> int:
-    position = content.find(value.encode("utf-8"))
-    return content.count(b"\n", 0, max(position, 0)) + 1
+def _line_of(text: str, value: str) -> int:
+    return text.count("\n", 0, max(text.find(value), 0)) + 1
 
 
 PASSWORD_IN_COMMENT = re.compile(
