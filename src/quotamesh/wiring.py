@@ -391,7 +391,10 @@ def plan_replace(library: Library, old_id: int, new_id: int) -> Plan:
     return plan
 
 
-def replace(library: Library, old_id: int, new_id: int, version: str) -> dict[str, Any]:
+def replace(
+    library: Library, old_id: int, new_id: int, version: str, *, retire: bool = False
+) -> dict[str, Any]:
+    """Write the new key. ``retire`` means the old one shall not be used again anywhere."""
     with library.scan_lock:
         plan = plan_replace(library, old_id, new_id)
         _checked(library, plan, version)
@@ -404,4 +407,5 @@ def replace(library: Library, old_id: int, new_id: int, version: str) -> dict[st
             library.event("replaced", new_id, project)
         for change in plan.changes:
             library.scan_file(change.file)
-    return {"files": len(plan.changes)}
+        retired = retire and library.retire(old_id, new_id)
+    return {"files": len(plan.changes), "retired": retired}

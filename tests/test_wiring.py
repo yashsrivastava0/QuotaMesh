@@ -272,7 +272,7 @@ def test_replace_writes_the_working_key_everywhere(library, tmp_path):
     view = plan.view(library)
     assert SERPER not in str(view) and other not in str(view)
     assert [c["file"] for c in view["changes"]] == ["app/.env", "app/b/.env.production"]
-    assert wiring.replace(library, old, new, plan.version(library)) == {"files": 2}
+    assert wiring.replace(library, old, new, plan.version(library))["files"] == 2
     assert (root / "app/.env").read_text() == text.replace(SERPER, other, 1)
     assert (root / "app/b/.env.production").read_text() == f"SERPER_API_KEY='{other}'\n"
     assert library.events()[0]["kind"] == "replaced"

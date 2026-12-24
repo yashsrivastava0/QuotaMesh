@@ -31,7 +31,12 @@ CHOSEN = (
     "starting_credit_usd",
     "expires_at",
     "expires_source",
+    "credit_ends_at",
+    "renew_at",
+    "replaced_at",
+    "sign_in",
 )
+DATES = ("expires_at", "credit_ends_at", "renew_at", "replaced_at")
 # Files from a recovery file are shown like those of another device.
 RECOVERED = {"id": "recovery", "name": "Recovery file", "system": ""}
 FIELDS = (
@@ -166,11 +171,15 @@ def _plain(key: dict[str, Any]) -> dict[str, Any] | None:
     row["starting_credit_usd"] = credit if isinstance(credit, (int, float)) else None
     row["plan_type"] = row["plan_type"] if row["plan_type"] in PLANS else "UNKNOWN"
     row["testable"] = bool(key.get("testable", True))
+    for name in DATES:
+        try:
+            row[name] = end_date(row[name])
+        except ValueError:
+            row[name] = None
     try:
-        row["expires_at"] = end_date(row["expires_at"])
         account = json.loads(row["account_json"] or "null")
     except ValueError:
-        row["expires_at"], account = None, None
+        account = None
     row["account_json"] = row["account_json"] if isinstance(account, dict) else None
     row["site"] = website(row["site"])  # it becomes a link
     tags = key.get("tags")

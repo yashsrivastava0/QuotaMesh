@@ -281,9 +281,12 @@ class Sync:
 
 SHARED = "quotamesh-share:"
 PRIVATE = ("uid", "login", "note", "account_json", "starting_credit_usd", "base_url", "edited_at")
+PRIVATE += ("credit_ends_at", "renew_at", "replaced_at", "sign_in")
 
 
-def make_share(library: Library, identifiers: list[int]) -> dict[str, Any]:
+def make_share(
+    library: Library, identifiers: list[int], person: str | None = None
+) -> dict[str, Any]:
     """Chosen keys as one encrypted text, and the code that opens it."""
     package = collect(library, identifiers)
     if not package["keys"]:
@@ -294,6 +297,7 @@ def make_share(library: Library, identifiers: list[int]) -> dict[str, Any]:
     code, salt = new_code(4), secrets.token_bytes(16)
     sealed = salt + pack(package, derive_key(code, salt), SHARED)
     text = SHARED + base64.urlsafe_b64encode(sealed).decode("ascii").rstrip("=")
+    library.remember_given(identifiers, person)
     return {"text": text, "code": code, "keys": len(package["keys"])}
 
 

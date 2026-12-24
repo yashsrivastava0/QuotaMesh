@@ -75,9 +75,11 @@ def snapshot(app) -> dict:
     return {
         "keys": keys,
         "projects": library.projects(keys),
+        "waiting": library.waiting(),
         "elsewhere": library.elsewhere(),
         "folders": library.folders(),
         "events": library.events(),
+        "waved_off": library.waved_off(),
         "owners": library.owners(),
         "services": sorted(
             (
@@ -246,6 +248,10 @@ class KeyChanges(Body):
     value: str | None = Field(None, max_length=20_000)
     tags: Tags | None = None
     expires: str | None = Field(None, max_length=40)
+    renew: str | None = Field(None, max_length=40)
+    credit_ends: str | None = Field(None, max_length=40)
+    sign_in: str | None = Field(None, max_length=60)
+    replaced: bool | None = None
     username: str | None = Field(None, max_length=400)
     note: str | None = Field(None, max_length=1000)
     service: str | None = Field(None, max_length=60)
@@ -264,6 +270,10 @@ class ManyChanges(Body):
 
 class Some(Body):
     ids: Chosen
+
+
+class Share(Some):
+    person: str | None = Field(None, max_length=100)
 
 
 class Shown(Body):
@@ -316,9 +326,11 @@ def keys_as_env(request: Request, body: Some):
 
 
 @router.post("/api/keys/share", dependencies=[Depends(in_browser)])
-def share_keys(request: Request, body: Some):
+def share_keys(request: Request, body: Share):
     """Chosen keys as one encrypted text, and the code to give separately."""
-    return JSONResponse(make_share(request.app.state.library, body.ids), headers=NO_STORE)
+    share = make_share(request.app.state.library, body.ids, body.person)
+    request.app.state.activity.changed()
+    return JSONResponse(share, headers=NO_STORE)
 
 
 @router.post("/api/secrets", status_code=201)
@@ -448,6 +460,7 @@ class Version(Body):
 
 class Replacement(Version):
     key: int = Field(ge=1)
+    retire: bool = False
 
 
 @router.get("/api/projects/{identifier}/connect")
@@ -482,7 +495,8 @@ def preview_replace(request: Request, identifier: int, key: int):
 
 @router.post("/api/keys/{identifier}/replace")
 def replace_key(request: Request, identifier: int, body: Replacement):
-    result = wiring.replace(request.app.state.library, identifier, body.key, body.version)
+    library = request.app.state.library
+    result = wiring.replace(library, identifier, body.key, body.version, retire=body.retire)
     request.app.state.activity.changed()
     return result
 

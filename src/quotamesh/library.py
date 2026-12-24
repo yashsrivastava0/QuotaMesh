@@ -978,6 +978,71 @@ class Library:
             self._event(conn, "added", identifier)
         return identifier
 
+    def add_successor(self, old_id: int, value: str, username: str | None = None) -> int:
+        """Save the new key that takes over from an old one, with what is known about that one."""
+        old = self.key(old_id)
+        value = value.strip().strip("\"'")
+        if old["variable"]:
+            value = value.removeprefix(old["variable"] + "=").strip("\"'")
+        if not value or value.startswith(TOKEN_PREFIX) or len(value) > MAX_VALUE:
+            raise LibraryError("Paste the new key here.")
+        if value == self.reveal(old_id):
+            raise LibraryError("This is the old key. Paste the new one.")
+        found = recognize(old["variable"] or "", value)
+        if found and found.certain and found.service != old["provider_id"]:
+            raise LibraryError(f"This looks like a key of {service(found.service).name}.")
+        entry = Found(
+            old["variable"] or "in code",
+            Secret(value),
+            Match(old["provider_id"], old["kind"], False),
+            1,
+            False,
+            old["label"],
+            clean(username, 200) or old["username"],
+            email=old["email"],
+            site=old["site"],
+            tags=tuple(json.loads(old["tags"])),
+            testable=bool(old["testable"]),
+        )
+        with self.store.connection() as conn:
+            identifier, new = self._save_found(conn, entry, old["owner"], source="manual")
+            if new:
+                kept = ("sign_in", "login_id", "plan_type", "base_url", "note")
+                conn.execute(
+                    f"UPDATE credentials SET {','.join(k + '=?' for k in kept)} WHERE id=?",
+                    [*(old[k] for k in kept), identifier],
+                )
+            row = conn.execute("SELECT * FROM credentials WHERE id=?", (identifier,)).fetchone()
+        if row["provider_id"] != old["provider_id"] or row["owner"] != old["owner"]:
+            raise LibraryError("This key is saved already, for another service or another owner.")
+        return identifier
+
+    def retire(self, old_id: int, new_id: int) -> bool:
+        """The files hold the new key now. True when nothing here uses the old one any more."""
+        old, new = self.key(old_id), self.key(new_id)
+        with self.store.connection() as conn:
+            if conn.execute(
+                "SELECT 1 FROM sightings WHERE credential_id=? AND gone_at IS NULL AND commented=0",
+                (old_id,),
+            ).fetchone():
+                return False
+            now = utc_now()
+            values = {"replaced_at": now, "renew_at": None, "edited_at": now, "updated_at": now}
+            if new["label"].startswith(old["label"] + " ("):
+                # "Stripe" stays the name of the key that is in use.
+                values["label"] = f"{old['label']} (old)"[:100]
+                conn.execute(
+                    "UPDATE credentials SET label=?,edited_at=? WHERE id=?",
+                    (old["label"], now, new_id),
+                )
+            if old["next_check_at"]:
+                values["next_check_at"] = now
+            conn.execute(
+                "UPDATE credentials SET " + ",".join(k + "=?" for k in values) + " WHERE id=?",
+                [*values.values(), old_id],
+            )
+        return True
+
     def key(self, identifier: int) -> dict[str, Any]:
         with self.store.connection() as conn:
             row = conn.execute(
@@ -1617,6 +1682,7 @@ class Library:
             "label": row["label"],
             "hint": row["hint"],
             "owner": row["owner"],
+            "variable": row["variable"],
             "username": row["username"],
             "email": row["email"],
             "site": row["site"],

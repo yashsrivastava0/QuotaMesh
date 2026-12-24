@@ -20,6 +20,7 @@ from quotamesh.activity import ActivityFeed
 from quotamesh.config import data_directory
 from quotamesh.library import Library, LibraryError
 from quotamesh.lifecycle import process_lock
+from quotamesh.routes.care import router as care_router
 from quotamesh.routes.dashboard import router as dashboard_router
 from quotamesh.routes.desktop import router as desktop_router
 from quotamesh.routes.gateway import router as gateway_router
@@ -132,6 +133,7 @@ def create_app(
     app.include_router(gateway_router)
     app.include_router(session_router)
     app.include_router(library_router)
+    app.include_router(care_router)
     app.include_router(proxy_router)
     app.include_router(desktop_router)
 

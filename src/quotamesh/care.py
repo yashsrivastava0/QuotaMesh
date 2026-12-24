@@ -151,29 +151,12 @@ def _source(library, project: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
-def _repository(library, root: Path) -> Path | None:
-    """The repository a project is part of, without looking outside the added folders."""
-    added = [Path(folder["path"]) for folder in library.folders()]
-    for place in (root, *root.parents):
-        if not any(place.is_relative_to(folder) for folder in added):
-            return None
-        if (place / ".git").exists():
-            return place
-    return None
-
-
-def exposed(library, root: Path, files: Iterable[str]) -> list[str]:
+def exposed(root: Path, files: Iterable[str]) -> list[str]:
     """Files that the next ``git add`` would take along. Those in Git already are no news here."""
-    repository = _repository(library, root)
-    if repository is None:
+    if not (root / ".git").exists():
         return []
-    tracked = gitinfo.tracked(repository)
-    inside = {file: (root / file).relative_to(repository).as_posix() for file in files}
-    return [
-        file
-        for file, path in sorted(inside.items())
-        if path not in tracked and not checkup.ignored(repository, path)
-    ]
+    tracked = gitinfo.tracked(root)
+    return [f for f in sorted(files) if f not in tracked and not checkup.ignored(root, f)]
 
 
 def _elsewhere(files: dict[str, str]) -> list[str]:
@@ -214,7 +197,9 @@ def overview(library, project: dict[str, Any], found: Iterable[Path]) -> dict[st
         ],
         "lost": _lost(library, project, files),
         "overridden": _elsewhere(files),
-        "open": exposed(library, root, files),
+        "open": exposed(root, files),
+        "baked": checkup.baked(root, files),
+        "deployed": checkup.deployed(root),
         "certificates": [
             {"file": file, "ends": end} for file, end in sorted(ends.items()) if end is not None
         ],

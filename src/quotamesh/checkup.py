@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from quotamesh.envfile import Assignment, EnvFileError, assignments, is_placeholder
-from quotamesh.recognize import PASSWORD_WORDS, SECRET_WORDS, service_for_name, words
+from quotamesh.recognize import FAKE, PASSWORD_WORDS, SECRET_WORDS, service_for_name, words
 from quotamesh.scan import MAX_CODE, SKIPPED, TEMPLATE_WORDS, file_kind, is_code
 
 # --- Files -------------------------------------------------------------------------------------
@@ -60,6 +60,11 @@ def values(text: str) -> dict[str, str]:
 
 def is_secret_name(name: str) -> bool:
     return bool(set(words(name)) & (SECRET_WORDS | PASSWORD_WORDS))
+
+
+def _unset(value: str) -> bool:
+    """Still what an example says, such as ``sk_test_xxx``."""
+    return is_placeholder(value) or bool(FAKE.search(value) or re.search(r"(?i)[_-]x{3,}$", value))
 
 
 # --- Values that will not work --------------------------------------------------------------------
@@ -119,7 +124,7 @@ def odd_values(text: str) -> list[Odd]:
         secret = is_secret_name(item.name)
         if not value:
             continue
-        if is_placeholder(value):
+        if is_placeholder(value) or secret and _unset(value):
             if secret and value.lower() not in {"none", "null"}:
                 result.append(Odd(item.line, item.name, "example"))
         elif _invisible(value) and (secret or value.strip() != value.strip("\u00a0\u200b\ufeff")):
@@ -136,11 +141,10 @@ def odd_values(text: str) -> list[Odd]:
 
 
 def mended(name: str, value: str) -> str:
-    """The value without what crept in, in quotes when it needs them."""
+    """The value without what crept in."""
     value = "".join(c for c in value if unicodedata.category(c) != "Cf")
     value = "".join(" " if unicodedata.category(c) in {"Zs", "Zl", "Zp"} else c for c in value)
-    value = value.strip().strip(CURLY).strip().removeprefix(name + "=").strip().strip("\"'")
-    return quoted(value)
+    return value.strip().strip(CURLY).strip().removeprefix(name + "=").strip().strip("\"'")
 
 
 def quoted(value: str) -> str:
@@ -195,7 +199,10 @@ def missing(root: Path, files: dict[str, str], templates: Iterable[Path]) -> lis
         target = next((n for n in beside if os.path.basename(n) == plain), None)
         target = target or next(iter(sorted(beside)), None) or f"{here}/{plain}".lstrip("/")
         gaps = [name for name in wanted if name not in known]
-        needed = tuple(n for n in gaps if not wanted[n] or is_placeholder(wanted[n]))
+        # An example's own value for a known service is never one to use.
+        needed = tuple(
+            n for n in gaps if _unset(wanted[n]) or is_secret_name(n) and service_for_name(n)
+        )
         preset = tuple(n for n in gaps if n not in needed)
         if gaps:
             result.append(
@@ -333,6 +340,74 @@ def ignored(root: Path, file: str) -> bool:
         if state:
             return True
     return False
+
+
+# --- Where else the values go ---------------------------------------------------------------------
+
+COPIES_ALL = re.compile(
+    r"^\s*(?:COPY|ADD)\s+(?:--(?!from)\S+\s+)*\.?/?\*?\s+\S", re.IGNORECASE | re.MULTILINE
+)
+HOSTS = {
+    "Vercel": ("vercel.json", ".vercel"),
+    "Netlify": ("netlify.toml", ".netlify"),
+    "Railway": ("railway.json", "railway.toml"),
+    "Render": ("render.yaml",),
+    "Fly.io": ("fly.toml",),
+    "Cloudflare": ("wrangler.toml", "wrangler.json", "wrangler.jsonc"),
+    "Heroku": ("Procfile",),
+    "Firebase": ("firebase.json",),
+}
+
+
+def _small(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")[:200_000]
+    except OSError:
+        return ""
+
+
+def baked(root: Path, files: Iterable[str]) -> list[str]:
+    """Files that ``docker build`` copies into the image because nothing leaves them out.
+
+    https://docs.docker.com/build/concepts/context/#dockerignore-files
+    """
+    if not COPIES_ALL.search(_small(root / "Dockerfile")):
+        return []
+    text = _small(root / "Dockerfile.dockerignore") or _small(root / ".dockerignore")
+    # Unlike in a .gitignore, every pattern starts at the project.
+    rules = [
+        rule for line in text.splitlines() if (rule := _pattern(re.sub(r"^(!?)/*", r"\1/", line)))
+    ]
+    result = []
+    for file in sorted(files):
+        parts, state = file.split("/"), False
+        for pattern, _, exception in rules:
+            if any(pattern.fullmatch("/".join(parts[:n])) for n in range(1, len(parts) + 1)):
+                state = not exception
+        if not state:
+            result.append(file)
+    return result
+
+
+def deployed(root: Path) -> list[dict]:
+    """Where the project also runs, as its files tell: a changed key has to be changed there too."""
+    result = [
+        {"on": name, "names": []}
+        for name, files in HOSTS.items()
+        if any((root / file).exists() for file in files)
+    ]
+    names: set[str] = set()
+    folder = root / ".github" / "workflows"
+    try:
+        flows = sorted(folder.iterdir())[:50]
+    except OSError:
+        flows = []
+    for flow in flows:
+        if flow.suffix in {".yml", ".yaml"}:
+            names |= set(re.findall(r"\bsecrets\.([A-Za-z_]\w*)", _small(flow)))
+    if names := names - {"GITHUB_TOKEN"}:
+        result.append({"on": "GitHub Actions", "names": sorted(names)})
+    return result
 
 
 # --- What the code reads --------------------------------------------------------------------------
