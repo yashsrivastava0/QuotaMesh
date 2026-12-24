@@ -19,7 +19,7 @@ When this document and the code differ, the code is right.
 | `wiring.py`, `envwrite.py`, `autostart.py` | Connect, Undo, Use another key, start with Windows |
 | `routes/library.py`, `routes/dashboard.py`, `routes/session.py`, `security.py`, `ui/` | Dashboard API, page shell, sign-in |
 | `routes/gateway.py`, `routing.py`, `engine/` | The older `/v1/chat/completions` with `qm/<name>` models |
-| `desktop.py`, `macos.py`, `windows.py`, `routes/desktop.py` | The [Mac](mac-app.md) and [Windows](windows-app.md) apps: window, native dialogs and clipboard |
+| `desktop.py`, `macos.py`, `windows.py`, `instance.py`, `routes/desktop.py` | The [Mac](mac-app.md) and [Windows](windows-app.md) apps: window, native dialogs and clipboard |
 | `cli.py`, `demo.py` | Commands; sample projects with made-up keys and stand-in services |
 
 `engine/classify.py` is shared: both the checks and the proxy use it to read what a refusal means.

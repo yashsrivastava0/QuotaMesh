@@ -1,8 +1,6 @@
 """What QuotaMesh.exe starts."""
 
-import sys
-
-from quotamesh.windows import main
+from quotamesh.instance import main
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()

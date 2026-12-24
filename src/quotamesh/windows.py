@@ -11,7 +11,6 @@ import ctypes
 import os
 import sys
 import threading
-import time
 import webbrowser
 from collections.abc import Callable
 from ctypes import wintypes
@@ -19,7 +18,8 @@ from pathlib import Path
 
 import clr
 
-from quotamesh.desktop import DesktopApp
+from quotamesh.desktop import STOP_SECONDS, DesktopApp
+from quotamesh.instance import listen
 
 NAME = "QuotaMesh"
 SIZE, SMALLEST = (1180, 800), (720, 520)
@@ -50,73 +50,8 @@ from System.Threading.Tasks import Task
 from System.Windows import Forms
 
 user32 = ctypes.WinDLL("user32")
-kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-kernel32.CreateEventW.argtypes = [
-    ctypes.c_void_p,
-    wintypes.BOOL,
-    wintypes.BOOL,
-    wintypes.LPCWSTR,
-]
-kernel32.CreateEventW.restype = wintypes.HANDLE
-kernel32.OpenEventW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
-kernel32.OpenEventW.restype = wintypes.HANDLE
-kernel32.SetEvent.argtypes = kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
-kernel32.WaitForMultipleObjects.argtypes = [
-    wintypes.DWORD,
-    ctypes.POINTER(wintypes.HANDLE),
-    wintypes.BOOL,
-    wintypes.DWORD,
-]
 user32.SetForegroundWindow.argtypes = [wintypes.HWND]
 user32.SetProcessDpiAwarenessContext.argtypes = [ctypes.c_void_p]
-
-SHOW, QUIT = "Local\\QuotaMesh.show", "Local\\QuotaMesh.quit"
-ALREADY_EXISTS, MAY_SIGNAL, FOREVER = 183, 2, 0xFFFFFFFF
-
-
-# --- One QuotaMesh at a time ---------------------------------------------------------------
-
-
-def signal(name: str) -> bool:
-    """Ask the QuotaMesh that is already running for something. False when there is none."""
-    handle = kernel32.OpenEventW(MAY_SIGNAL, False, name)
-    if not handle:
-        return False
-    kernel32.SetEvent(handle)
-    kernel32.CloseHandle(handle)
-    return True
-
-
-def listen(show: Callable[[], None], leave: Callable[[], None]) -> bool:
-    """Answer later starts and the installer. False when another QuotaMesh does so already."""
-    handles = (wintypes.HANDLE * 2)()
-    for position, name in enumerate((SHOW, QUIT)):
-        ctypes.set_last_error(0)
-        handles[position] = kernel32.CreateEventW(None, False, False, name)
-        if ctypes.get_last_error() == ALREADY_EXISTS:
-            return False
-
-    def wait() -> None:
-        while True:
-            (show, leave)[kernel32.WaitForMultipleObjects(2, handles, False, FOREVER)]()
-
-    threading.Thread(target=wait, daemon=True).start()
-    return True
-
-
-def quit_running(seconds: float = 20) -> bool:
-    """Stop the running QuotaMesh and wait until it is gone. The installer uses this."""
-    if not signal(QUIT):
-        return True
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        handle = kernel32.OpenEventW(MAY_SIGNAL, False, QUIT)
-        if not handle:
-            return True
-        kernel32.CloseHandle(handle)
-        time.sleep(0.1)
-    return False
-
 
 # --- Dialogs -------------------------------------------------------------------------------
 
@@ -243,6 +178,7 @@ class WindowsApp(DesktopApp):
         user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))  # sharp on every screen
         Forms.Application.EnableVisualStyles()
         Forms.Application.SetCompatibleTextRenderingDefault(False)
+        Forms.Application.ThreadException += self.unexpected
         WebCore.CoreWebView2Environment.SetLoaderDllFolderPath(str(PARTS))
         self.anchor = Forms.Control()  # Never seen: other threads reach this one through it.
         self.anchor.Handle  # noqa: B018 - asking for the handle creates it
@@ -253,6 +189,13 @@ class WindowsApp(DesktopApp):
         self.in_background(self.start)
         Forms.Application.Run()
         SystemEvents.UserPreferenceChanged -= self.colours_changed
+
+    def unexpected(self, sender, event) -> None:
+        if not self.leaving:
+            text = (
+                f"Quit QuotaMesh and open it again if it misbehaves.\n\n{event.Exception.Message}"
+            )
+            self.tell("Something went wrong", text)
 
     def later(self, work: Callable[[], object]) -> None:
         self.anchor.BeginInvoke(System.Action(lambda: work() and None))
@@ -285,6 +228,10 @@ class WindowsApp(DesktopApp):
 
         def stop() -> None:
             self.service.stop()
+            # Everything is saved, so nothing that .NET still does may keep QuotaMesh open.
+            limit = threading.Timer(STOP_SECONDS, os._exit, [0])
+            limit.daemon = True
+            limit.start()
             self.later(self.finish)
 
         self.in_background(stop)
@@ -575,34 +522,19 @@ class WindowsApp(DesktopApp):
             self.show()
 
 
-def main(arguments: list[str] | None = None) -> int:
-    """Open the app. ``--background``: without a window. ``--quit``: stop the running one."""
-    arguments = sys.argv[1:] if arguments is None else arguments
-    if sys.stdout is None or sys.stderr is None:
-        sys.stdout = sys.stderr = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115
-    if "--quit" in arguments:
-        return 0 if quit_running() else 1
-    background = "--background" in arguments
-    if not background:
-        user32.AllowSetForegroundWindow(-1)  # Let the running one come to the front.
-        if signal(SHOW):
-            return 0
+def run(background: bool) -> None:
+    """Show the app and return when the person quits it."""
     problems: list[BaseException] = []
 
-    def run() -> None:
+    def work() -> None:
         try:
             WindowsApp(background).run()
         except BaseException as exc:  # noqa: BLE001 - raised again below, outside .NET
             problems.append(exc)
 
-    window_thread = Thread(ThreadStart(run))
+    window_thread = Thread(ThreadStart(work))
     window_thread.SetApartmentState(ApartmentState.STA)  # Windows dialogs require it.
     window_thread.Start()
     window_thread.Join()
     if problems:
         raise problems[0]
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())

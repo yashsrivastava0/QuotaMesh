@@ -236,6 +236,7 @@ def main():
         def quit_app():
             began = time.monotonic()
             subprocess.run([program, "--quit"], env=environment, check=True, timeout=60)
+            print(f"    asked and answered in {time.monotonic() - began:.1f} s")
             wait(lambda: not processes("QuotaMesh.exe"), "the process stayed", 20)
             assert not healthy()
             took = time.monotonic() - began

@@ -65,8 +65,8 @@ The **Windows app** workflow on GitHub builds it, then installs and drives it wi
 script changes the computer it runs on, so use it only on a throwaway one.
 
 `desktop.py` runs the local server on a thread and holds what the Mac app shares. `windows.py` is
-the window and the icon, made with Windows Forms and WebView2 through Python.NET, and
-`routes/desktop.py` gives the window native dialogs and the clipboard. `build.ps1` downloads the
+the window and the icon, made with Windows Forms and WebView2 through Python.NET, `instance.py`
+keeps it to one at a time, and `routes/desktop.py` gives the window native dialogs and the clipboard. `build.ps1` downloads the
 WebView2 libraries from Microsoft's package at a fixed version and checks them. The page itself is
 the same as in the browser. It still talks to `127.0.0.1:8787`, which connected projects use too.
 
