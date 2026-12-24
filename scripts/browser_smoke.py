@@ -341,7 +341,7 @@ def desktop_journey(browser, shots):
             walk.button("Add folder").click()
             expect(page.get_by_text(dialogs.folder, exact=True)).to_be_visible()
             walk.button("Restore from a file").click()
-            page.wait_for_function("!document.querySelector('[aria-busy]')")
+            expect(page.locator("[aria-busy]")).to_have_count(0)
             assert dialogs.asked
             walk.shot("app-settings")
             assert not walk.problems, walk.problems
