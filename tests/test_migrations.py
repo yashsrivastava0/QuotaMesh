@@ -148,7 +148,8 @@ def test_v7_database_keeps_everything_for_the_check_up(tmp_path):
     """The step from 0.4.0."""
     write = tmp_path / "code/shop/.env"
     write.parent.mkdir(parents=True)
-    write.write_text(f"STRIPE_SECRET_KEY={fake('sk' + '_live_', 24)}\n")
+    hook = "https://hooks.slack.com/services/" + "T0123ABCD/B0123ABCD/" + fake("", 24)
+    write.write_text(f"STRIPE_SECRET_KEY={fake('sk' + '_live_', 24)}\nSLACK_WEBHOOK_URL={hook}\n")
     library = Library(Store(tmp_path / "data"))
     folder = library.add_folder(str(tmp_path / "code"))["id"]
     library.scan_folder(folder)
@@ -158,11 +159,15 @@ def test_v7_database_keeps_everything_for_the_check_up(tmp_path):
         for table, columns in ADDED_IN_V8.items():
             for column in columns.split():
                 conn.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
+        conn.execute("UPDATE credentials SET hint=? WHERE provider_id='slack'", (hook,))
         conn.execute("PRAGMA user_version=7")
     library.store.close()
     library = Library(Store(tmp_path / "data"))
     assert library.projects()[0]["files"][0]["versions"] == 1
-    assert library.scan_folder(folder)["keys"] == len(library.all_keys()) == 1
+    assert library.scan_folder(folder)["keys"] == len(library.all_keys()) == 2
+    slack = next(key for key in library.all_keys() if key["service"] == "slack")
+    assert slack["hint"] == "https://hooks.slack.com/…" + hook[-4:]  # all of it is the secret
+    assert library.reveal(slack["id"]) == hook
 
 
 def test_v6_database_learns_accounts_tags_and_end_dates(tmp_path):

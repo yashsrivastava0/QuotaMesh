@@ -21,11 +21,14 @@ from quotamesh.library import Library, LibraryError
 from quotamesh.recognize import TOKEN_PREFIX, recognize, service_for_name, words
 from quotamesh.scan import file_kind, read_file
 from quotamesh.services import service
-from quotamesh.vault import mask
+from quotamesh.vault import WORDS, mask
 from quotamesh.wiring import Change, _show, _write
 
 BROKEN = frozenset(["rejected", "expired", "no_credit", "blocked", "off"])
-PLAIN = re.compile(r"(?:https?://[^@?]*|[\w .,-]{1,24})")
+# A setting that may be shown. The path of an address can be a secret, as with webhooks.
+PLAIN = re.compile(rf"(?:https?://[^@?/]*{WORDS}|[\w .,-]{{1,24}})")
+# Entries of one app. That another app of the same owner has one proves nothing.
+OWN = frozenset(["database", "password", "app"])
 
 
 @dataclass
@@ -117,7 +120,7 @@ def candidates(name: str, keys: Iterable[dict[str, Any]], owner: str | None) -> 
     """Saved entries that could be the value of a variable, the best one first.
 
     ``sure`` marks the one that may be chosen beforehand: paid by the same person as the project,
-    and not known to be broken.
+    not known to be broken, and not the database or password of another app.
     """
     upper, known, found = name.upper(), service_for_name(name), []
     for key in keys:
@@ -140,7 +143,9 @@ def candidates(name: str, keys: Iterable[dict[str, Any]], owner: str | None) -> 
             {
                 "id": key["id"],
                 "user": bool(half and not same_name),
-                "sure": bool(works and (mine and owner or key["kind"] == "id")),
+                "sure": bool(
+                    works and mine and (owner or key["kind"] == "id") and key["kind"] not in OWN
+                ),
                 "rank": (not works, not mine, not (same_name or half), key["id"]),
             }
         )

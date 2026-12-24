@@ -778,3 +778,41 @@ def test_lost_lines_are_told_once(library, code):
     assert [told(left + f"PORT={n}\n", 1_900_000_000 + n) for n in range(4)] == [1, 1, 1, 1]
     assert told("PORT=9\n", 1_900_000_010) == 2  # another line went away
     assert told(text, 1_900_000_020) == 2 and told("PORT=9\n", 1_900_000_030) == 3
+
+
+def test_only_what_surely_fits_is_chosen_beforehand(library, code):
+    """The database of one app, or the address of another client's project, would do harm."""
+    write(
+        code / "shop/.env",
+        f"DATABASE_URL=postgres://u:p4ssw0rd99@db.example.com/shop\nSTRIPE_SECRET_KEY={STRIPE}\n"
+        "NEXT_PUBLIC_SUPABASE_URL=https://abcdefghijklmnopqrst.supabase.co\n",
+    )
+    write(code / "bot/.env", f"ANTHROPIC_API_KEY={CLAUDE}\n")
+    names = ("DATABASE_URL", "STRIPE_SECRET_KEY", "NEXT_PUBLIC_SUPABASE_URL")
+    write(code / "bot/.env.example", "".join(f"{name}=\n" for name in names))
+    scan(library, code)
+    shop, bot = project(library)["id"], project(library, "bot")["id"]
+
+    def sure(owner):
+        library.update_project(bot, {"owner": owner})
+        rows = fill.report(library, bot)["missing"][0]
+        rows = rows["needed"] + rows["preset"]
+        assert all(len(row["keys"]) == 1 for row in rows)  # each is offered anyway
+        return [row["name"] for row in rows if row["keys"][0]["sure"]]
+
+    library.update_project(shop, {"owner": "Company"})
+    assert sure("Company") == ["STRIPE_SECRET_KEY", "NEXT_PUBLIC_SUPABASE_URL"]
+    assert sure("Client") == []
+
+
+def test_a_typed_webhook_is_not_shown_in_full(library, code):
+    write(code / "shop/.env", f"ANTHROPIC_API_KEY={CLAUDE}\n")
+    scan(library, code)
+    values = {
+        "HOOK_A": {"text": "https://hooks.zapier.com/hooks/catch/1234567/abcdefg"},
+        "HOOK_B": {"text": "https://flows.example.com/run/9f8e7d6c5b4a39281706"},
+        "API_URL": {"text": "https://api.example.com/v1/users"},
+    }
+    shown = json.dumps(do(library, project(library)["id"], "fill", file=".env", values=values))
+    assert "1234567" not in shown and "9f8e7d6c" not in shown
+    assert "https://api.example.com/v1/users" in shown
