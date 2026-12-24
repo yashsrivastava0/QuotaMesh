@@ -93,7 +93,7 @@ def test_the_demo_deletes_its_folder_when_a_signal_stops_it(monkeypatch):
 def test_help_lists_the_current_commands_only():
     result = CliRunner().invoke(cli, ["--help"])
     assert result.exit_code == 0
-    names = ("start", "open", "scan", "list", "check", "backup", "restore", "key", "demo")
+    names = ("start", "open", "scan", "list", "check", "run", "backup", "restore", "key", "demo")
     for name in names:
         assert name in result.stdout
     for name in ("doctor", "profile", "import-env", "fake-upstream"):

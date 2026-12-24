@@ -1,4 +1,4 @@
-"""Commands: start the dashboard, scan and check folders, list keys, back up.
+"""Commands: start the dashboard, scan and check folders, run programs, list keys, back up.
 
 The server's packages take half a second to load, so only the commands that need them do it.
 """
@@ -22,6 +22,7 @@ import typer
 from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
+from typer.core import TyperGroup
 
 from quotamesh import __version__
 from quotamesh.config import data_directory
@@ -30,7 +31,16 @@ from quotamesh.lifecycle import process_lock
 from quotamesh.store import Store
 from quotamesh.vault import MIN_PASSPHRASE, VaultError
 
+
+class Commands(TyperGroup):
+    def main(self, *args, **options):
+        """On Windows ``*`` and ``$NAME`` are expanded here, but not for the program of ``run``."""
+        options.setdefault("windows_expand_args", sys.argv[1:2] != ["run"])
+        return super().main(*args, **options)
+
+
 app = typer.Typer(
+    cls=Commands,
     no_args_is_help=True,
     help="Finds the keys in your projects, checks them and keeps your apps on a working one.",
 )
@@ -428,6 +438,51 @@ def check(
     if not staged or problems:  # a hook that has nothing to say stays silent
         _say(_count(problems, "problem") + "." if problems else "No problems.")
     raise typer.Exit(1 if problems else 0)
+
+
+@app.command(context_settings={"allow_interspersed_args": False})
+def run(
+    command: Annotated[
+        list[str], typer.Argument(metavar="COMMAND", help="The program, written after --")
+    ],
+    folder: Annotated[
+        Path | None, typer.Option("--folder", help="The project. Without it, the current folder")
+    ] = None,
+    file: Annotated[
+        str | None,
+        typer.Option(
+            "--file",
+            help="Only this file. Without it .env, .env.development, .env.local and "
+            ".env.development.local, where later ones win",
+        ),
+    ] = None,
+    override: Annotated[
+        bool, typer.Option("--override", help="Win over variables that this shell already has")
+    ] = False,
+) -> None:
+    """Start a program with the .env values QuotaMesh keeps, so no .env file has to be there.
+
+    Programs started this way can read the values.
+    """
+    from quotamesh import launch
+
+    try:
+        if not (data_directory() / "quotamesh.db").is_file():
+            raise launch.LaunchError(launch.UNKNOWN)
+        store = Store(data_directory())
+        found = launch.values(store, (folder or Path.cwd()).expanduser().resolve(), file)
+        store.close()
+        code = launch.start(command, launch.environment(found, override))
+    except launch.LaunchError as exc:
+        _say(str(exc), error=True)
+        raise typer.Exit(exc.code) from None
+    except VaultError as exc:
+        _say(str(exc), error=True)
+        raise typer.Exit(1) from None
+    except (OSError, sqlite3.Error, RuntimeError):
+        _say("QuotaMesh cannot open its saved data.", error=True)
+        raise typer.Exit(1) from None
+    raise typer.Exit(code)
 
 
 @app.command()
