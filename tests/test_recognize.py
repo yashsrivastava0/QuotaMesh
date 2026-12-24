@@ -105,6 +105,12 @@ def test_a_neighbouring_address_corrects_a_misleading_name():
     assert recognize("LLM_API_KEY", key, addresses(env)).service == "moonshot"
 
 
+def test_only_the_header_itself_is_an_authorization():
+    assert recognize("Authorization", fake("", 40)).service == "unknown"
+    assert recognize("AUTHORIZATION_SERVER", "auth.example.com") is None
+    assert recognize("AUTHORIZATION_MODE", "role-based-access") is None
+
+
 def test_labels_keep_what_the_variable_name_adds():
     claude = recognize("X", CLAUDE)
     assert label_for("ANTHROPIC_API_KEY", claude) == "Claude"

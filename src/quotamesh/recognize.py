@@ -44,7 +44,6 @@ SECRET_WORDS = frozenset(
         "AUTHTOKEN",
         "TOKEN",
         "TOKENS",
-        "AUTHORIZATION",
         "SECRET",
         "SECRETS",
         "CREDENTIAL",
@@ -424,7 +423,8 @@ def recognize(
         return None
     if wordset & PASSWORD_WORDS:
         return Match("password", "password", False) if len(value) >= 4 else None
-    if not wordset & SECRET_WORDS or any(char.isspace() for char in value):
+    header = parts[-1:] == ("AUTHORIZATION",)  # the header itself, not AUTHORIZATION_SERVER
+    if not (header or wordset & SECRET_WORDS) or any(char.isspace() for char in value):
         return None
     if len(value) < 12 or entropy(value) < 2.5:
         return None
@@ -447,7 +447,6 @@ ID_WORDS = frozenset(["ID", "SID", "GUID", "UUID"])
 # Words that end an identifier by themselves, once the service is known: GOOGLE_CLOUD_PROJECT.
 THINGS = frozenset(
     ["PROJECT", "ORG", "ORGANIZATION", "TEAM", "ACCOUNT", "TENANT", "WORKSPACE", "BUCKET", "DOMAIN"]
-    + ["REF"]
 )
 # What an ID without a service may belong to: PROJECT_ID, TEAM_ID.
 OWNERS_OF_IDS = THINGS | frozenset(
@@ -483,7 +482,8 @@ def identify(name: str, value: str) -> Match | None:
     if not re.fullmatch(r"[\w.@:|/+=-]+", value) or value.startswith(("/", ".")):
         return None
     ends_as_id = parts[-1] in ID_WORDS and "MODEL" not in parts and "VOICE" not in parts
-    if named and (ends_as_id or parts[-1] in THINGS):
+    # PROJECT_REF is how Supabase names a project; GITHUB_REF is only a branch.
+    if named and (ends_as_id or parts[-1] in THINGS or parts[-2:] == ("PROJECT", "REF")):
         return Match(named.id, "id", False)
     if ends_as_id and len(parts) >= 2 and parts[-2] in OWNERS_OF_IDS:
         return Match("identifier", "id", False)

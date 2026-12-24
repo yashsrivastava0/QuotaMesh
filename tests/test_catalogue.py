@@ -119,6 +119,8 @@ def test_ids_and_public_keys_are_found_but_are_no_secrets(name, value, label):
         ("PROJECT_ID", "your-project-id"),
         ("GITHUB_ACCOUNT", "/home/me/x"),
         ("PORT", "3000"),
+        ("GITHUB_REF", "refs/heads/main"),
+        ("VERCEL_GIT_COMMIT_REF", "main-branch"),
         ("ADMIN_PASSWORD", "Tr0ub4dor&3"),
     ],
 )
