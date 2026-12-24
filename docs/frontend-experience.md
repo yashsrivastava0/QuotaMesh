@@ -19,16 +19,21 @@ folders and scan at once.
 
 | Page | What is there |
 | --- | --- |
-| **Home** `/` | Counts by state (each opens Keys filtered), "Who pays for these projects?", "Needs attention" with the fitting actions (Connect, Use another key, Add credit, Details, Name it), and recent changes |
-| **Keys** `/keys` | Search, filters for status, owner and type, keys grouped by type, Copy on each row, **Check all** and **Add key** |
-| **Projects** `/projects` | Each project's files and keys, who pays, the key in use now, requests and dollars in 30 days, **Connect**, **Undo Connect** and **Limit** |
-| **Settings** `/settings` | Folders (scan now, add, stop watching), automatic checks, the paid one-token check, the recovery file (the apps can also restore one), and Start with Windows (Windows) or Open at login (Mac app) |
+| **Home** `/` | Counts by state (each opens Keys filtered), one question about this computer's tools, "Who pays for these projects?", "Needs attention" with the fitting actions (Connect, Use another key, Add credit, Details, Name it), "Worth making safer" (in code, in Git, sent to browsers, same password twice), and recent changes |
+| **Keys** `/keys` | Search, grouping by type, project, account, owner, tag or device, filters, Copy on each row, **Select** (tags, who pays, share, copy as `.env`, remove), **Check all** and **Add key**. IDs and public keys are folded away at the end |
+| **Projects** `/projects` | Each project's files and keys, its IDs, kept copies of `.env` files, who pays, the key in use now, requests and dollars in 30 days, **Connect**, **Undo Connect** and **Limit**. Below: projects of other devices, and deleted projects whose `.env` files are kept |
+| **Settings** `/settings` | Folders (scan now, add, stop watching), where to look (code, tools), your devices, automatic checks, the paid one-token check, notifications (apps), the recovery file (the apps can also restore one), and Start with Windows (Windows) or Open at login (Mac app) |
 
 ## Dialogs
 
-- **Key** (a side panel): state and last check, Reveal and Copy, credit, every place it is used,
-  name, owner, service, user name, note, Turn off and Remove.
-- **Add**: paste a key, a line or a whole `.env` file (or choose a file), or save a password.
+- **Key** (a side panel): state and last check, Reveal and Copy, credit, every place it is used on
+  every device, the account with email and password, name, tags, owner, service, end date, note,
+  Share, Turn off and Remove.
+- **Add**: paste a key, a line, a whole `.env` file, exported passwords or a share (or choose a
+  file), or save a password. **Make one** fills in a random secret.
+- **Share**: the encrypted text and, separately, its code.
+- **Share with your other devices**: choose a folder, then see the code or enter it.
+- **Kept copies**: the versions of a `.env` file, shown only on a click.
 - **Connect** and **Use another key**: the exact lines before and after, with secrets masked, and
   the keys that stay as they are with the reason.
 - **Recovery file**: two passphrase fields; the file downloads.
@@ -56,8 +61,10 @@ folders and scan at once.
 
 `browser_smoke.py` walks through a new user's whole path in a real browser with made-up keys and
 stand-in services: find keys, say who pays, use another key, connect, undo, notice a recharge,
-search, reveal, set credit and save a password. It then checks every page at desktop and phone
-width, and the demo in dark mode. It fails on any console error it did not expect.
+search, reveal, set credit, save a password, tag and share several keys, put a deleted `.env` file
+back and join a second device. It then checks every page at desktop and phone width, and the demo
+in dark mode. It fails on any console error it did not expect. `--only first-run`, `desktop` or
+`demo` runs one part, so the three can run at the same time.
 
 `scripts/record_demo.py` records a video of the same walk-through. `quotamesh demo` is the manual
 way to look around.

@@ -10,12 +10,13 @@
 
 </div>
 
-QuotaMesh finds the API keys and other secrets in your project folders.
-It checks which keys work, which are out of credit and which are rate limited.
+QuotaMesh finds the API keys, IDs and other secrets in your project folders by itself.
+It says which service and account each one belongs to, and whether it works, is empty or expires.
 It keeps a connected project on a working key, using only keys paid by the same owner.
-It runs on your computer. No account, no cloud, no telemetry.
+It shares everything with your other computers, encrypted, through a folder you already have.
+It runs on your computer. No account, no server, no telemetry.
 
-<img src="docs/assets/home.png" alt="The Home page: a Claude key without credit, and a project that switched to another Gemini key. All keys are made up." width="100%">
+<img src="docs/assets/home.png" alt="The Home page: a Claude key without credit, a GitHub token that expires in five days, and a key written in code. All keys are made up." width="100%">
 
 ## Quick start
 
@@ -52,16 +53,54 @@ no service.
 
 There are three ideas: a **key** (any secret), a **project** (a folder) and an **owner** (who pays).
 
-1. **Choose your project folders.** QuotaMesh reads `.env` files and similar, works out what each
-   key is, and saves it encrypted. The same value in five projects is one key with five places.
-2. **It checks the keys.** Each key shows as Working, No credit, Rate limited, Rejected or
-   Not checked. It keeps checking while it runs, so a recharged key comes back by itself.
+1. **Choose your project folders.** QuotaMesh reads `.env` files, settings files and code, works
+   out what each key is, and saves it encrypted. The same value in five projects is one key with
+   five places. Project IDs, team IDs and public keys are kept beside the keys.
+2. **It checks the keys.** Each key shows as Working, No credit, Rate limited, Rejected, Expired
+   or Not checked. It keeps checking while it runs, so a recharged key comes back by itself.
 3. **Say who pays** for each project: Company, Mine or any name. The project's keys take that owner.
 4. **Connect** the projects that should switch keys by themselves.
 
 The dashboard has four pages: **Home** (what needs you, and recent changes), **Keys** (search,
-reveal, copy, check, credit), **Projects** (which key each one uses, Connect and Undo) and
-**Settings** (folders, checks, recovery file).
+reveal, copy, check, tag, share), **Projects** (which key each one uses, kept `.env` files, Connect
+and Undo) and **Settings** (folders, your devices, checks, recovery file).
+
+More than a hundred situations it was built for, with the state of each, are in
+[the use cases](docs/use-cases.md).
+
+## Whose key is it?
+
+- **Account:** 59 services say which account or email a key belongs to when it is checked. A
+  comment such as `# team@example.com password: …` beside a key is read too, and you can type the
+  email and password yourself. Claude, OpenAI and Gemini do not name the account.
+- **Tags:** Public, Office, Personal, Client or any word of yours. Live, Test and Public are set
+  by themselves when the key says so.
+- **End date:** read from the key, reported by the service, or typed by you. Home warns two weeks
+  before.
+- **Passwords:** add one by hand, or export them from Chrome, Edge, Firefox, 1Password, Bitwarden
+  or LastPass as CSV and paste the file into **Add key**. Delete the CSV file afterwards.
+- **This computer's tools:** if you allow it, QuotaMesh also reads the keys that AWS, npm, Docker,
+  Git, Vercel, Cursor and about 40 other tools keep in your home folder. It never changes them.
+
+## Lost a `.env` file?
+
+QuotaMesh keeps the last ten versions of every `.env` file, encrypted. When one is deleted, its
+project shows **Put it back**. An existing file is never overwritten.
+
+## Your other computers
+
+In **Settings**, choose **Share with my devices** and pick a folder that reaches them: OneDrive,
+iCloud Drive, Dropbox, Google Drive or a USB stick. You get a code. On the other computer, choose
+the same folder and enter the code.
+
+- Keys, tags, accounts, end dates, passwords and `.env` files then travel both ways. The latest
+  change wins. A key you remove is removed everywhere, except where a project still uses it.
+- Every device writes one encrypted file into a `QuotaMesh Sync` folder. Without the code nobody
+  can read them, and QuotaMesh itself never opens a network connection for this.
+- **Projects** shows what the other computer has and creates its `.env` files here, one click each.
+
+To give somebody a few keys once, select them under **Keys** and choose **Share…**. They get an
+encrypted text, and the code from you in another way.
 
 ## Connect a project
 
@@ -128,17 +167,21 @@ it shows tokens only.
 
 ## What gets checked
 
-About 55 services are recognised. A service QuotaMesh cannot name is saved as Unknown, and you
-can choose it yourself. These have a check:
+355 services are recognised. A service QuotaMesh cannot name is saved as Unknown, and you can
+choose it yourself. 108 of them have a check, which is one small request to the service itself:
 
 | Check | Services |
 | --- | --- |
-| Works, and reports a balance | OpenRouter, DeepSeek, Moonshot, ElevenLabs, Tavily, SerpApi, Firecrawl, SendGrid |
-| Works | Gemini, Groq, Mistral, Hugging Face, Replicate, AWS, Resend, GitHub |
 | Works and has credit | Claude, OpenAI (one-token request, see below) |
+| Works, and reports a balance or quota | OpenRouter, DeepSeek, Moonshot, ElevenLabs, Tavily, SerpApi, Firecrawl, SendGrid, Vercel AI Gateway, Stability AI, Runway, Telnyx and others |
+| Works, for AI | Gemini, Meta AI, Groq, Mistral, xAI, Cohere, Perplexity, Together, Hugging Face, Replicate, Deepgram and others |
+| Works, for hosting | AWS, Vercel, Render, Netlify, Railway, Heroku, DigitalOcean, Hetzner, Cloudflare, Supabase, Neon and others |
+| Works, for the rest | GitHub, GitLab, npm, Stripe, Razorpay, Slack, Telegram, Discord, Twilio, Resend, Notion, Linear, Figma, Sentry and others |
 
-Everything else (Stripe, databases, passwords, Serper and so on) is found, named, searchable and
-copyable, but not checked.
+Everything else (databases, passwords, Serper, Google service accounts and so on) is found, named,
+searchable and copyable, but not checked. The checks were tried with made-up keys on 24 December
+2026; what they say about a valid key follows each service's documentation, see
+[the notes](docs/live-provider-notes.md).
 
 ## Commands
 
@@ -147,7 +190,7 @@ copyable, but not checked.
 | `quotamesh start [--port 8787] [--no-browser]` | Run QuotaMesh and open the dashboard |
 | `quotamesh open [--port 8787] [--print]` | A new one-time link to a running QuotaMesh (valid for 2 minutes) |
 | `quotamesh scan [FOLDER]` | Add a folder and find the keys in it. Without a folder, scan the saved ones |
-| `quotamesh list [TEXT]` | Saved keys, their state and where they are used. Values are never shown |
+| `quotamesh list [TEXT] [--ids]` | Saved keys, their account, state and where they are used. Values are never shown |
 | `quotamesh backup FILE` | Write a recovery file, protected by a passphrase |
 | `quotamesh restore FILE` | Unlock or rebuild your keys from a recovery file (stop QuotaMesh first) |
 | `quotamesh demo [--port 8788]` | Sample projects and made-up keys, deleted when you stop it |
@@ -167,6 +210,10 @@ operating system's credential store, or in a file only your user can read when t
 **Recovery file:** one encrypted file with all your keys. Keep it somewhere other than this
 computer. Without its passphrase nobody can open it.
 
+**What is read:** files in the folders you added, and never through links out of them. The
+settings of this computer's tools only after you say yes. Sign-in tokens of Claude and ChatGPT
+subscriptions are left out.
+
 **What leaves your computer:**
 
 - Checking a key sends it to that key's own service, and nowhere else. An address found in a
@@ -175,6 +222,8 @@ computer. Without its passphrase nobody can open it.
   token when it finds a key, when it retries an empty one and when you press Check. That costs a
   tiny fraction of a cent. You can turn this off in Settings.
 - Calls from a connected project go to the service they were meant for.
+- If you share with your devices, encrypted files in the folder you chose. Your cloud drive carries
+  them like any other file.
 
 **What is stored about calls:** time, project, key label, model, status, tokens and cost. Never
 prompts, replies or authorization headers.
@@ -195,14 +244,24 @@ Anyone who can use your user account on this computer can read your keys.
 4. Usage counts connected projects only. What a colleague spends on the same key is invisible
    unless the service reports a balance.
 5. Dollar amounts use a dated price list. Models not in it show tokens only.
-6. Serper has no check that could be confirmed, so it stays "Not checked".
+6. Some services have no check that could be confirmed, such as Serper and NVIDIA. Their keys stay
+   "Not checked".
 7. Switching to a key of another Claude organization can break an open Claude Code session. Start
    a new one.
 8. Files and batches belong to one account's key. Realtime WebSockets are not forwarded.
 9. Apps using pydantic-settings with `extra=forbid` may reject the added address line.
 10. After Undo the project token stays valid, so programs that are still running keep working.
     A browser stays signed in for 180 days.
-11. Sign-in tokens of a Claude subscription are ignored on purpose. Use an API key.
+11. Sign-in tokens of a Claude or ChatGPT subscription are ignored on purpose. Use an API key.
+12. Whoever has the shared folder **and** the code of your devices has your keys. If the code got
+    out, stop sharing on every device, delete the `QuotaMesh Sync` folder and start again.
+
+## Upgrading from 0.3
+
+The database upgrades itself on the first start. Keys, projects and connections stay as they are.
+The first scan then finds more than before: settings files, keys in code and IDs. You can turn the
+search in code off in Settings. Older versions cannot open the new database, so copy the data
+folder first if you may want to go back.
 
 ## Upgrading from 0.2
 

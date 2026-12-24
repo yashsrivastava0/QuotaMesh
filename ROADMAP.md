@@ -1,6 +1,20 @@
 # QuotaMesh product roadmap
 
-## Now: the key manager (0.3.0)
+## Now: whose key is it, on every device (0.4.0)
+
+What it is for, and the proof of each point: [the use cases](docs/use-cases.md). Done:
+
+1. 355 services recognised, 108 of them checked, with the account and end date where the service
+   tells them. Project IDs, team IDs and public keys are kept beside the keys.
+2. Settings files of common frameworks, keys written in code, and, after asking, the settings of
+   the tools on the computer.
+3. Accounts with email and password, tags, end dates, websites, and logins exported as CSV.
+4. The last ten versions of every `.env` file, which can be put back.
+5. Sharing between devices through a folder, one-time shares, and a fuller recovery file.
+6. Keys grouped by type, project, account, owner, tag or device, and changes to several at once.
+7. Notifications of the desktop apps when a key stops working or is about to end.
+
+## Before: the key manager (0.3.0)
 
 QuotaMesh changed from an AI gateway into a local key manager. The approved plan is
 [docs/key-manager-plan.md](docs/key-manager-plan.md). Done:
@@ -18,8 +32,9 @@ The 0.2 endpoint `/v1/chat/completions` with `qm/<name>` keeps working for apps 
 
 ## Open ideas, not planned
 
-- Access from other devices on your network.
-- Vercel or cloud sync.
+- Writing keys into Vercel, Render or GitHub settings, and reading them from there.
+- Checks for database addresses and SMTP logins.
+- Keys in old Git commits.
 - Browser password autofill.
 - Running apps on a Claude subscription.
 - AI identification of unknown keys.
