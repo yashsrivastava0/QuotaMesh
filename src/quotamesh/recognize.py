@@ -54,7 +54,9 @@ SECRET_WORDS = frozenset(
         "DSN",
     ]
 )
-PASSWORD_WORDS = frozenset(["PASSWORD", "PASSWD", "PASS", "PWD", "PASSPHRASE", "PASSCODE", "PIN"])
+PASSWORD_WORDS = frozenset(
+    ["PASSWORD", "PASSWD", "PASS", "PWD", "PASSPHRASE", "PASSCODE", "PIN", "PGPASSWORD"]
+)
 APP_WORDS = frozenset(
     [
         "JWT",
@@ -123,6 +125,7 @@ PLAIN_WORDS = frozenset(
         "PUBLISHABLE",
         "PREFIX",
         "HEADER",
+        "HELPER",
         "TYPE",
         "COUNT",
         "MAX",

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import time
 
 import pytest
 from test_recognize import CLAUDE, GOOGLE, HEX, OPENAI, fake
@@ -319,6 +320,115 @@ def test_certificates_pictures_and_variables_are_no_keys():
     assert list(formats.code(data.encode())) == []
     assert [row[1] for row in formats.code(f'key = "{adyen}"\n'.encode())] == [adyen]
     assert list(formats.code(b"re_escape_misc_dash_sequences = 1\n")) == []
+
+
+LETTERS = "Qm4Zt8Lw2Xs6Vb0Nc5Hd9Jf3Kg7Pr1Ty"
+SECRET, LOGIN = fake("", 40, LETTERS), fake("sk-ant-" + "oat01-", 90)
+
+
+@pytest.mark.parametrize(
+    "command,name,service",
+    [
+        (f"export ANTHROPIC_API_KEY={CLAUDE} && claude -p hi", "ANTHROPIC_API_KEY", "anthropic"),
+        (f"DEBUG=1 GROQ_API_KEY={fake('gsk' + '_', 52)} python a.py:*", "GROQ_API_KEY", "groq"),
+        (f'curl -H "x-api-key: {CLAUDE}" https://x.example', "api_key", "anthropic"),
+        (f"curl --header 'x-api-key: {SECRET}' https://api.acme.example", "api_key", "unknown"),
+        (
+            f'curl https://api.mistral.ai/v1/models -H "Authorization: Bearer {SECRET}"',
+            "MISTRAL_API_KEY",
+            "mistral",
+        ),
+        (f'ssh a "curl -H \\"Authorization: Bearer {SECRET}\\" b"', "Authorization", "unknown"),
+        (f'curl "https://x.example/v1beta/models?key={GOOGLE}"', "key", "gemini"),
+        (f'docker run -e "ACME_API_KEY={SECRET}" acme/app *', "ACME_API_KEY", "unknown"),
+        (f"bash -c 'SERPER_API_KEY={SECRET} node x.js'", "SERPER_API_KEY", "serper"),
+        ("PGPASSWORD=Tr0ub4dor9 psql -h db.example.com -U app", "PGPASSWORD", "password"),
+        (
+            'psql "postgresql://app:Tr0ub4dor@db.example.com:5432/main" -c "select 1"',
+            "DATABASE_URL",
+            "database",
+        ),
+        (f"git clone https://me:{fake('gh' + 'p_', 36)}@github.com/a/b", "in code", "github"),
+    ],
+)
+def test_keys_in_commands_that_need_no_question(tmp_path, command, name, service):
+    """ "Yes, and don't ask again" in Claude Code saves the whole command."""
+    rules = {"permissions": {"allow": ["Bash(ls:*)", f"Bash({command})"], "deny": []}}
+    result = scan(tmp_path, ".claude/settings.local.json", json.dumps(rules, indent=2))
+    assert [(f.name, f.match.service, f.line) for f in result.found] == [(name, service, 5)]
+
+
+def test_the_two_parts_of_an_aws_key_in_a_command_stay_together(tmp_path):
+    key = "AK" + "IA" + "ABCDEFGHIJKLMNOP"
+    rule = f"PowerShell($env:AWS_ACCESS_KEY_ID = '{key}'; $env:AWS_SECRET_ACCESS_KEY = '{SECRET}')"
+    text = json.dumps({"permissions": {"ask": [rule]}})
+    [found] = scan(tmp_path, ".claude/settings.json", text).found
+    assert (found.match.service, found.username) == ("aws", key)
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        "Bash(npm run test:*)",
+        "Bash(NODE_ENV=production PORT=3000 npm run build:*)",
+        "Bash(API_KEY=$(cat key.txt) ./run.sh)",
+        "Bash(API_KEY=`pass show acme/api` ./run.sh)",
+        "Bash(OPENAI_API_KEY=$OPENAI_API_KEY python a.py)",
+        'Bash(OPENAI_API_KEY="prefix-9f3c17e0b5d2-${KEY}" python a.py)',
+        "Bash(OPENAI_API_KEY=sk-test-key-1234567890 pytest)",
+        "Bash(OPENAI_API_KEY=your-openai-api-key-1 pytest)",
+        "Bash(JWT_SECRET=test-secret-for-ci-2024 pytest:*)",
+        "Bash(SECRET_KEY=not-so-long-but-readable-1 python manage.py check)",
+        "Bash(DATABASE_URL=postgresql://postgres:postgres@db:5432/app npx prisma migrate)",
+        'Bash(DATABASE_URL="postgresql://app:hunter2222@localhost:5432/app" npx prisma migrate)',
+        "Bash(PGPASSWORD=hunter2222 psql -h localhost -U app)",
+        "Bash(PGPASSWORD=postgres psql -h db -U postgres)",
+        f'Bash(curl -H "Authorization: Bearer {SECRET}" http://localhost:3000/api/me)',
+        f'Bash(curl -H "Authorization: Bearer {token(sub="1")}" https://api.acme.example/me)',
+        'Bash(curl -H "Authorization: Bearer $TOKEN" https://api.acme.example)',
+        'Bash(curl -H "Authorization: Basic dXNlcjpwYXNzd29yZDEyMw==" https://acme.example)',
+        'Bash(curl -H "Content-Type: application/json" https://acme.example)',
+        'Bash(curl -H "Idempotency-Key: 9f1c2b3a-1d2e-4f5a-8b6c-7d8e9f0a1b2c" https://a.example)',
+        'Bash(curl -H "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==" https://acme.example)',
+        'Bash(curl -H "X-Request-Id: 4f3c2b1a9d8e7f6a5b4c3d2e" https://acme.example)',
+        'Bash(curl "https://acme.example/list?page_token=CAUQAA9f8e7d6c5b4a3f2e1d")',
+        "Bash(SSH_KEY=~/.ssh/id_ed25519 ./deploy.sh)",
+        "Bash(S3_KEY=uploads/2024/01/report2024final.pdf ./copy.sh)",
+        "Bash(CACHE_KEY=node18x9f8e7d6c5b4a npm ci)",
+        "Bash(KEY=build20240101 make release)",
+        "Bash(MAX_TOKENS=4096 TOKEN_LIMIT=200000 node x.js)",
+        "Bash(PRIMARY_KEY=user_id SORT_KEY=created_at_2024_01_31 python x.py)",
+        'Bash(git commit -m "fix: SECRET_KEY=abc is read twice")',
+        "WebFetch(domain:api.example.com)",
+        f"Read(API_KEY={SECRET})",
+        # The sign-in of a subscription is never saved.
+        f"Bash(CLAUDE_CODE_OAUTH_TOKEN={LOGIN} claude -p hi)",
+        f'Bash(curl -H "Authorization: Bearer {LOGIN}" https://api.anthropic.com/v1/messages)',
+        f'Bash(curl -H "Cookie: sessionKey={fake("sk-ant-" + "sid01-", 90)}" https://claude.ai)',
+    ],
+)
+def test_ordinary_commands_hold_no_key(tmp_path, rule):
+    text = json.dumps({"permissions": {"allow": [rule]}})
+    result = scan(tmp_path, ".claude/settings.local.json", text)
+    assert not result.found and not result.ids and not result.problem
+
+
+@pytest.mark.parametrize("rules", [None, [], "x", {"allow": "Bash(ls)"}, {"allow": [None, 1, []]}])
+def test_odd_permissions_are_no_problem(tmp_path, rules):
+    result = scan(tmp_path, ".claude/settings.json", json.dumps({"permissions": rules}))
+    assert not result.found and not result.problem
+
+
+def test_a_hostile_command_takes_no_time(tmp_path):
+    parts = ("a" * 250_000, "-H '" * 60_000, 'A="' * 80_000, "a://" * 60_000, "$env:A = " * 25_000)
+    started = time.process_time()  # not what other programs take
+    for part in parts:
+        scan(
+            tmp_path,
+            ".claude/settings.json",
+            json.dumps({"permissions": {"allow": [f"Bash({part})"]}}),
+        )
+    assert time.process_time() - started < 5
 
 
 def test_code_is_walked_only_when_asked_and_only_when_changed(tmp_path):

@@ -11,6 +11,7 @@ import argparse
 import os
 import re
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -572,9 +573,30 @@ def desktop_journey(browser, shots):
             context.close()
 
 
+def committed_by_mistake(project, file):
+    """A repository whose first commit has the keys and whose second one took them out."""
+    who = [
+        "-c",
+        "user.name=Sample",
+        "-c",
+        "user.email=dev@example.com",
+        "-c",
+        "commit.gpgsign=false",
+    ]
+    for command in (
+        ["init", "-q"],
+        ["add", "-f", file],
+        [*who, "commit", "-qm", "First version"],
+        ["rm", "-q", "--cached", file],
+        [*who, "commit", "-qm", "Take the keys out"],
+    ):
+        subprocess.run(["git", "-C", str(project), *command], check=True)
+
+
 def care_journey(browser, app, port, shots):
     """Files and keys that need care: every change is shown first, and the file has it afterwards."""
     folder, library = app.state.demo_folder, app.state.library
+    committed_by_mistake(folder / "client-site", "server/.env")
     with serve(app, port) as link:
         context = browser.new_context(viewport={"width": 1280, "height": 860})
         walk = Walk(context.new_page(), shots)
@@ -608,7 +630,7 @@ def care_journey(browser, app, port, shots):
         assert values(folder / "online-shop/backend/.env")["RESEND_API_KEY"] == resend
         walk.button("Keep them out of Git", walk.dialog).click()
         walk.button("Create the file", walk.dialog).click()
-        walk.says("Done")
+        expect(walk.button("Keep them out of Git", walk.dialog)).to_have_count(0)
         assert ".env" in (folder / "online-shop/.gitignore").read_text()
         walk.button("Close", walk.dialog).click()
 
@@ -616,7 +638,7 @@ def care_journey(browser, app, port, shots):
         walk.button("Set up online-shop-new-design").click()
         walk.button("Take its files", walk.dialog).click()
         walk.button("Create the file", walk.dialog).click()
-        walk.says("Done")
+        expect(walk.dialog.get_by_text("This copy has no .env file yet")).to_have_count(0)
         assert (folder / "online-shop-new-design/backend/.env").is_file()
         walk.button("Close", walk.dialog).click()
 
@@ -653,6 +675,22 @@ def care_journey(browser, app, port, shots):
         walk.go("Home")
         expect(row).to_have_count(1)
         assert not library.waved_off()
+
+        # Copies nobody thinks of: a chat, a command history and an old commit.
+        walk.go("Settings")
+        walk.button("Look for copies").click()
+        expect(walk.dialog).to_contain_text("Commands you typed in Zsh")
+        expect(walk.dialog).to_contain_text("Chats of Claude Code")
+        walk.shot("28-copies", full=False)
+        page.keyboard.press("Escape")
+        walk.go("Projects")
+        walk.button("Check-up of client-site", exact=False).click()
+        walk.button("Look in old commits", walk.dialog).click()
+        expect(walk.dialog.locator("h2")).to_have_text("Old commits of client-site")
+        expect(walk.dialog).to_contain_text("Taken out later, but the old commit still has it.")
+        walk.shot("29-commits", full=False)
+        page.keyboard.press("Escape")
+        page.keyboard.press("Escape")
 
         # Lists to take along.
         walk.go("Settings")

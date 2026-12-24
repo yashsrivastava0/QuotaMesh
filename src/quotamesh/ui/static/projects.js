@@ -42,7 +42,7 @@
     const area = h('div', {class: 'stack'});
     const show = async (version, control) => {
       const kept = await QM.act(control, () => QM.api(`/api/files/${version.id}/reveal`, {}));
-      if (kept) area.replaceChildren(h('pre', {class: 'text', tabindex: 0}, kept.content || '(empty)'), h('div', {class: 'actions'}, QM.copyButton('Copy all', kept.content, 'primary')));
+      if (kept) area.replaceChildren(h('pre', {class: 'text', tabindex: 0}, kept.content || '(empty)'), h('div', {class: 'actions'}, QM.copyButton('Copy all', kept.content, 'primary', true)));
     };
     const dialog = QM.dialog(title, h('div', {class: 'stack'},
       h('p', {class: 'muted'}, 'QuotaMesh keeps the last ten versions, encrypted.'),

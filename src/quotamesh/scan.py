@@ -300,6 +300,8 @@ def file_kind(name: str, parent: str = "") -> str | None:
     lower, folder = name.lower(), parent.lower()
     if (folder, lower) in formats.LINKS or ("", lower) in formats.LINKS:
         return "link"
+    if (folder, lower) == (".codex", "config.toml"):
+        return "codex"
     pieces = set(re.split(r"[._-]", lower))
     if pieces & TEMPLATE_WORDS or lower.endswith((".vault", ".pub")):
         return None
@@ -499,6 +501,7 @@ READERS = {
     "netrc": formats.netrc,
     "docker": formats.docker,
     "pgpass": formats.pgpass,
+    "codex": formats.codex,
 }
 
 

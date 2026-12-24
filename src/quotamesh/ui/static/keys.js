@@ -268,8 +268,15 @@
 
   // --- All keys ------------------------------------------------------------------------------------
 
+  // Whatever Home asks about, and broken keys that nothing uses.
+  let asked = {};
+  const asksFor = key => {
+    if (asked.state !== QM.state) asked = {state: QM.state, ids: new Set(QM.attention(QM.state).flatMap(item => item.keys || [item.key]).map(one => one?.id))};
+    return asked.ids.has(key.id);
+  };
+
   const STATE_TESTS = {
-    attention: key => QM.BROKEN.includes(key.state) || QM.ending(key),
+    attention: key => QM.BROKEN.includes(key.state) || QM.ending(key) || asksFor(key),
     ending: key => QM.ending(key),
     ...Object.fromEntries(Object.entries(QM.RISKS).map(([kind, risk]) => [kind, key => risk.test(key) && !key.tags.includes('Public')])),
   };

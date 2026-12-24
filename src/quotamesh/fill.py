@@ -185,6 +185,7 @@ def report(library: Library, identifier: int) -> dict[str, Any]:
         "unused": checkup.unused(code, files) if code.complete else [],
         "compare": checkup.compare(files),
         "complete": code.complete,
+        "git": (root / ".git/HEAD").exists() or (root / ".git").is_file(),
     }
 
 

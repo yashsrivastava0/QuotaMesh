@@ -15,6 +15,7 @@ When this document and the code differ, the code is right.
 | `vault.py` | Encryption, the master key, codes |
 | `exchange.py`, `sync.py`, `recovery.py` | Saved keys as one package; the shared folder and one-time shares; the recovery file |
 | `checkup.py`, `care.py`, `fill.py`, `routes/care.py` | The check-up of a project's files, and the changes it offers |
+| `leftovers.py` | Copies of saved keys in chats, command histories and old commits, after a press |
 | `lists.py`, `routes/lists.py` | The calendar, the list of accounts and keys, and the export of everything |
 | `review.py`, `launch.py` | `quotamesh check` and `quotamesh run` |
 | `store.py` | SQLite schema (version 8), migrations, attempts and usage totals |
@@ -102,6 +103,16 @@ paid by the project's owner and is not known to be broken.
    it, Home says that it still works. The refusal is then good news, not an alarm.
 4. The page lists what only a person can do: other devices, servers, files in unusual formats, and
    deleting the old key.
+
+## Forgotten copies
+
+`leftovers.py` looks only for values that are saved already, so it needs no guessing. It reads the
+places where AI assistants, shells and database consoles keep what was typed (each with its source in
+the file) for at most 20 seconds, newest first, and streams `git log` of one project for at most 60.
+Values shorter than 12 characters and common words are left out, because they also appear by chance.
+No key is on a command line, the settings of a repository cannot start a program, nothing is fetched,
+and a reply names the key, the tool and the file, never a value or the text around it. Files over
+200 MB are named as not read. Windsurf encrypts its chats and Zed compresses them, so both are missing.
 
 ## Vault
 
@@ -246,6 +257,7 @@ All on `127.0.0.1`, with the browser session or the local key (`quotamesh key`) 
 | `GET` and `POST /api/keys/{id}/replace` | Show, then write another key |
 | `PATCH /api/projects/{id}`, `POST /api/projects/owner` | Owner and spending limits |
 | `POST /api/projects/{id}/checkup` | The check-up; with a change, its lines, then the change |
+| `POST /api/leftovers`, `POST /api/projects/{id}/history` | Copies of saved keys: tool or file, and which key. Browser session only |
 | `GET /api/calendar`, `GET /api/handover` | End dates as a calendar file; the list of accounts and keys, without values |
 | `POST /api/passwords` | Everything as readable CSV. Browser session and a clear yes only |
 | `GET` and `POST /api/projects/{id}/connect`, `POST /api/projects/{id}/disconnect` | Show, connect, undo |

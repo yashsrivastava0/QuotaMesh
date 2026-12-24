@@ -129,6 +129,14 @@ In **Settings**:
 - **Everything as readable text:** keys and passwords as a CSV file for another password manager.
   Anyone who opens that file can read them, so QuotaMesh asks first. Delete it after the import.
 
+## Copies you forgot
+
+- **Settings**, **Look for copies:** Claude Code, Cursor, Codex, Copilot Chat and other assistants, and
+  your terminal, keep what was typed or shown. QuotaMesh looks there for the keys it knows and names the
+  tool, the file and the key. It looks only when you press, only on this computer, and changes nothing.
+- **Check-up**, **Look in old commits:** tells which of your keys are in the history of a repository.
+  Taking a line out does not remove it from old commits; changing the key is what helps.
+
 ## Your other computers
 
 In **Settings**, choose **Share with my devices** and pick a folder that reaches them: OneDrive,
@@ -279,7 +287,8 @@ operating system's credential store, or in a file only your user can read when t
 computer. Without its passphrase nobody can open it.
 
 **What is read:** files in the folders you added, and never through links out of them. The
-settings of this computer's tools only after you say yes. Sign-in tokens of Claude and ChatGPT
+settings of this computer's tools only after you say yes. Chats of AI assistants and command
+histories only while you look for copies; nothing of them is kept. Sign-in tokens of Claude and ChatGPT
 subscriptions are left out.
 
 **What leaves your computer:**

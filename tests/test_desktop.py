@@ -244,8 +244,14 @@ async def test_copy_uses_the_native_clipboard_and_never_returns_the_value(tmp_pa
         reply = await client.post(f"/api/desktop/keys/{saved.json()['added'][0]}/copy")
         some = await client.post("/api/desktop/env", json={"ids": saved.json()["added"]})
         await client.post("/api/desktop/copy", json={"text": "a share"})
-    assert shell.copied == [value, f"MAIL={value}\n", "a share"]
-    assert shell.secret == [True, True, False]  # keys leave the clipboard again after a minute
+        await client.post("/api/desktop/copy", json={"text": "A=1", "secret": True})
+    assert shell.copied == [value, f"MAIL={value}\n", "a share", "A=1"]
+    assert shell.secret == [
+        True,
+        True,
+        False,
+        True,
+    ]  # keys leave the clipboard again after a minute
     assert value not in reply.text + some.text
 
 

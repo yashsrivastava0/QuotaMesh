@@ -43,10 +43,14 @@ def copy_key(request: Request, identifier: int):
     return {"copied": True}
 
 
+class Copied(Shown):
+    secret: bool = False  # a kept file, which leaves the clipboard again like a key
+
+
 @router.post("/copy")
-def copy_text(request: Request, body: Shown):
+def copy_text(request: Request, body: Copied):
     """Copy text that the window already shows, such as a share or the devices' code."""
-    desktop_app(request).copy(body.text)
+    desktop_app(request).copy(body.text, secret=body.secret)
     return {"copied": True}
 
 

@@ -183,8 +183,8 @@ Added in 0.5.0 after reading what developers report: see [what people told](#wha
 | 127 | `docker build` copies my `.env` into the image | Works | `test_files_that_docker_copies_into_the_image` [7] |
 | 128 | A certificate in the project is about to end | Works | `test_certificates_tell_when_they_end` |
 | 129 | The model my app uses will be switched off | Partly | OpenAI's models that end on 14 January 2027. Other services are not listed yet |
-| 130 | Check a project before a commit, or in a script | Works | `quotamesh check` |
-| 131 | Start an app with its keys without a `.env` file on the disk | Works | `quotamesh run` [8] |
+| 130 | Check a project before a commit, or in a script | Works | `quotamesh check`: `tests/test_review.py` |
+| 131 | Start an app with its keys without a `.env` file on the disk | Works | `quotamesh run`: `tests/test_launch.py` [8] |
 
 ## When a key must change
 
@@ -217,8 +217,8 @@ Added in 0.5.0 after reading what developers report: see [what people told](#wha
 
 | # | Use case | State | Proof or limit |
 | --- | --- | --- | --- |
-| 149 | Did my AI assistant write my keys into its own files? | Works | LEFTOVERS |
-| 150 | Is one of my keys in an old commit? | Works | HISTORY |
+| 149 | Did my AI assistant write my keys into its own files? | Works | Claude Code, Codex, Cursor, Copilot, Cline and others, and twelve shells and consoles. Settings, "Look for copies": `test_copies_are_found_where_tools_and_shells_keep_them`. Cursor's largest file is often too large and is then named as not read |
+| 150 | Is one of my keys in an old commit? | Works | In the check-up: browser walk-through and `tests/test_leftovers.py` |
 | 151 | End dates in my own calendar, also when QuotaMesh is closed | Works | `test_end_dates_reach_the_calendar`, `test_a_second_import_updates_the_same_entries` |
 | 152 | A list for a client or a successor: what exists, whose account, no secrets | Works | `test_a_project_list_says_everything_but_the_secrets`, `test_an_owner_list_holds_what_they_pay_and_what_their_projects_use` |
 | 153 | Take everything with me to another password manager | Works | A CSV file that opens after a clear yes: `test_everything_leaves_and_comes_back_unchanged` |

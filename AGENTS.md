@@ -36,6 +36,7 @@ running apps on a Claude subscription, and AI identification of keys.
 - `src/quotamesh/wiring.py`, `envwrite.py`, `autostart.py`: Connect, Undo, Change this key, start with Windows or at login in the Mac app.
 - `src/quotamesh/checkup.py`, `care.py`, `fill.py`, `routes/care.py`: the check-up of a project's files (pure functions, names only), what is remembered of it, and the changes it offers.
 - `src/quotamesh/registry/pages.toml`: where the keys and the credit of a service are, how long credit lasts, and what a service is about to switch off.
+- `src/quotamesh/leftovers.py`: copies of saved keys in chats with AI assistants, command histories and old commits; looks only after a press, and names places, never values.
 - `src/quotamesh/lists.py`, `routes/lists.py`: the calendar file, the list of accounts and keys without secrets, and the readable export of everything.
 - `src/quotamesh/review.py`, `launch.py`: the commands `quotamesh check` (names only, saves nothing) and `quotamesh run`.
 - `src/quotamesh/routes/library.py`, `routes/dashboard.py`, `routes/session.py`, `security.py`, `ui/`: dashboard API, page shell, local access checks, plain JavaScript.
@@ -52,7 +53,7 @@ running apps on a Claude subscription, and AI identification of keys.
 - Keep the service bound to loopback and single-process. Do not expose it on a network interface.
 - Never log or persist prompts, completions, secrets, or authorization headers. Request history is metadata only.
 - Saved secrets are always encrypted. A secret value reaches a page only through Reveal or Copy.
-- Read files only inside folders the user added. The desktop app adds the home's project folders itself, once, on its first start (`likely_folders` in `scan.py`). The files listed in `tools.py` are read only after the user said yes, and never written.
+- Read files only inside folders the user added. The desktop app adds the home's project folders itself, once, on its first start (`likely_folders` in `scan.py`). The files listed in `tools.py` are read only after the user said yes, and never written. Those in `leftovers.py` are read only while the user looks for copies, and nothing of them is kept or logged.
 - Edit `.env` files only through Connect, Undo, Change this key and the check-up, showing the lines first. Besides them only `.gitignore`, `.dockerignore` and `.env.example` are written, in the same way. **Put it back** and **Create it here** only create a file that does not exist.
 - What is remembered about a project's files (`project_profiles.checkup`) holds names of files and variables, never a value.
 - QuotaMesh never deletes or changes a key at its service. It opens the service's page and keeps testing the old key.

@@ -43,9 +43,9 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
   QM.api = async (path, body, method) => (await QM.request(path, body, method)).json();
 
   // Something to show first. The control rests meanwhile, so a double click does not ask twice.
-  QM.load = async (path, control) => {
+  QM.load = async (path, control, body) => {
     const back = control && QM.rest(control);
-    try { return await QM.api(path); } catch (error) { QM.toast(error.message, true); return null; } finally { back?.(); }
+    try { return await QM.api(path, body); } catch (error) { QM.toast(error.message, true); return null; } finally { back?.(); }
   };
 
   let loading = null;
@@ -386,13 +386,13 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
   }, `Copied ${key.label}`);
 
   // Text this page shows already, such as a share. Web views cannot copy, so the app does it.
-  QM.copyText = async text => {
-    if (QM.state.desktop) await QM.api('/api/desktop/copy', {text});
+  QM.copyText = async (text, secret = false) => {
+    if (QM.state.desktop) await QM.api('/api/desktop/copy', {text, secret});
     else await navigator.clipboard.writeText(text);
   };
-  QM.copyButton = (label, text, kind = '') => QM.button(label, async event => {
+  QM.copyButton = (label, text, kind = '', secret = false) => QM.button(label, async event => {
     const control = event.currentTarget;
-    try { await QM.copyText(text); } catch { QM.toast('Copying did not work. Select the text instead.', true); return; }
+    try { await QM.copyText(text, secret); } catch { QM.toast('Copying did not work. Select the text instead.', true); return; }
     control.textContent = 'Copied';
     setTimeout(() => { control.textContent = label; }, 1500);
   }, kind);
