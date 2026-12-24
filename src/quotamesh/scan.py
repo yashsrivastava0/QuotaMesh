@@ -22,7 +22,15 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from quotamesh import formats
-from quotamesh.envfile import MAX_BYTES, MAX_VALUE, EnvFileError, Secret, assignments
+from quotamesh.envfile import (
+    MAX_BYTES,
+    MAX_VALUE,
+    NOT_A_FILE,
+    EnvFileError,
+    Secret,
+    assignments,
+    contents,
+)
 from quotamesh.recognize import (
     EMAIL,
     TOKEN_PREFIX,
@@ -40,6 +48,7 @@ from quotamesh.recognize import (
 )
 
 MAX_DEPTH = 10
+UNREADABLE = "Could not be read"
 MAX_DIRECTORIES = 200_000
 
 SKIPPED = frozenset(
@@ -336,9 +345,13 @@ def likely_folders(home: Path) -> list[Path]:
 
 
 def walk(
-    root: Path, *, code_since: float | None = None, also: Callable[[str, str], None] | None = None
+    root: Path,
+    *,
+    code_since: float | None = None,
+    also: Callable[[str, str], None] | None = None,
+    closed: Callable[[str, str], None] = lambda path, why: None,
 ) -> Iterator[Path]:
-    """Yield secret files under ``root``. Unreadable directories are skipped.
+    """Yield secret files under ``root``. ``closed`` hears what could not be read: (path, why).
 
     With ``code_since``, code files that changed after that moment (seconds) are included too.
     ``also`` hears of everything else that has no code ending: (name, path).
@@ -351,6 +364,7 @@ def walk(
             with os.scandir(directory) as entries:
                 listed = list(entries)
         except OSError:
+            closed(directory, "This folder could not be opened")
             continue
         if any(entry.name == "pyvenv.cfg" for entry in listed):
             continue  # a virtual environment under any name
@@ -367,14 +381,17 @@ def walk(
                     if depth < MAX_DEPTH and not skipped:
                         children.append((entry.path, depth + 1))
                 elif file_kind(entry.name, os.path.basename(directory)):
-                    yield Path(entry.path)
+                    if entry.is_file(follow_symlinks=False):
+                        yield Path(entry.path)
+                    else:
+                        closed(entry.path, NOT_A_FILE)
                 elif code_since is not None and is_code(entry.name):
                     info = entry.stat(follow_symlinks=False)
                     # Windows keeps the old change time on a copy, but not the creation time.
                     if max(info.st_mtime, info.st_ctime) > code_since and info.st_size <= MAX_CODE:
                         yield Path(entry.path)
             except OSError:
-                continue
+                closed(entry.path, UNREADABLE)
         pending.extend(sorted(children, reverse=True))
 
 
@@ -443,7 +460,7 @@ def _flatten(table: dict, prefix: str = "") -> Iterator[tuple[str, str]]:
 def _service_account(content: str) -> FileScan:
     try:
         data = json.loads(content)
-    except ValueError:
+    except (ValueError, RecursionError):
         return FileScan()
     if (
         not isinstance(data, dict)
@@ -477,11 +494,11 @@ def read_file(path: Path, kind: str | None = None, prefix: str = "") -> FileScan
     """
     kind = kind or file_kind(path.name, path.parent.name) or ("code" if is_code(path.name) else "")
     try:
-        if path.stat().st_size > (MAX_BYTES if kind in {"env", ""} else MAX_CODE):
-            return FileScan(problem="Too large, so it was skipped")
-        content = path.read_bytes()
+        content = contents(path, MAX_BYTES if kind in {"env", ""} else MAX_CODE)
+    except EnvFileError as exc:
+        return FileScan(problem=str(exc))
     except OSError:
-        return FileScan(problem="Could not be read")
+        return FileScan(problem=UNREADABLE)
     if kind == "code":
         return recognise_rows(list(formats.code(content)), certain=True)
     try:
@@ -511,7 +528,7 @@ def read_file(path: Path, kind: str | None = None, prefix: str = "") -> FileScan
             rows = [*formats.link(text, fields), *_other_rows(path.name, text)]
         else:
             rows = list(READERS[kind](text))
-    except (EnvFileError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+    except (EnvFileError, UnicodeDecodeError, tomllib.TOMLDecodeError, RecursionError) as exc:
         return FileScan(problem=str(exc) if isinstance(exc, EnvFileError) else "Not readable text")
     if prefix:
         rows = [(f"{prefix}_{name}", *rest) for name, *rest in rows]

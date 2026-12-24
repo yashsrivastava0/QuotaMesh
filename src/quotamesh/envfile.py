@@ -8,9 +8,12 @@ anything. Quoted values and PEM blocks may span lines.
 from __future__ import annotations
 
 import hashlib
+import os
 import re
+import stat
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from pathlib import Path
 
 MAX_BYTES = 64 * 1024
 MAX_LINES = 1000
@@ -51,6 +54,21 @@ SUGGESTED_PLANS = {
 
 class EnvFileError(ValueError):
     """Unreadable input. Messages never include file content."""
+
+
+NOT_A_FILE = (
+    "Not an ordinary file, so it was not opened. Password managers such as 1Password make these."
+)
+
+
+def contents(path: Path, limit: int = MAX_BYTES) -> bytes:
+    """The bytes of an ordinary file. Opening a named pipe would wait until somebody writes."""
+    info = os.stat(path)
+    if not stat.S_ISREG(info.st_mode):
+        raise EnvFileError(NOT_A_FILE)
+    if info.st_size > limit:
+        raise EnvFileError(f"Larger than {limit // 1024} KiB, so it was skipped")
+    return path.read_bytes()
 
 
 class Secret:

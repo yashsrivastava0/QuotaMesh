@@ -17,7 +17,7 @@ from typing import Any
 from cryptography import x509
 
 from quotamesh import checkup, gitinfo
-from quotamesh.envfile import MAX_BYTES
+from quotamesh.envfile import MAX_BYTES, contents
 from quotamesh.scan import file_kind
 
 # Folders whose files show how something works rather than what the project needs.
@@ -58,7 +58,7 @@ def read(root: Path, folders: Iterable[str]) -> tuple[dict[str, str], list[Path]
         for entry in entries:
             try:
                 if not entry.is_file(follow_symlinks=False):
-                    continue
+                    continue  # a named pipe would keep us waiting
                 if checkup.is_template(entry.name):
                     templates.append(Path(entry.path))
                 elif (
@@ -75,9 +75,7 @@ def read(root: Path, folders: Iterable[str]) -> tuple[dict[str, str], list[Path]
 def certificate(file: Path) -> str | None:
     """When a certificate ends. None for keys, for authorities and for bundles of them."""
     try:
-        if file.stat().st_size > MAX_BYTES:
-            return None
-        found = x509.load_pem_x509_certificates(file.read_bytes())
+        found = x509.load_pem_x509_certificates(contents(file))
     except (OSError, ValueError):
         return None
     try:
@@ -225,7 +223,7 @@ def overview(library, project: dict[str, Any], found: Iterable[Path]) -> dict[st
 def look(library, project: dict[str, Any], found: Iterable[Path] = ()) -> dict[str, Any] | None:
     """Look at one project again and save the result. ``found`` are files a walk has met."""
     root = Path(project["path"])
-    if os.path.normcase(root) == os.path.normcase(Path.home()) or not root.is_dir():
+    if os.path.normcase(root) == os.path.normcase(Path.home()) or not os.path.isdir(root):
         return None  # the tools of this computer are no project
     with library.store.connection() as conn:
         rows = conn.execute(

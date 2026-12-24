@@ -11,6 +11,7 @@ import asyncio
 import logging
 import os
 import time
+from datetime import datetime
 
 from starlette.concurrency import run_in_threadpool
 
@@ -21,13 +22,14 @@ FOLDERS_EVERY = 600
 CHECKS_EVERY = 5
 DEVICES_EVERY = 10
 NEWS_EVERY = 10
+UNSEEN = object()
 logger = logging.getLogger("quotamesh")
 
 
 def scan(app, identifiers: list[int] | None = None, *, everything: bool = False) -> dict[str, int]:
     """Scan the given folders, or all of them, publishing progress for the dashboard."""
     library, feed = app.state.library, app.state.activity
-    totals = {"files": 0, "keys": 0, "new": 0, "ms": 0}
+    totals = {"files": 0, "keys": 0, "new": 0, "unread": 0, "ms": 0}
     with library.scan_lock:
         folders = [f for f in library.folders() if identifiers is None or f["id"] in identifiers]
         try:
@@ -58,6 +60,10 @@ def fingerprint(path: str) -> tuple[int, int] | None:
     return info.st_mtime_ns, info.st_size
 
 
+def nanoseconds(moment: str) -> int:
+    return int(datetime.fromisoformat(moment).timestamp() * 1e9)
+
+
 class FileWatch:
     """Remembers what each known file looked like and re-reads the ones that changed."""
 
@@ -67,14 +73,21 @@ class FileWatch:
 
     def check(self) -> int:
         changed = 0
-        known = self.library.known_files()
-        for path in known:
-            current = fingerprint(path)
-            if path in self.seen and self.seen[path] != current or current is None:
+        known = self.library.watched()
+        for path, read in known.items():
+            current, before = fingerprint(path), self.seen.get(path, UNSEEN)
+            if before is UNSEEN and current:
+                # It may have changed since it was read, for instance during a long first scan.
+                before = current if current[0] <= nanoseconds(read) else None
+            self.seen[path] = current
+            if before == current:
+                continue
+            changed += 1
+            try:
                 with self.library.scan_lock:
                     self.library.scan_file(path)
-                changed += 1
-            self.seen[path] = current
+            except Exception as exc:  # noqa: BLE001 - the other files are looked at anyway
+                logger.warning("File check failed: %s", type(exc).__name__)
         for path in set(self.seen) - set(known):
             del self.seen[path]
         return changed

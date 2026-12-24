@@ -264,11 +264,16 @@ def service_for_name(name: str) -> Service | None:
     return best
 
 
-def service_for_url(url: str) -> Service | None:
+def host_of(url: str) -> str:
+    """Empty when it is no address, as in ``https://[your-project].supabase.co``."""
     try:
-        host = (urlsplit(url).hostname or "").lower()
+        return (urlsplit(url).hostname or "").lower()
     except ValueError:
-        return None
+        return ""
+
+
+def service_for_url(url: str) -> Service | None:
+    host = host_of(url)
     if not host:
         return None
     return next((s for s in services().values() if host in s.hosts), None)
@@ -474,7 +479,7 @@ def identify(name: str, value: str) -> Match | None:
         return None
     named = service_for_name(name)
     if value.startswith(("http://", "https://")):
-        host = urlsplit(value).hostname or ""
+        host = host_of(value)
         own = named and "." in host and not host.startswith("127.") and host not in named.hosts
         if own and parts[-1] in ADDRESS_WORDS and not set(parts) & OWN_ADDRESS:
             return Match(named.id, "id", False)

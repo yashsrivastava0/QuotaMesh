@@ -12,6 +12,7 @@ import binascii
 import json
 import re
 from collections.abc import Iterable, Iterator
+from itertools import islice
 from urllib.parse import unquote, urlsplit
 
 from quotamesh.envfile import MAX_VALUE
@@ -103,14 +104,13 @@ def _flat(data, parents: list[str]) -> Iterator[tuple[str, str]]:
 def tree(text: str) -> Iterator[Row]:
     """JSON, also with comments: then only ``"key": "value"`` pairs, without their context."""
     try:
-        pairs: Iterable[tuple[str, str]] = _flat(json.loads(text), [])
+        pairs: Iterable[tuple[str, str]] = list(islice(_flat(json.loads(text), []), MAX_PAIRS))
     except (ValueError, RecursionError):
         found = re.finditer(r'"([\w.$:/@-]+)"\s*:\s*"((?:[^"\\\n]|\\.)*)"', text)
         pairs = ((_name(m[1]), m[2]) for m in found)
-    for count, (name, value) in enumerate(pairs):
-        if count >= MAX_PAIRS:
-            return
-        yield name, value, _line(text, value), False
+    for name, value in islice(pairs, MAX_PAIRS):
+        if not re.search(r"[\ud800-\udfff]", name + value):  # half a character, which is no text
+            yield name, value, _line(text, value), False
 
 
 def plist(text: str) -> Iterator[Row]:

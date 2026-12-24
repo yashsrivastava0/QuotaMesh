@@ -138,6 +138,7 @@ ADDED_IN_V7 = {
 ADDED_IN_V8 = {
     "credentials": "replaced_at renew_at credit_ends_at paid_at sign_in",
     "project_profiles": "checkup",
+    "folders": "unread",
 }
 
 

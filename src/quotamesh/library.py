@@ -8,9 +8,12 @@ returns a secret value except through :meth:`Library.reveal`.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import secrets
+import sqlite3
+import stat
 import sys
 import threading
 import time
@@ -39,6 +42,7 @@ from quotamesh.recognize import (
     tags_for,
 )
 from quotamesh.scan import (
+    UNREADABLE,
     FileScan,
     Found,
     file_kind,
@@ -53,6 +57,7 @@ from quotamesh.services import CATEGORIES, notice_for, notices, service, service
 from quotamesh.store import Store, identity, utc_now
 from quotamesh.vault import mask
 
+LOG = logging.getLogger("quotamesh")
 EVENT_LIMIT = 500
 KEPT_VERSIONS = 10  # of one .env file
 MAX_TAGS = 12
@@ -63,6 +68,8 @@ NOT_ALLOWED = "QuotaMesh may not open this folder." + (
     if sys.platform == "darwin"
     else ""
 )
+MAX_UNREAD = 50  # files named per folder
+ODD_NAME = "Its name or folder has characters that cannot be saved. Rename it"
 STATES = {
     "working": "Working",
     "no_credit": "No credit",
@@ -112,6 +119,11 @@ def clean(text: str | None, limit: int = 100) -> str | None:
     """Trimmed printable text, or None when nothing is left."""
     value = "".join(ch for ch in (text or "").strip() if ch.isprintable())
     return value[:limit] or None
+
+
+def showable(path: str) -> str:
+    """A path as text. Linux allows names that are not."""
+    return os.fsencode(path).decode("utf-8", "replace")
 
 
 def there(project: str) -> str:
@@ -235,7 +247,11 @@ class Library:
     def folders(self) -> list[dict[str, Any]]:
         with self.store.connection() as conn:
             return [
-                dict(row) | {"exists": os.path.isdir(row["path"])}
+                dict(row)
+                | {
+                    "exists": os.path.isdir(row["path"]),
+                    "unread": json.loads(row["unread"] or "[]"),
+                }
                 for row in conn.execute("SELECT * FROM folders ORDER BY path")
             ]
 
@@ -256,8 +272,8 @@ class Library:
             raise NotFound("Folder not found")
         folder, first = Path(row["path"]), row["scanned_at"] is None
         started, now = time.monotonic(), utc_now()
-        nothing = {"files": 0, "keys": 0, "new": 0, "ms": 0}
-        if not folder.is_dir():
+        nothing = {"files": 0, "keys": 0, "new": 0, "unread": 0, "ms": 0}
+        if not os.path.isdir(folder):
             with self.store.connection() as conn:
                 conn.execute(
                     "UPDATE folders SET problem=? WHERE id=?", ("Folder not found", identifier)
@@ -281,26 +297,37 @@ class Library:
         files, keys, new, plain = 0, set(), [], []
         present, code = set(), self._code_files()
         examples: dict[Path, list[Path]] = defaultdict(list)  # and certificates, by project
+        unread: dict[str, str] = {}  # file or folder: why
 
         def also(name: str, path: str) -> None:
+            if path != showable(path):
+                return
             if name == ".git":
                 examples[Path(path).parent] += []
             elif care.noticed(name):
                 examples[project_root(Path(path), folder, cache)].append(Path(path))
 
-        for file in walk(folder, code_since=since, also=also):
+        for file in walk(folder, code_since=since, also=also, closed=unread.__setitem__):
             path = os.path.normcase(file)
             if path in mine:
                 continue
-            scan = read_file(file)
             present.add(path)
-            coded = file_kind(file.name, file.parent.name) is None
-            if coded and not scan.found and path not in code:
-                continue  # ordinary code
-            root = project_root(file, folder, cache)
-            if root not in repositories:
-                repositories[root] = gitinfo.read(root)
-            found, created = self.record_file(file, root, scan, repositories[root], quiet=first)
+            try:
+                scan = read_file(file)
+                if scan.problem:
+                    unread[str(file)] = scan.problem
+                coded = file_kind(file.name, file.parent.name) is None
+                if coded and not scan.found and path not in code:
+                    continue  # ordinary code
+                root = project_root(file, folder, cache)
+                if root not in repositories:
+                    repositories[root] = gitinfo.read(root)
+                found, created = self.record_file(file, root, scan, repositories[root], quiet=first)
+            except sqlite3.Error:
+                raise
+            except Exception as exc:  # noqa: BLE001 - one odd file must not end the scan
+                unread[str(file)] = ODD_NAME if isinstance(exc, UnicodeError) else UNREADABLE
+                continue
             files += not coded or bool(found)
             keys.update(found)
             new.extend(created)
@@ -311,15 +338,27 @@ class Library:
         for file, root, scan in plain:
             # Settings without a key still belong to the project once another file made it one.
             self._keep_plain(file, root, scan)
+        names = [
+            {"file": showable(os.path.relpath(path, folder)).replace("\\", "/"), "why": why}
+            for path, why in sorted(unread.items())
+        ]
         with self.store.connection() as conn:
             for file in self.known_files():
                 path = os.path.normcase(file)
-                unread = path in mine or is_code(Path(file).name) and os.path.isfile(file)
-                if self._within(file, str(folder)) and path not in present and not unread:
+                skipped = path in mine or is_code(Path(file).name) and os.path.isfile(file)
+                # Nobody knows what a folder holds that cannot be opened right now.
+                skipped = skipped or any(self._within(file, place) for place in unread)
+                if self._within(file, str(folder)) and path not in present and not skipped:
                     self._mark_gone(conn, file)
             conn.execute(
-                "UPDATE folders SET scanned_at=?,read_at=?,files=?,problem=NULL WHERE id=?",
-                (utc_now(), now if since is not None else None, files, identifier),
+                "UPDATE folders SET scanned_at=?,read_at=?,files=?,unread=?,problem=NULL WHERE id=?",
+                (
+                    utc_now(),
+                    now if since is not None else None,
+                    files,
+                    json.dumps(names[:MAX_UNREAD]),
+                    identifier,
+                ),
             )
             if first and new:
                 count = "1 key" if len(new) == 1 else f"{len(new)} keys"
@@ -329,6 +368,7 @@ class Library:
             "files": files,
             "keys": len(keys),
             "new": len(new),
+            "unread": len(unread),
             "ms": int((time.monotonic() - started) * 1000),
         }
 
@@ -352,33 +392,69 @@ class Library:
                     )
                     known[str(root)] = project
         for path, project in known.items():
-            if self._within(path, str(folder)):
+            if not self._within(path, str(folder)):
+                continue
+            try:
                 care.look(self, dict(project), examples.get(Path(path), ()))
+            except sqlite3.Error:
+                raise
+            except Exception as exc:  # noqa: BLE001 - the other projects are looked at anyway
+                LOG.warning("Check-up failed: %s", type(exc).__name__)
 
     def look_again(self, project: int) -> dict[str, Any] | None:
         return care.look(self, self.project(project))
 
     def scan_file(self, path: str) -> tuple[set[int], list[int]]:
         """Re-read one known file after it changed or disappeared."""
-        file = Path(path)
+        file, result, there = Path(path), (set(), []), self._is_there(path)
         with self.store.connection() as conn:
-            row = conn.execute(
-                "SELECT p.path FROM sightings s JOIN project_profiles p ON p.id=s.project_id "
-                "WHERE s.file=? LIMIT 1",
-                (path,),
-            ).fetchone()
-            if not row:
-                return set(), []
-            if not file.is_file():
+            root = self._root_of(conn, path)
+            if root is None or there is None:
+                return result
+            if not there:
                 self._mark_gone(conn, path)
-        root, result = Path(row["path"]), (set(), [])
-        if file.is_file():
+        if there:
             result = self.record_file(file, root, self.read(file))
         if file_kind(file.name, file.parent.name) == "env":
             with self.store.connection() as conn:
                 project = self._project(conn, root)
             care.look(self, project)
         return result
+
+    @staticmethod
+    def _kept_places(conn) -> list[tuple[str, str, str]]:
+        """(project folder, file, when it was read) for every .env file that is kept."""
+        return [
+            (row["path"], os.path.join(row["path"], *row["file"].split("/")), row["saved_at"])
+            for row in conn.execute(
+                "SELECT p.path,e.file,e.saved_at FROM env_files e JOIN project_profiles p "
+                "ON p.id=e.project_id WHERE e.device_id IS NULL AND e.current=1 "
+                "AND p.deleted_at IS NULL"
+            )
+        ]
+
+    def _root_of(self, conn, path: str) -> Path | None:
+        """The project of a known file, also of one without any key."""
+        row = conn.execute(
+            "SELECT p.path FROM sightings s JOIN project_profiles p ON p.id=s.project_id "
+            "WHERE s.file=? ORDER BY s.gone_at IS NOT NULL,s.seen_at DESC LIMIT 1",
+            (path,),
+        ).fetchone()
+        roots = [row["path"]] if row else []
+        roots += [root for root, file, _ in self._kept_places(conn) if file == path and not row]
+        return Path(roots[0]) if roots else None
+
+    def _is_there(self, path: str) -> bool | None:
+        """Whether a file still exists. None while its folder or drive cannot be reached."""
+        try:
+            mode = os.stat(path).st_mode
+        except (FileNotFoundError, NotADirectoryError):
+            added = [f for f in self.folders() if self._within(path, f["path"])]
+            return False if all(f["exists"] for f in added) else None
+        except OSError:
+            return None
+        # A named pipe may well hand out the same keys.
+        return True if stat.S_ISREG(mode) else False if stat.S_ISDIR(mode) else None
 
     @staticmethod
     def read(file: Path) -> FileScan:
@@ -424,6 +500,16 @@ class Library:
                 if not tools.is_variables(row["file"])
             ]
 
+    def watched(self) -> dict[str, str]:
+        """Files to read again once they change, and when each was last read."""
+        with self.store.connection() as conn:
+            found = {file: read for _, file, read in self._kept_places(conn)}
+            for row in conn.execute(
+                "SELECT file,max(seen_at) AS seen FROM sightings WHERE gone_at IS NULL GROUP BY file"
+            ):
+                found[row["file"]] = max(row["seen"], found.get(row["file"], ""))
+        return {file: read for file, read in found.items() if not tools.is_variables(file)}
+
     @staticmethod
     def short_name(file: str, root: str) -> str:
         """A file as people know it: its path inside the project, with ``/``."""
@@ -462,6 +548,8 @@ class Library:
             self.store._begin_immediate(conn)
             if not scan.found and not scan.ids and not scan.tokens:
                 self._mark_gone(conn, str(file))
+                if scan.text:
+                    self._keep_plain(file, root, scan)
                 return set(), []
             repository = repository or gitinfo.read(root)
             project = self._project(conn, root)
@@ -1747,7 +1835,7 @@ class Library:
                         "file": f["file"],
                         "saved_at": f["saved_at"],
                         "versions": f["versions"],
-                        "missing": not os.path.exists(os.path.join(row["path"], f["file"])),
+                        "missing": self._is_there(os.path.join(row["path"], f["file"])) is False,
                     }
                     for f in files[row["id"]]
                 ],
