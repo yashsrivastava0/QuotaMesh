@@ -358,6 +358,13 @@ class Library:
                 if not tools.is_variables(row["file"])
             ]
 
+    @staticmethod
+    def short_name(file: str, root: str) -> str:
+        """A file as people know it: its path inside the project, with ``/``."""
+        if tools.is_variables(file):
+            return "Windows user variables"
+        return os.path.relpath(file, root).replace("\\", "/")
+
     def _code_files(self) -> set[str]:
         """Code that held a key at the last look, so its removal is noticed too."""
         return {os.path.normcase(f) for f in self.known_files() if is_code(Path(f).name)}
@@ -1285,20 +1292,17 @@ class Library:
                 """SELECT s.*,p.name AS project,p.path AS root FROM sightings s
                 JOIN project_profiles p ON p.id=s.project_id ORDER BY s.file,s.line"""
             ):
-                variables = tools.is_variables(r["file"])
                 places[r["credential_id"]].append(
                     {
                         "project_id": r["project_id"],
                         "project": r["project"],
-                        "file": "Windows user variables"
-                        if variables
-                        else os.path.relpath(r["file"], r["root"]).replace("\\", "/"),
+                        "file": self.short_name(r["file"], r["root"]),
                         "line": r["line"],
                         "name": r["name"],
                         "commented": bool(r["commented"]),
                         "gone": bool(r["gone_at"]),
                         "browser": in_browser(r["name"]),
-                        "code": not variables and is_code(os.path.basename(r["file"])),
+                        "code": is_code(os.path.basename(r["file"])),
                         "tracked": bool(r["tracked"]) and not r["gone_at"],
                         "connected": bool(r["linked"]) and not r["gone_at"],
                     }
@@ -1523,6 +1527,55 @@ class Library:
             for row in rows
             if by_project[row["id"]] or ids[row["id"]] or row["connected_at"]
         ]
+
+    def elsewhere(self) -> list[dict[str, Any]]:
+        """Projects on the person's other devices, with the files that can be created here."""
+        found: dict[tuple, dict[str, Any]] = {}
+        with self.store.connection() as conn:
+            devices = {r["id"]: r["name"] for r in conn.execute("SELECT id,name FROM devices")}
+            rows = [
+                {"project_id": None, **dict(row)}
+                for query in (
+                    "SELECT * FROM remote_places ORDER BY project",
+                    "SELECT * FROM env_files WHERE device_id IS NOT NULL ORDER BY project,file",
+                )
+                for row in conn.execute(query)
+            ]
+            mine = {
+                (r["project_id"], r["file"]): r["digest"]
+                for r in conn.execute(
+                    "SELECT * FROM env_files WHERE device_id IS NULL AND current=1"
+                )
+            }
+        for row in rows:
+            place = (row["device_id"], row["project"], row["remote"])
+            if place not in found:
+                local = self._local_project(row)
+                found[place] = {
+                    "device": devices[row["device_id"]],
+                    "device_id": row["device_id"],
+                    "project": row["project"],
+                    "remote": row["remote"],
+                    "local": local and local["name"],
+                    "local_id": local and local["id"],
+                    "keys": [],
+                    "files": [],
+                    "path": local and local["path"],
+                }
+            project = found[place]
+            if "credential_id" in row:
+                if row["credential_id"] not in project["keys"]:
+                    project["keys"].append(row["credential_id"])
+                continue
+            here = project["path"] and os.path.join(project["path"], row["file"])
+            state = "missing"
+            if here and os.path.exists(here):
+                same = mine.get((project["local_id"], row["file"])) == row["digest"]
+                state = "same" if same else "different"
+            project["files"].append(
+                {"id": row["id"], "file": row["file"], "saved_at": row["saved_at"], "state": state}
+            )
+        return [{k: v for k, v in p.items() if k != "path"} for p in found.values()]
 
     def owners(self) -> list[str]:
         with self.store.connection() as conn:
