@@ -90,6 +90,9 @@ def test_bundled_scripts_avoid_html_injection_inline_styles_and_storage():
             assert forbidden not in text, (path.name, forbidden)
 
 
+SHARED = ("core.js", "connect.js", "care.js")
+
+
 def in_node(expression: str, zone: str = "UTC"):
     """Evaluate one expression with the page's shared code, at noon (UTC) on 24 December 2026."""
     if not (node := shutil.which("node")):
@@ -100,7 +103,7 @@ def in_node(expression: str, zone: str = "UTC"):
         "globalThis.Date = class extends clock {"
         "  constructor(...parts) { super(...(parts.length ? parts : [now])); }"
         "  static now() { return now; } };"
-        + "".join((STATIC / name).read_text(encoding="utf-8") for name in ("core.js", "connect.js"))
+        + "".join((STATIC / name).read_text(encoding="utf-8") for name in SHARED)
         + f"\nconsole.log(JSON.stringify({expression}));"
     )
     done = subprocess.run(
@@ -134,8 +137,10 @@ def test_an_end_date_is_the_same_day_wherever_it_is_shown(zone):
 
 
 def test_what_needs_attention_comes_in_order_of_urgency():
+    place = {"project": "shop", "project_id": 1, "file": ".env", "name": "KEY"}
+    browser = place | {"browser": True}
+
     def key(number, state, service="claude", **more):
-        place = {"project": "shop", "project_id": 1, "file": ".env", "name": "KEY"}
         return {
             "id": number,
             "label": f"{service} ({number})",
@@ -146,6 +151,10 @@ def test_what_needs_attention_comes_in_order_of_urgency():
             "enabled": True,
             "expires_at": None,
             "places": [place],
+            "elsewhere": [],
+            "kind": "ai",
+            "tags": [],
+            "created_at": "2026-12-01T00:00:00+00:00",
         } | more
 
     keys = [
@@ -160,20 +169,43 @@ def test_what_needs_attention_comes_in_order_of_urgency():
         key(9, "no_credit", "openai"),  # nothing else can take over
         key(10, "rejected", places=[]),  # used nowhere
         key(11, "off"),
+        key(12, "working", "tavily", replaced_at="2026-12-20T00:00:00+00:00", places=[]),
+        key(13, "rejected", "tavily", replaced_at="2026-12-20T00:00:00+00:00", places=[]),
+        key(14, "working", "exa", credit_ends_at="2027-01-10T00:00:00+00:00"),
+        key(15, "working", "gemini", places=[browser]),
+        key(16, "working", "maps", places=[browser], tags=["Public"]),
+        key(17, "working", "deepl", credit={"remaining": 3, "limit": 100, "unit": "usd"}),
     ]
+    lost = {"file": ".env", "versions": [{"id": 1, "names": ["A", "B"]}], "accident": True}
+    gap = {"needed": ["NEW"], "preset": [], "newer": True, "exists": True}
+    checkup = {"lost": [lost], "odd": [], "missing": [gap], "certificates": []}
+    shop = {"id": 1, "name": "shop", "exists": True, "checkup": checkup, "ending_models": []}
     folders = [{"path": "/a", "exists": True}, {"path": "/b", "exists": False}]
     state = {"keys": keys, "folders": folders, "sync": {"problem": "The folder is gone"}}
-    found = in_node(
+    state |= {"projects": [shop], "waiting": [], "waved_off": []}
+    show = (
         f"(QM.state = {json.dumps(state)}, QM.attention(QM.state).map(item => "
         "[item.kind, ...(item.keys || [item.key]).map(key => key?.id)]))"
     )
-    assert found == [
+    assert in_node(show) == [
         ["folder", None],
-        *(["key", number] for number in (9, 8, 7, 6, 5)),
+        ["leak", 15],  # strangers can use it now
+        ["key", 9],
+        ["lost", None],
+        *(["key", number] for number in (8, 7, 6, 5)),
         ["ending", 4, 3],
         ["sync", None],
+        ["credit", 14],
+        ["low", 17],
         ["unknown", 1],
+        ["old", 12],
+        ["missing", None],
     ]
+    # What can wait is not in the number of the menu, and what was hidden is gone.
+    assert in_node(f"({show}, QM.urgent(QM.state))") == 14
+    hide = "QM.state.waved_off = QM.attention(QM.state).map(item => item.subject).filter(Boolean)"
+    left = in_node(f"({show}, {hide}, QM.attention(QM.state).map(item => item.kind))")
+    assert "missing" not in left and "leak" not in left and left.count("key") == 5
 
 
 async def test_the_page_starts_with_the_types_in_their_own_order(tmp_path):
@@ -246,7 +278,7 @@ def test_demo_shows_a_check_up_and_a_replaced_key(demo):
     assert not any(checkup["overridden"] for checkup in found.values())
     assert [folder["name"] for folder in state["waiting"]] == ["online-shop-new-design"]
     keys = {key["label"]: key for key in state["keys"]}
-    assert keys["Tavily, old key"]["replaced_at"] and keys["Claude (3)"]["credit_ends_at"]
+    assert keys["Tavily (old)"]["replaced_at"] and keys["Claude (3)"]["credit_ends_at"]
 
 
 def test_demo_keys_are_made_when_it_starts(demo, tmp_path):

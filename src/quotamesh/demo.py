@@ -207,7 +207,7 @@ def add_everyday_trouble(library: Library, folder: Path) -> None:
     os.utime(example, (later, later))
     library.scan_folder(library.folders()[0]["id"])
     old = library.add_secret(
-        name="Tavily, old key",
+        name="Tavily (old)",
         value=made_up("tvly" + "-", 32),
         username=None,
         note=None,

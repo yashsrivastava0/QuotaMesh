@@ -142,7 +142,7 @@ def test_auto_opened_browser_gets_its_own_token(app, monkeypatch):
                     return
                 time.sleep(0.02)
 
-    monkeypatch.setattr("quotamesh.cli.uvicorn.Server", FakeServer)
+    monkeypatch.setattr("uvicorn.Server", FakeServer)
     monkeypatch.setattr("quotamesh.cli.webbrowser.open", opened.append)
     printed = app.state.bootstrap_token
     run_server(app, 8787, True)

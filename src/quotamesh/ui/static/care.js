@@ -171,12 +171,13 @@
 
   const look = (label, project) => button(label, event => QM.checkup(project, event.currentTarget));
   const change = (key, options) => button('Change this key', () => QM.replaceKey(key, options));
+  const older = key => QM.called(key).replace(/ \(old\)$/, '').replace(/( key)?$/, ' key');
   QM.CARE_ROWS = {
     leak: ({key}) => ({key, title: `${QM.where(key)}visitors can take the ${QM.called(key)}`, text: 'It is part of the website, so anyone can use it at your expense. Call the service from a server, then change the key.', main: change(key, {leaked: true})}),
-    stale: ({key}) => ({key, title: `${QM.where(key)}still the old ${QM.called(key)}`, text: `A new one took over ${QM.ago(key.replaced_at)}.`, main: change(key)}),
-    old: ({key}) => ({key, title: key.checkable ? `The replaced ${QM.called(key)} still works` : `Is the replaced ${QM.called(key)} deleted?`,
-      text: `Nothing here uses it since ${QM.ago(key.replaced_at)}. Delete it at ${key.service_name}, so nobody else can.`, main: key.manage_url && QM.external('Delete it there', key.manage_url, 'button')}),
-    credit: ({key}) => ({key, title: `The credit of ${QM.called(key)} ${QM.untilText(key.credit_ends_at)}`, text: key.credit ? `${QM.creditText(key.credit)}.` : 'Use it before it is gone.', main: key.billing_url && QM.external('Open its credit', key.billing_url, 'button')}),
+    stale: ({key}) => ({key, title: `${QM.where(key)}still the old ${older(key)}`, text: `A new one took over ${QM.ago(key.replaced_at)}.`, main: change(key)}),
+    old: ({key}) => ({key, title: key.checkable ? `The old ${older(key)} still works` : `Is the old ${older(key)} deleted?`,
+      text: `Replaced ${QM.ago(key.replaced_at)}, and nothing here uses it. Delete it at ${key.service_name}, so nobody else can use it.`, main: key.manage_url && QM.external('Delete it there', key.manage_url, 'button')}),
+    credit: ({key}) => ({key, title: `The credit of your ${QM.called(key)} ${QM.untilText(key.credit_ends_at)}`, text: key.credit ? `${QM.creditText(key.credit)}.` : 'Use it before it is gone.', main: key.billing_url && QM.external('Open its credit', key.billing_url, 'button')}),
     low: ({key}) => ({key, title: `${QM.where(key)}${QM.called(key)} is almost empty`, text: `${QM.creditText(key.credit)}.`, main: (key.billing_url || key.manage_url) && QM.external('Add credit', key.billing_url || key.manage_url, 'button')}),
     renew: ({key}) => ({key, title: `Time to change ${QM.where(key)}${QM.called(key)}`, text: 'You asked to be reminded.', main: change(key)}),
     lost: ({project, row}) => {
@@ -232,18 +233,19 @@
   ];
 
   // Under the credit: when it ends, and what to do once it is paid for.
-  QM.keyMoney = (key, send) => [
+  QM.keyMoney = (key, send) => h('div', {class: 'stack money'}, [
     (key.credit || key.credit_ends_at) && [
       dateField('Credit ends on', 'credit_ends', key.credit_ends_at, send, key.credit_days ? `Bought credit lasts ${key.credit_days === 365 ? 'a year' : `${key.credit_days} days`} there.` : ''),
-      key.credit_days > 0 && !key.credit_ends_at && button('I bought it today', event => QM.act(event.currentTarget, () => QM.api(`/api/keys/${key.id}`, {credit_ends: later(key.credit_days)}, 'PATCH'), 'Saved')),
+      key.credit_days > 0 && !key.credit_ends_at && h('div', {class: 'actions'}, button('I bought it today', event => QM.act(event.currentTarget, () => QM.api(`/api/keys/${key.id}`, {credit_ends: later(key.credit_days)}, 'PATCH'), 'Saved'))),
     ],
-    h('div', {class: 'actions'},
-      key.billing_url && QM.external('Add credit', key.billing_url, 'button'),
-      ['no_credit', 'limited'].includes(key.state) && (key.paid_at && daysTo(key.paid_at) > -1 / 24
-        ? h('span', {class: 'muted small'}, 'Looking every two minutes, because you have just paid.')
-        : key.checkable && button('I have just paid', event => QM.act(event.currentTarget, () => QM.api(`/api/keys/${key.id}/paid`, {}), 'QuotaMesh looks every two minutes for an hour.'))),
-      key.limits_url && QM.external('Set a spending limit', key.limits_url, 'button quiet')),
-  ];
+    h('div', {class: 'actions'}, key.state !== 'no_credit' && key.billing_url && QM.external('Add credit', key.billing_url, 'button'),
+      key.limits_url && QM.external('Set a spending limit', key.limits_url, 'button')),
+  ]);
+  // An empty key says so at the top of its panel, and this is what to do about it.
+  QM.payNow = key => key.state === 'no_credit' && h('div', {class: 'actions'},
+    (key.billing_url || key.manage_url) && QM.external('Add credit', key.billing_url || key.manage_url, 'button'),
+    key.paid_at && daysTo(key.paid_at) > -1 / 24 ? h('span', {class: 'muted small'}, 'QuotaMesh looks every two minutes, because you have just paid.')
+      : key.checkable && button('I have just paid', event => QM.act(event.currentTarget, () => QM.api(`/api/keys/${key.id}/paid`, {}), 'QuotaMesh looks every two minutes for an hour.')));
 
   // Which button of the sign-in page belongs to this account.
   QM.signIn = (key, send) => {
@@ -251,8 +253,7 @@
     return [QM.field('How you sign in there', input), h('datalist', {id: 'sign-in-ways'}, ['Google', 'GitHub', 'Email and password', 'Microsoft', 'Apple', 'Link by email', 'Company sign-in'].map(way => h('option', {value: way})))];
   };
 
-  QM.renewField = (key, send) => [dateField('Remind me to change it on', 'renew', key.renew_at, send),
-    !key.renew_at && button('In three months', event => QM.act(event.currentTarget, () => QM.api(`/api/keys/${key.id}`, {renew: later(90)}, 'PATCH'), 'Saved'), 'quiet')];
+  QM.renewField = (key, send) => dateField('Remind me to change it on', 'renew', key.renew_at, send);
 
   QM.givenTo = key => key.given.length > 0 && h('section', null, h('h3', null, 'Given to'),
     h('ul', {class: 'places'}, key.given.map(({person, at}) => h('li', null, h('strong', null, person), h('span', null, QM.time(at)),

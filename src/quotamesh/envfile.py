@@ -153,7 +153,7 @@ def is_placeholder(value: str) -> bool:
     return not text or bool(_PLACEHOLDER.fullmatch(text))
 
 
-def _value(raw: str) -> tuple[str | None, str | None]:
+def _value(raw: str, breaks: bool = False) -> tuple[str | None, str | None]:
     """Parse the text after ``=``. Returns (value, problem)."""
     if quoted := re.fullmatch(r"`([^`]*)`\s*(?:#.*)?", raw):
         return quoted[1], None
@@ -161,7 +161,8 @@ def _value(raw: str) -> tuple[str | None, str | None]:
         chars, escaped = [], False
         for index, char in enumerate(raw[1:], start=1):
             if escaped:
-                chars.append(char if char in '"\\' else "\\" + char)
+                kept = char if char in '"\\' else "\\" + char
+                chars.append({"n": "\n", "r": "\r"}.get(char, kept) if breaks else kept)
                 escaped = False
             elif char == "\\":
                 escaped = True
@@ -203,7 +204,7 @@ def decode(content: str | bytes) -> str:
     return content
 
 
-def _joined(lines: list[str], index: int, raw: str) -> tuple[str | None, int]:
+def _joined(lines: list[str], index: int, raw: str, breaks: bool) -> tuple[str | None, int]:
     """Extend a quoted value or PEM block over the following lines, when it really closes."""
     following = lines[index + 1 : index + 1 + MAX_JOINED_LINES]
     if raw[:1] in {'"', "'"}:
@@ -211,7 +212,7 @@ def _joined(lines: list[str], index: int, raw: str) -> tuple[str | None, int]:
         for offset, line in enumerate(following, start=1):
             text += "\n" + line
             if raw[0] in line:
-                value, problem = _value(text)
+                value, problem = _value(text, breaks)
                 # Any problem means the quote was simply left open; keep lines separate.
                 return (None if problem else value), index + offset
     elif raw.startswith("-----BEGIN") and "-----END" not in raw:
@@ -223,8 +224,11 @@ def _joined(lines: list[str], index: int, raw: str) -> tuple[str | None, int]:
     return None, index
 
 
-def assignments(content: str | bytes) -> Iterator[Assignment]:
-    """Yield every assignment with its line span; commented-out ones are flagged."""
+def assignments(content: str | bytes, *, breaks: bool = False) -> Iterator[Assignment]:
+    """Yield every assignment with its line span; commented-out ones are flagged.
+
+    With ``breaks``, ``\\n`` in double quotes becomes a line break, as it does in a program.
+    """
     lines = decode(content).splitlines()
     index = -1
     while (index := index + 1) < len(lines):
@@ -253,16 +257,18 @@ def assignments(content: str | bytes) -> Iterator[Assignment]:
         if not _NAME.fullmatch(name):
             yield Assignment("", None, number, number, problem="Invalid variable name")
             continue
-        value, problem = _value(raw)
+        value, problem = _value(raw, breaks)
         end = index
         if problem or raw.startswith("-----BEGIN"):
-            joined, end = _joined(lines, index, raw)
+            joined, end = _joined(lines, index, raw, breaks)
             if joined is None:
                 end = index
             else:
                 value, problem = joined, None
         if problem is None and any(
-            (ord(char) < 32 and not (char in "\n\t" and end > index)) or ord(char) == 127
+            ord(char) == 127
+            or ord(char) < 32
+            and not (char in "\n\t" and end > index or char in "\n\r\t" and breaks)
             for char in value
         ):
             problem = "Value contains control characters"
@@ -270,6 +276,15 @@ def assignments(content: str | bytes) -> Iterator[Assignment]:
             problem = "Value is too long"
         yield Assignment(name, None if problem else Secret(value), number, end + 1, problem=problem)
         index = end
+
+
+def loaded(content: str | bytes) -> dict[str, str]:
+    """What a program gets from this file. Nothing is expanded, so ``$`` stays ``$``."""
+    return {
+        item.name: item.value.reveal()
+        for item in assignments(content, breaks=True)
+        if item.value is not None and not item.commented
+    }
 
 
 def parse_env(content: str | bytes) -> ParsedEnv:

@@ -243,6 +243,18 @@ ASSIGNED = re.compile(
     r"([A-Za-z_$][\w$]*)\\?[\"']?\]?\s*(?::\s*[\w.<>\[\]]+\s*)?(?::|=|=>|,)\s*[\w.(]*$"
 )
 
+# ``re_escape_dash_sequences`` starts like a Resend key and is a variable.
+ONLY_WORDS = re.compile(r"[a-z]+(?:[_-][a-z]+)+|[A-Z]+(?:_[A-Z]+)+")
+
+
+def _in_data(text: str, start: int, end: int) -> bool:
+    """Inside a certificate or a picture as base64, where any few letters turn up by chance."""
+    if not re.fullmatch(r"[A-Za-z0-9+/=]+", text[start:end]):
+        return False
+    before = re.search(r"[A-Za-z0-9+/=\r\n]*$", text[max(start - 200, 0) : start]).group()
+    after = re.match(r"[A-Za-z0-9+/=\r\n]*", text[end : end + 200]).group()
+    return len(before) + len(after) > 100
+
 
 FIREBASE = re.compile(r"authDomain|messagingSenderId|firebaseapp\.com")
 
@@ -258,7 +270,9 @@ def code(content: bytes) -> Iterator[Row]:
         if text is None:
             text = content.decode("utf-8", "replace")
         for found in pattern.finditer(text):
-            if len(found.group()) > MAX_VALUE:
+            if len(found.group()) > MAX_VALUE or ONLY_WORDS.fullmatch(found.group()):
+                continue
+            if _in_data(text, *found.span()):
                 continue
             start = text.rfind("\n", 0, found.start()) + 1
             before = text[start : found.start()].rstrip("\"'`\\ b")

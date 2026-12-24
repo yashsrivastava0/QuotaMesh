@@ -309,6 +309,7 @@ progress::-moz-progress-bar { background: var(--accent); }
 .todo .option { margin-top: 0; }
 .todo .option > span { display: block; }
 .todo input:checked + span { color: var(--muted); text-decoration: line-through; }
+.money { margin-top: 14px; gap: 12px; }
 .scroll { margin-top: 12px; overflow-x: auto; }
 .scroll table { border-collapse: collapse; font-size: .87rem; }
 .scroll th, .scroll td { padding: 5px 12px 5px 0; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }

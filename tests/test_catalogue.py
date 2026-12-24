@@ -312,6 +312,15 @@ def test_settings_of_ai_programs_hold_keys_of_their_servers(tmp_path):
     assert result[1].value.reveal() == header
 
 
+def test_certificates_pictures_and_variables_are_no_keys():
+    adyen = "AQE" + fake("", 61)
+    around = "\n".join(fake("", 64) for _ in range(3))
+    data = f"-----BEGIN CERTIFICATE-----\n{around}\n{adyen}\n{around}\n"
+    assert list(formats.code(data.encode())) == []
+    assert [row[1] for row in formats.code(f'key = "{adyen}"\n'.encode())] == [adyen]
+    assert list(formats.code(b"re_escape_misc_dash_sequences = 1\n")) == []
+
+
 def test_code_is_walked_only_when_asked_and_only_when_changed(tmp_path):
     (tmp_path / "app.py").write_text("x = 1\n")
     (tmp_path / ".env").write_text("A=1\n")

@@ -1,4 +1,7 @@
-"""Commands: start the dashboard, scan folders, list keys, back up and restore."""
+"""Commands: start the dashboard, scan and check folders, run programs, list keys, back up.
+
+The server's packages take half a second to load, so only the commands that need them do it.
+"""
 
 from __future__ import annotations
 
@@ -15,23 +18,29 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Annotated
 
-import httpx
 import typer
-import uvicorn
 from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
+from typer.core import TyperGroup
 
 from quotamesh import __version__
-from quotamesh.app import create_app
 from quotamesh.config import data_directory
 from quotamesh.envfile import EnvFileError, is_placeholder, parse_env, provider_for
 from quotamesh.lifecycle import process_lock
-from quotamesh.security import mint_bootstrap_token
 from quotamesh.store import Store
 from quotamesh.vault import MIN_PASSPHRASE, VaultError
 
+
+class Commands(TyperGroup):
+    def main(self, *args, **options):
+        """On Windows ``*`` and ``$NAME`` are expanded here, but not for the program of ``run``."""
+        options.setdefault("windows_expand_args", sys.argv[1:2] != ["run"])
+        return super().main(*args, **options)
+
+
 app = typer.Typer(
+    cls=Commands,
     no_args_is_help=True,
     help="Finds the keys in your projects, checks them and keeps your apps on a working one.",
 )
@@ -48,6 +57,10 @@ def version(version: bool = typer.Option(False, "--version", is_eager=True)):
 
 def run_server(server, port, browser):
     """Open a browser only once Uvicorn is ready to accept the bootstrap request."""
+    import uvicorn
+
+    from quotamesh.security import mint_bootstrap_token
+
     runner = uvicorn.Server(
         uvicorn.Config(
             server,
@@ -75,6 +88,8 @@ def run_server(server, port, browser):
 
 
 def local_client(port):
+    import httpx
+
     path = data_directory() / "gateway-key"
     if not path.exists():
         console.print("Start QuotaMesh first with `quotamesh start`.", markup=False)
@@ -150,6 +165,8 @@ def start(
     ] = None,
 ) -> None:
     """Start QuotaMesh and open its dashboard."""
+    from quotamesh.app import create_app
+
     if env_file is not None:
         load_env_file(env_file)
     require_port(port)
@@ -189,6 +206,8 @@ def open_dashboard(
     ] = False,
 ) -> None:
     """Open the running dashboard with a fresh one-time login link (valid for 2 minutes)."""
+    import httpx
+
     try:
         with local_client(port) as client:
             response = client.post("/api/session/link")
@@ -376,6 +395,94 @@ def list_keys(
         console.print(table)
     else:
         console.print("No saved keys match. Run `quotamesh scan <folder>` to find some.")
+
+
+def _say(text: str, *, error: bool = False) -> None:
+    """One line as it is, whatever is in a file's name and whatever this terminal can show."""
+    stream = sys.stderr if error else sys.stdout
+    shown = "".join(char if char.isprintable() else "?" for char in text)
+    encoding = stream.encoding or "utf-8"
+    print(shown.encode(encoding, "replace").decode(encoding), file=stream)
+
+
+@app.command()
+def check(
+    folder: Annotated[
+        Path | None, typer.Argument(help="The project. Without it, the current folder")
+    ] = None,
+    staged: Annotated[
+        bool, typer.Option("--staged", help="Only what the next commit would put into Git")
+    ] = False,
+    code: Annotated[
+        bool, typer.Option("--code", help="Also variables the code reads and no .env file sets")
+    ] = False,
+) -> None:
+    """Look for keys that would leak and .env values that will not work. Nothing is saved.
+
+    Exit code: 0 all is fine, 1 something would leak or not work, 2 the folder cannot be read.
+    """
+    from quotamesh import review
+
+    if staged and code:
+        raise typer.BadParameter("--code looks at the whole folder. Leave out --staged.")
+    try:
+        place = folder or Path.cwd()
+        notes = review.staged(place) if staged else review.folder(place, code)
+    except (review.ReviewError, OSError) as exc:
+        _say(str(exc) if isinstance(exc, review.ReviewError) else review.UNREADABLE, error=True)
+        raise typer.Exit(2) from None
+    for note in notes:
+        line = f":{note.line}" if note.line else ""
+        _say(f"{note.file}{line}: {'Hint: ' if note.hint else ''}{note.text}")
+    problems = sum(not note.hint for note in notes)
+    if not staged or problems:  # a hook that has nothing to say stays silent
+        _say(_count(problems, "problem") + "." if problems else "No problems.")
+    raise typer.Exit(1 if problems else 0)
+
+
+@app.command(context_settings={"allow_interspersed_args": False})
+def run(
+    command: Annotated[
+        list[str], typer.Argument(metavar="COMMAND", help="The program, written after --")
+    ],
+    folder: Annotated[
+        Path | None, typer.Option("--folder", help="The project. Without it, the current folder")
+    ] = None,
+    file: Annotated[
+        str | None,
+        typer.Option(
+            "--file",
+            help="Only this file. Without it .env, .env.development, .env.local and "
+            ".env.development.local, where later ones win",
+        ),
+    ] = None,
+    override: Annotated[
+        bool, typer.Option("--override", help="Win over variables that this shell already has")
+    ] = False,
+) -> None:
+    """Start a program with the .env values QuotaMesh keeps, so no .env file has to be there.
+
+    Programs started this way can read the values.
+    """
+    from quotamesh import launch
+
+    try:
+        if not (data_directory() / "quotamesh.db").is_file():
+            raise launch.LaunchError(launch.UNKNOWN)
+        store = Store(data_directory())
+        found = launch.values(store, (folder or Path.cwd()).expanduser().resolve(), file)
+        store.close()
+        code = launch.start(command, launch.environment(found, override))
+    except launch.LaunchError as exc:
+        _say(str(exc), error=True)
+        raise typer.Exit(exc.code) from None
+    except VaultError as exc:
+        _say(str(exc), error=True)
+        raise typer.Exit(1) from None
+    except (OSError, sqlite3.Error, RuntimeError):
+        _say("QuotaMesh cannot open its saved data.", error=True)
+        raise typer.Exit(1) from None
+    raise typer.Exit(code)
 
 
 @app.command()
