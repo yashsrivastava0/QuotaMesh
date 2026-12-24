@@ -514,9 +514,9 @@ def create_file(request: Request, identifier: int, body: Target):
     if demo and body.folder and not Path(body.folder).resolve().is_relative_to(demo):
         raise LibraryError("The demo uses its own sample folder. Run `quotamesh start` for yours.")
     with library.scan_lock:
-        path = library.put_back(identifier, body.folder)
+        path, disconnected = library.put_back(identifier, body.folder)
     request.app.state.activity.changed()
-    return {"path": path}
+    return {"path": path, "disconnected": disconnected}
 
 
 # --- Devices ---------------------------------------------------------------------------------

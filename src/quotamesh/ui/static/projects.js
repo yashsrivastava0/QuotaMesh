@@ -54,7 +54,7 @@
   }
 
   const place = (id, here, control, done) => {
-    const create = folder => QM.act(control, () => QM.api(`/api/files/${id}/create`, {folder}), result => `Created ${result.path}`).then(result => result && done?.());
+    const create = folder => QM.act(control, () => QM.api(`/api/files/${id}/create`, {folder}), result => `Created ${result.path}.${result.disconnected ? ' It has your own keys again, so the project is no longer connected.' : ''}`).then(result => result && done?.());
     if (here) create(null); else QM.pickFolder(create);
   };
 

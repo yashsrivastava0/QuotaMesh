@@ -698,8 +698,12 @@ class Library:
             same = [r for r in rows if r["name"].lower() == file["project"].lower()]
         return next((r for r in same if os.path.isdir(r["path"])), None)
 
-    def put_back(self, identifier: int, folder: str | None = None) -> str:
-        """Create a kept file where it is missing. An existing file is never touched."""
+    def put_back(self, identifier: int, folder: str | None = None) -> tuple[str, bool]:
+        """Create a kept file where it is missing. An existing file is never touched.
+
+        The copy has the project's own lines, so Connect ends for this file. The second value
+        says whether that was the project's last connected file.
+        """
         file = self.kept_file(identifier)
         target = self.place_for(file, folder)
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -713,9 +717,25 @@ class Library:
             raise LibraryError("The file could not be created there.") from None
         with os.fdopen(descriptor, "wb") as stream:
             stream.write(file["content"].encode("utf-8"))
+        ended = self._connection_ended(str(target))
         root = Path(folder).resolve() if folder else Path(self._local_project(file)["path"])
         self.record_file(target, root, read_file(target), quiet=True)
-        return str(target)
+        return str(target), ended
+
+    def _connection_ended(self, file: str) -> bool:
+        with self.store.connection() as conn:
+            row = conn.execute(
+                "SELECT project_id FROM connections WHERE file=?", (file,)
+            ).fetchone()
+            if row is None:
+                return False
+            project = row["project_id"]
+            conn.execute("DELETE FROM connections WHERE file=?", (file,))
+            if conn.execute("SELECT 1 FROM connections WHERE project_id=?", (project,)).fetchone():
+                return False
+            conn.execute("UPDATE project_profiles SET connected_at=NULL WHERE id=?", (project,))
+        self.event("disconnected", project_id=project)
+        return True
 
     # --- Projects ---------------------------------------------------------------------------
 

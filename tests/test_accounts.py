@@ -431,6 +431,19 @@ def test_the_copy_of_a_connected_file_has_the_real_lines(library, shop):
     assert library.kept_file(files(library)[".env"]["id"])["content"] == original
     assert files(library)[".env"]["versions"] == 1
 
+    # Put back, the file no longer goes through QuotaMesh, so the project must not say it does.
+    (shop / ".env").unlink()
+    library.scan_file(str(shop / ".env"))
+    assert library.project(project)["connected_at"]
+    _, disconnected = library.put_back(files(library)[".env"]["id"])
+    assert disconnected and exact(shop / ".env") == original
+    assert library.projects()[0]["connected_at"] is None
+    assert library.projects()[0]["connections"] == []
+    plan = wiring.plan_connect(library, project, site)
+    wiring.connect(library, project, site, plan.version(library))
+    wiring.disconnect(library, project)
+    assert exact(shop / ".env") == original
+
 
 # --- Tools on this computer -----------------------------------------------------------------------
 
