@@ -1,4 +1,4 @@
-"""Commands: start the dashboard, scan folders, list keys, back up and restore.
+"""Commands: start the dashboard, scan and check folders, list keys, back up.
 
 The server's packages take half a second to load, so only the commands that need them do it.
 """
@@ -385,6 +385,49 @@ def list_keys(
         console.print(table)
     else:
         console.print("No saved keys match. Run `quotamesh scan <folder>` to find some.")
+
+
+def _say(text: str, *, error: bool = False) -> None:
+    """One line as it is, whatever is in a file's name and whatever this terminal can show."""
+    stream = sys.stderr if error else sys.stdout
+    shown = "".join(char if char.isprintable() else "?" for char in text)
+    encoding = stream.encoding or "utf-8"
+    print(shown.encode(encoding, "replace").decode(encoding), file=stream)
+
+
+@app.command()
+def check(
+    folder: Annotated[
+        Path | None, typer.Argument(help="The project. Without it, the current folder")
+    ] = None,
+    staged: Annotated[
+        bool, typer.Option("--staged", help="Only what the next commit would put into Git")
+    ] = False,
+    code: Annotated[
+        bool, typer.Option("--code", help="Also variables the code reads and no .env file sets")
+    ] = False,
+) -> None:
+    """Look for keys that would leak and .env values that will not work. Nothing is saved.
+
+    Exit code: 0 all is fine, 1 something would leak or not work, 2 the folder cannot be read.
+    """
+    from quotamesh import review
+
+    if staged and code:
+        raise typer.BadParameter("--code looks at the whole folder. Leave out --staged.")
+    try:
+        place = folder or Path.cwd()
+        notes = review.staged(place) if staged else review.folder(place, code)
+    except (review.ReviewError, OSError) as exc:
+        _say(str(exc) if isinstance(exc, review.ReviewError) else review.UNREADABLE, error=True)
+        raise typer.Exit(2) from None
+    for note in notes:
+        line = f":{note.line}" if note.line else ""
+        _say(f"{note.file}{line}: {'Hint: ' if note.hint else ''}{note.text}")
+    problems = sum(not note.hint for note in notes)
+    if not staged or problems:  # a hook that has nothing to say stays silent
+        _say(_count(problems, "problem") + "." if problems else "No problems.")
+    raise typer.Exit(1 if problems else 0)
 
 
 @app.command()

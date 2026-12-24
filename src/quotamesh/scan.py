@@ -18,7 +18,7 @@ import tomllib
 from collections.abc import Callable, Iterator
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
-from pathlib import Path
+from pathlib import Path, PurePath
 from urllib.parse import urlsplit
 
 from quotamesh import formats
@@ -482,6 +482,11 @@ def read_file(path: Path, kind: str | None = None, prefix: str = "") -> FileScan
         content = path.read_bytes()
     except OSError:
         return FileScan(problem="Could not be read")
+    return read_content(content, path, kind, prefix)
+
+
+def read_content(content: bytes, path: PurePath, kind: str, prefix: str = "") -> FileScan:
+    """The same for content that is already here, such as what Git is about to save."""
     if kind == "code":
         return recognise_rows(list(formats.code(content)), certain=True)
     try:
