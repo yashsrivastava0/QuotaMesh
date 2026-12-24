@@ -325,6 +325,7 @@ class WindowsApp(DesktopApp):
         self.window = window
         self.return_to_place()
         window.FormClosing += self.closing
+        window.FormClosed += self.closed
         self.view, self.page_ready = WebView2(), False
         self.view.Dock = Forms.DockStyle.Fill
         self.view.CoreWebView2InitializationCompleted += self.view_ready
@@ -392,6 +393,7 @@ class WindowsApp(DesktopApp):
         window, self.window, self.view, self.page_ready = self.window, None, None, False
         if window is not None:
             window.FormClosing -= self.closing
+            window.FormClosed -= self.closed
             window.Dispose()
 
     def reload(self) -> None:
@@ -438,10 +440,12 @@ class WindowsApp(DesktopApp):
             self.later(self.reload)
 
     def closing(self, sender, event) -> None:
-        if event.CloseReason != Forms.CloseReason.UserClosing:
-            self.service.stop()  # Windows is shutting down.
-            return
+        if event.CloseReason == Forms.CloseReason.WindowsShutDown:
+            return  # Another program may still stop the shutdown.
         event.Cancel = True
+        if event.CloseReason != Forms.CloseReason.UserClosing:
+            self.leave()  # Ended from Task Manager.
+            return
         self.remember_place()
         self.window.Hide()
         store = self.service.app.state.store if self.service.app else None
@@ -453,6 +457,9 @@ class WindowsApp(DesktopApp):
             )
             icon = Forms.ToolTipIcon.Info
             self.tray.ShowBalloonTip(8000, "QuotaMesh keeps running", text, icon)
+
+    def closed(self, sender, event) -> None:
+        self.service.stop()  # Windows really is shutting down.
 
     def remember_place(self) -> None:
         if self.window is None or self.service.app is None:

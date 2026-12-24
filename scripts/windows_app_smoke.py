@@ -27,6 +27,7 @@ THEME = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
 PASSPHRASE = "correct horse battery"
 DIALOG = "#32770"
 WM_CLOSE, WM_KEYDOWN, WM_COMMAND = 0x10, 0x100, 0x111
+WM_SYSCOMMAND, CLOSE_BUTTON = 0x112, 0xF060
 EM_SETSEL, EM_REPLACESEL = 0xB1, 0xC2
 OK, YES, ENTER = 1, 6, 0x0D
 user32 = ctypes.WinDLL("user32")
@@ -310,7 +311,7 @@ def main():
             assert value.encode() not in recovery.read_bytes()
             passed("the save dialog writes a recovery file and can be cancelled")
 
-            user32.PostMessageW(main_window, WM_CLOSE, 0, 0)
+            user32.PostMessageW(main_window, WM_SYSCOMMAND, CLOSE_BUTTON, 0)
             wait(lambda: not window("QuotaMesh"), "the window did not close", 20)
             time.sleep(2)
             shot("closed")
@@ -334,6 +335,11 @@ def main():
             sign_in()
             assert len(state()["keys"]) == 1
             passed("the keys are still there")
+            user32.PostMessageW(window("QuotaMesh"), WM_CLOSE, 0, 0)  # as Task Manager does
+            wait(lambda: not processes("QuotaMesh.exe"), "Task Manager left it half running", 20)
+            passed("ending it from Task Manager stops everything")
+            launch()
+            wait(web_view_connected, "the app did not start a third time")
             passed(f"quit stops everything, in {quit_app():.1f} s")
 
             subprocess.run(["cmdkey", "/delete:QuotaMesh"], check=True, capture_output=True)
