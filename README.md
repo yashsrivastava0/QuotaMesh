@@ -16,7 +16,7 @@ It keeps a connected project on a working key, using only keys paid by the same 
 It shares everything with your other computers, encrypted, through a folder you already have.
 It runs on your computer. No account, no server, no telemetry.
 
-<img src="docs/assets/home.png" alt="The Home page: a Claude key without credit, a GitHub token that expires in five days, and a key written in code. All keys are made up." width="100%">
+<img src="docs/assets/home.png" alt="The Home page: a Gemini key that visitors of a website can take, a file that lost three lines, a Claude key without credit and a GitHub key that expires in five days. All keys are made up." width="100%">
 
 ## Quick start
 
