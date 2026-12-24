@@ -75,7 +75,8 @@ async def add_successor(request: Request, identifier: int, body: Successor):
     """Save and check the key that takes over. The files change in a second step."""
     library = request.app.state.library
     new = await run_in_threadpool(library.add_successor, identifier, body.value, body.username)
-    result = await run_check(request.app, new, manual=True)
+    checks = await run_in_threadpool(library.checks_on)
+    result = await run_check(request.app, new, manual=True) if checks else None
     request.app.state.activity.changed()
     return {"id": new, "state": result.state if result else None}
 

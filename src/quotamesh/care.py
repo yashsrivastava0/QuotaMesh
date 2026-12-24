@@ -159,6 +159,23 @@ def exposed(root: Path, files: Iterable[str]) -> list[str]:
     return [f for f in sorted(files) if f not in tracked and not checkup.ignored(root, f)]
 
 
+def _touched(root: Path, files: Iterable[str]) -> str | None:
+    """The last day somebody worked on the project, as its own files tell."""
+    places = [root / ".git" / name for name in ("index", "HEAD", "logs/HEAD")]
+    try:
+        with os.scandir(root) as entries:
+            places += [Path(entry.path) for entry in entries if entry.is_file()]
+    except OSError:
+        return None
+    days = []
+    for place in [*places, *(root / file for file in files)]:
+        try:
+            days.append(place.stat().st_mtime)
+        except OSError:
+            continue
+    return datetime.fromtimestamp(max(days), UTC).date().isoformat() if days else None
+
+
 def _elsewhere(files: dict[str, str]) -> list[str]:
     """Secrets that this computer's own environment sets to something else, and which so win."""
     return sorted(
@@ -203,6 +220,7 @@ def overview(library, project: dict[str, Any], found: Iterable[Path]) -> dict[st
         "certificates": [
             {"file": file, "ends": end} for file, end in sorted(ends.items()) if end is not None
         ],
+        "touched": _touched(root, files),
         "source": None if files else _source(library, project),
     }
 

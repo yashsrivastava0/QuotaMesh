@@ -104,12 +104,13 @@ class Service:
 
 @dataclass(frozen=True)
 class Notice:
-    """Something a service is about to switch off: a kind of key, or models."""
+    """A dated fact about a kind of key, or about models that a service switches off."""
 
     service: str
     source: str
     checked: str
     text: str = ""
+    kind: str = "ends"  # or "power": this key can do more than one task needs
     starts: str = ""  # how the keys start that this is about
     models: tuple[str, ...] = ()
     ends: str = ""
@@ -181,10 +182,10 @@ def notices() -> tuple[Notice, ...]:
 
 
 def notice_for(service: str, hint: str) -> dict[str, str] | None:
-    """What is about to change for a key that starts like ``hint``."""
+    """What to know about a key that starts like ``hint``."""
     for notice in notices():
-        if notice.service == service and notice.starts and hint.startswith(notice.starts):
-            return {"text": notice.text, "source": notice.source}
+        if notice.service == service and notice.text and hint.startswith(notice.starts):
+            return {"kind": notice.kind, "text": notice.text, "source": notice.source}
     return None
 
 

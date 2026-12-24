@@ -629,13 +629,39 @@ checked = "2026-12-24"
 [[notices]]
 service = "supabase"
 starts = "eyJ"  # anon and service_role keys
-text = "Supabase switches this kind of key off in early 2027. Make an sb_publishable_ or sb_secret_ key instead."
+text = "Supabase retires this kind of key in early 2027. Make an sb_publishable_ or sb_secret_ key instead."
 source = "https://supabase.com/docs/guides/getting-started/migrating-to-new-api-keys"
 checked = "2026-12-24"
 
 [[notices]]
+service = "stripe"
+kind = "power"
+starts = "sk_live_"
+text = "This key can do everything in your Stripe account, with real money. Stripe advises a key with only the permissions that the app needs."
+source = "https://docs.stripe.com/keys-best-practices"
+checked = "2026-12-24"
+
+[[notices]]
+service = "github"
+kind = "power"
+starts = "ghp_"
+text = "A classic token can open every repository that you can open. A fine-grained token (github_pat_) opens only the ones you choose."
+source = "https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens"
+checked = "2026-12-24"
+
+[[notices]]
+service = "anthropic_admin"
+kind = "power"
+text = "An Admin key manages the people, workspaces and keys of your whole organisation. An app that only talks to Claude needs an ordinary key."
+source = "https://platform.claude.com/docs/en/manage-claude/admin-api"
+checked = "2026-12-24"
+
+[[notices]]
 service = "openai"
-models = ["gpt-4o", "gpt-4o-mini", "gpt-4.1", "gpt-4.1-mini"]
+models = [
+  "gpt-4o", "gpt-4o-2024-08-06", "gpt-4o-2024-11-20", "gpt-4o-mini", "gpt-4o-mini-2024-07-18",
+  "gpt-4.1", "gpt-4.1-2025-04-14", "gpt-4.1-mini", "gpt-4.1-mini-2025-04-14",
+]
 ends = "2027-01-14"
 source = "https://developers.openai.com/api/docs/deprecations"
 checked = "2026-12-24"

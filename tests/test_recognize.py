@@ -2,12 +2,20 @@
 
 from __future__ import annotations
 
+import tomllib
+from datetime import date
+from pathlib import Path
+
 import pytest
 
+import quotamesh
 from quotamesh.envfile import assignments
 from quotamesh.recognize import addresses, entropy, label_for, recognize, words
 from quotamesh.scan import read_pasted
-from quotamesh.services import services
+from quotamesh.services import notice_for, notices, services
+from quotamesh.vault import mask
+
+REGISTRY = Path(quotamesh.__file__).parent / "registry"
 
 HEX = "0123456789abcdef"
 MIXED = "aB3dE5gH7jK9mN1pQ4rS6tV8wX0yZ2cF" * 4  # synthetic, high-entropy filler
@@ -161,6 +169,42 @@ def test_pasting_accepts_a_key_a_line_or_a_file(text, services_found):
 def test_pasting_a_placeholder_explains_itself():
     assert "placeholder" in read_pasted("your-api-key-here").problem
     assert not read_pasted("PORT=1\nDEBUG=true").found
+
+
+def test_pages_for_keys_and_credit_are_dated_and_complete():
+    rows = tomllib.loads((REGISTRY / "pages.toml").read_text(encoding="utf-8"))
+    assert len(rows["pages"]) >= 110
+    for name, page in rows["pages"].items():
+        assert name in services() and page["checked"] >= "2026-12-24", name
+        for field in ("keys", "billing", "source", "credit_source"):
+            assert page.get(field, "https://").startswith("https://"), name
+        assert ("credit_days" in page) == ("credit_source" in page), name
+        assert services()[name].manage_url == page["keys"]
+    claude = services()["anthropic"]
+    assert "billing" in claude.billing_url and claude.credit_days == 365
+    for notice in notices():
+        assert notice.service in services() and notice.source.startswith("https://")
+        assert notice.text or notice.models and date.fromisoformat(notice.ends)
+        assert notice.kind in {"ends", "power"}
+
+
+@pytest.mark.parametrize(
+    "service,value,kind",
+    [
+        ("stripe", fake("sk" + "_live_", 30), "power"),
+        ("stripe", fake("rk" + "_live_", 30), None),
+        ("stripe", fake("sk" + "_test_", 30), None),
+        ("github", fake("gh" + "p_", 36), "power"),
+        ("github", fake("github" + "_pat_", 82), None),
+        ("supabase", fake("ey" + "J", 60) + ".a.b", "ends"),
+        ("supabase", fake("sb" + "_secret_", 30), None),
+        ("anthropic_admin", fake("sk-ant-" + "admin01-", 90), "power"),
+    ],
+)
+def test_notes_on_powerful_and_ending_keys(service, value, kind):
+    """The start that a shortened key shows is enough to tell."""
+    note = notice_for(service, mask(value))
+    assert (note and note["kind"]) == kind
 
 
 def test_catalogue_checks_are_dated_https_and_documented():
