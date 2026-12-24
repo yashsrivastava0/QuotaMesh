@@ -366,7 +366,9 @@ def _undo(path: Path, rows: dict[int, list[Edit]], connected: Collection[str]) -
         stuck = [e for e in rest if any(envwrite.holds(t, e, others) for t in after.values())]
         lost = path not in texts and any(TOKEN_PREFIX in edit.new for edit in rest)
         if stuck or lost:
-            result.left += [(edit, _line_of(texts.get(path, []), edit)) for edit in stuck or rest]
+            # The whole pair stays, so the address is named as well.
+            stay = [e for e in edits if any(envwrite.holds(t, e, others) for t in texts.values())]
+            result.left += [(edit, _line_of(texts.get(path, []), edit)) for edit in stay or rest]
             result.why = result.why or "It is not clear which line is which."
             continue
         texts = after
