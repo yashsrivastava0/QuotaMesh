@@ -29,9 +29,10 @@ browser password autofill, running apps on a Claude subscription, and AI identif
 - `src/quotamesh/library.py`: keys, projects, owners, folders, credit and events.
 - `src/quotamesh/check.py`, `monitor.py`: one check per service, balances and background timing.
 - `src/quotamesh/routes/proxy.py`, `metering.py`, `registry/prices.toml`: connected projects: choose, switch, forward, count tokens and dollars.
-- `src/quotamesh/wiring.py`, `envwrite.py`, `autostart.py`: Connect, Undo, Use another key, start with Windows.
+- `src/quotamesh/wiring.py`, `envwrite.py`, `autostart.py`: Connect, Undo, Use another key, start with Windows or at login in the Mac app.
 - `src/quotamesh/routes/library.py`, `routes/dashboard.py`, `routes/session.py`, `security.py`, `ui/`: dashboard API, page shell, local access checks, plain JavaScript.
 - `src/quotamesh/routes/gateway.py`, `routing.py`, `engine/`, `registry/`: the older `/v1/chat/completions` with `qm/<name>`, kept working. `engine/classify.py` also reads refusals for checks and the proxy.
+- `src/quotamesh/desktop.py`, `macos.py`, `routes/desktop.py`, `packaging/macos/`: the Mac app: server on a thread, Cocoa window, native dialogs, build. See [`docs/mac-app.md`](docs/mac-app.md).
 - `src/quotamesh/app.py`, `cli.py`, `demo.py`: application factory, commands, and sample projects with made-up keys and stand-in services.
 - `tests/`: behaviour and security tests; `tests/conftest.py` blocks real network; `tests/live/` is the opt-in real-service suite; `tests/fixtures/providers/` holds sanitized real replies.
 - `scripts/`: browser, release and SDK smoke checks, live probe, benchmark, demo video, testing-guide PDF.
@@ -43,7 +44,7 @@ browser password autofill, running apps on a Claude subscription, and AI identif
 - Keep the service bound to loopback and single-process. Do not expose it on a network interface.
 - Never log or persist prompts, completions, secrets, or authorization headers. Request history is metadata only.
 - Saved secrets are always encrypted. A secret value reaches a page only through Reveal or Copy.
-- Read files only inside folders the user added. Edit `.env` files only through Connect, Undo and Use another key, showing the lines first.
+- Read files only inside folders the user added. The desktop app adds the home's project folders itself, once, on its first start (`likely_folders` in `scan.py`). Edit `.env` files only through Connect, Undo and Use another key, showing the lines first.
 - Switch keys only between keys of the same owner, and only before any part of a reply has been passed on. A project without an owner gets no key.
 - Paid keys work without a separate permission, within their owner. Spending limits per project are optional.
 - A key is sent only to its own service. An address read from a scanned file is never used to send it.

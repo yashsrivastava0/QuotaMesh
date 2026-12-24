@@ -11,6 +11,7 @@ QuotaMesh changed from an AI gateway into a local key manager. The approved plan
 4. Checks, balances, recharge detection and credit tracking.
 5. Connected projects: switching between keys of one owner, Undo, Use another key, start with Windows.
 6. The old flow removed; new demo, tests, examples and documents.
+7. The [Mac app](docs/mac-app.md): native window, menu bar icon, automatic first scan, open at login.
 
 The 0.2 endpoint `/v1/chat/completions` with `qm/<name>` keeps working for apps that use it.
 
@@ -22,7 +23,9 @@ The 0.2 endpoint `/v1/chat/completions` with `qm/<name>` keeps working for apps 
 - Running apps on a Claude subscription.
 - AI identification of unknown keys.
 - A verified check for services that have none yet, such as Serper.
-- A start-at-sign-in switch for macOS and Linux.
+- A start-at-sign-in switch for Linux and the command-line version on macOS.
+- A Windows app like the Mac app. `desktop.py` and `routes/desktop.py` do not depend on the Mac.
+- Signing and notarizing the Mac app, which needs an Apple Developer ID.
 
 ## History: the AI gateway (0.1 and 0.2)
 

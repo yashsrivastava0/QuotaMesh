@@ -77,9 +77,21 @@ def main():
             (folder / ".env").write_text(f"APP_PASSWORD={value}\n", encoding="utf-8")
         settings = {"HOME": str(home), "QUOTAMESH_DATA_DIR": str(data)}
         environment = os.environ | settings
+        # A home without a keychain makes macOS stop everything with a question.
+        (home / "Library/Preferences").mkdir(parents=True)
+        keychain = str(home / "test.keychain-db")
+        for command in (
+            ["create-keychain", "-p", "", keychain],
+            ["list-keychains", "-d", "user", "-s", keychain],
+            ["default-keychain", "-d", "user", "-s", keychain],
+            ["unlock-keychain", "-p", "", keychain],
+            ["set-keychain-settings", keychain],
+        ):
+            subprocess.run(["security", *command], env=environment, check=True, timeout=30)
 
         def launch(*arguments):
-            extra = [part for k, v in settings.items() for part in ("--env", f"{k}={v}")]
+            extra = ["--stderr", str(home / "app.log")]
+            extra += [part for k, v in settings.items() for part in ("--env", f"{k}={v}")]
             run("open", *extra, str(app), *(["--args", *arguments] if arguments else []))
 
         def quit_app():
@@ -87,11 +99,19 @@ def main():
             wait(lambda: not healthy(), "the app did not quit", 20)
             wait(lambda: not run("pgrep", "-f", program, check=False), "the process stayed", 20)
 
-        began = time.monotonic()
-        launch()
-        wait(healthy, "the app did not start")
-        passed(f"started in {time.monotonic() - began:.1f} s")
+        def explain():
+            """What the app was doing when a step failed."""
+            shot("failed")
+            if process := run("pgrep", "-f", program, check=False).split():
+                print(run("sample", process[0], "1", "-mayDie", check=False)[:12000])
+            if (home / "app.log").exists():
+                print((home / "app.log").read_text(errors="replace")[-6000:])
+
         try:
+            began = time.monotonic()
+            launch()
+            wait(healthy, "the app did not start")
+            passed(f"started in {time.monotonic() - began:.1f} s")
             wait(web_view_connected, "the window did not show the dashboard")
             passed("the window is signed in and follows changes")
 
@@ -149,6 +169,9 @@ def main():
             time.sleep(2)
             shot("reopened")
             quit_app()
+        except BaseException:
+            explain()
+            raise
         finally:
             run("pkill", "-f", program, check=False)
     print("QuotaMesh.app passed")

@@ -12,6 +12,8 @@ assets. One page shell serves all four addresses and carries the first data with
 key instead**. **Find my keys** starts the scan, and counts fill in while it runs. Home then asks
 who pays for each project.
 
+The [Mac app](mac-app.md) skips this question: it adds the likely folders and scans at once.
+
 ## Pages
 
 | Page | What is there |
@@ -19,7 +21,7 @@ who pays for each project.
 | **Home** `/` | Counts by state (each opens Keys filtered), "Who pays for these projects?", "Needs attention" with the fitting actions (Connect, Use another key, Add credit, Details, Name it), and recent changes |
 | **Keys** `/keys` | Search, filters for status, owner and type, keys grouped by type, Copy on each row, **Check all** and **Add key** |
 | **Projects** `/projects` | Each project's files and keys, who pays, the key in use now, requests and dollars in 30 days, **Connect**, **Undo Connect** and **Limit** |
-| **Settings** `/settings` | Folders (scan now, add, stop watching), automatic checks, the paid one-token check, the recovery file, and Start with Windows (Windows only) |
+| **Settings** `/settings` | Folders (scan now, add, stop watching), automatic checks, the paid one-token check, the recovery file, and Start with Windows (Windows) or Open at login (Mac app) |
 
 ## Dialogs
 

@@ -19,6 +19,9 @@ It runs on your computer. No account, no cloud, no telemetry.
 
 ## Quick start
 
+**On a Mac** there is an app with its own window that finds your keys by itself: see
+[the Mac app](docs/mac-app.md). The rest of this section is for the command-line version.
+
 You need Python 3.11 or newer. The version on PyPI is older and does not have what is described
 here, so install from a copy of this repository:
 
@@ -184,8 +187,8 @@ Anyone who can use your user account on this computer can read your keys.
    usage, QuotaMesh adds `"stream_options":{"include_usage":true}` and removes the extra usage
    event from the reply. Without it the cost of that call would be unknown.
 2. A connected project fails while QuotaMesh is closed. Running it on another port also breaks
-   connected files. On Windows, Settings can start QuotaMesh when you sign in. On macOS and Linux
-   you start it yourself.
+   connected files. On Windows and in the Mac app, Settings can start QuotaMesh when you sign in.
+   Otherwise you start it yourself.
 3. Apps that set their own API address in code, or run in Docker, need a manual change. Vercel's
    AI SDK for Google and older Gemini packages have no address setting.
 4. Usage counts connected projects only. What a colleague spends on the same key is invisible
@@ -239,7 +242,7 @@ On Windows use `.venv\Scripts\python.exe -m ruff`, `-m pytest` and so on.
 
 Ordinary tests reach no real service. The [live tests](docs/live-testing.md) do, and are opt-in.
 
-More: [architecture](docs/architecture.md), [dashboard](docs/frontend-experience.md),
+More: [Mac app](docs/mac-app.md), [architecture](docs/architecture.md), [dashboard](docs/frontend-experience.md),
 [user stories](docs/user-stories.md), [testing guide](docs/final-testing-guide.md),
 [roadmap](ROADMAP.md), [contributing](CONTRIBUTING.md), [agent guide](AGENTS.md).
 Licensed under MIT.
