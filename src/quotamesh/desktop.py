@@ -91,10 +91,13 @@ class Service:
             app = create_app(self.data_dir, background=True)
         except VaultError as exc:
             logger.warning("Vault not opened: %s", type(exc).__name__)
-            raise VaultLocked(
-                "The key that unlocks your saved secrets could not be read. If your computer "
-                "asked for permission, open QuotaMesh again and choose Always Allow. "
+            asked = (
+                "If your Mac asked for permission, open QuotaMesh again and choose Always Allow. "
                 "Otherwise restore your recovery file."
+            )
+            raise VaultLocked(
+                "The key that unlocks your saved secrets could not be read. "
+                + (asked if self.shell.system == "mac" else "Your recovery file can replace it.")
             ) from None
         except (OSError, sqlite3.Error, RuntimeError):
             raise DesktopError(
@@ -246,6 +249,8 @@ class DesktopApp:
             result = restore(self.service.data_dir, path.read_bytes(), passphrase)
             title = "Your keys are restored"
             text = f"Added {result['added']} of {result['total']} keys from the file."
+            if result["unlocked"] and not result["added"]:
+                text = "QuotaMesh can open all your saved keys again."
         except VaultError as exc:
             title, text = "Nothing was restored", str(exc)
         except OSError:

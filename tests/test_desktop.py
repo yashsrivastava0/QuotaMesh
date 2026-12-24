@@ -60,6 +60,7 @@ class FakeApp(DesktopApp):
 
     def tell(self, title, text):
         self.told.append(title)
+        self.last = text
 
     def offer_restore(self, text):
         return True
@@ -307,6 +308,7 @@ def test_the_app_restores_shows_its_window_and_runs_menu_commands(home, tmp_path
     app.start()
     try:
         assert app.told == ["Your keys are restored"] and app.events == ["show"]
+        assert app.last == "QuotaMesh can open all your saved keys again."
         app.ready = False
         app.page("QM.addKey()")
         assert "QM.addKey()" not in app.events
