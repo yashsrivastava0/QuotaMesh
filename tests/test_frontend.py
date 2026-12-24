@@ -133,6 +133,49 @@ def test_an_end_date_is_the_same_day_wherever_it_is_shown(zone):
     assert [tuple(row) for row in shown] == list(days.values())
 
 
+def test_what_needs_attention_comes_in_order_of_urgency():
+    def key(number, state, service="claude", **more):
+        place = {"project": "shop", "project_id": 1, "file": ".env", "name": "KEY"}
+        return {
+            "id": number,
+            "label": f"{service} ({number})",
+            "service": service,
+            "service_name": service,
+            "state": state,
+            "owner": "Mine",
+            "enabled": True,
+            "expires_at": None,
+            "places": [place],
+        } | more
+
+    keys = [
+        key(1, "unchecked", "unknown"),
+        key(2, "working"),
+        key(3, "working", "github", expires_at="2027-01-03T10:00:00+00:00"),
+        key(4, "working", "gitlab", expires_at="2026-12-28T10:00:00+00:00"),
+        key(5, "blocked"),
+        key(6, "no_credit"),
+        key(7, "expired"),
+        key(8, "rejected"),
+        key(9, "no_credit", "openai"),  # nothing else can take over
+        key(10, "rejected", places=[]),  # used nowhere
+        key(11, "off"),
+    ]
+    folders = [{"path": "/a", "exists": True}, {"path": "/b", "exists": False}]
+    state = {"keys": keys, "folders": folders, "sync": {"problem": "The folder is gone"}}
+    found = in_node(
+        f"(QM.state = {json.dumps(state)}, QM.attention(QM.state).map(item => "
+        "[item.kind, ...(item.keys || [item.key]).map(key => key?.id)]))"
+    )
+    assert found == [
+        ["folder", None],
+        *(["key", number] for number in (9, 8, 7, 6, 5)),
+        ["ending", 4, 3],
+        ["sync", None],
+        ["unknown", 1],
+    ]
+
+
 def test_asset_digest_is_computed_once_per_file_version(tmp_path, monkeypatch):
     from quotamesh.routes import dashboard
 

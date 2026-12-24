@@ -105,7 +105,7 @@ main > .stack { gap: 16px; }
 .notice { padding: 10px 14px; border-radius: 8px; background: var(--warn-soft); color: var(--warn); overflow-wrap: anywhere; }
 .notice.bad { background: var(--bad-soft); color: var(--bad); }
 .notice.busy { background: var(--accent-soft); color: var(--accent-strong); }
-.page-head + .notice { margin-bottom: 16px; }
+.stats + .notice { margin-bottom: 16px; }
 .empty { padding: 56px 20px; text-align: center; display: grid; gap: 12px; justify-items: center; color: var(--muted); }
 .empty h2 { color: var(--text); }
 
@@ -184,6 +184,7 @@ input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); m
 .path { overflow-wrap: anywhere; }
 .issue, .owner-row { display: flex; align-items: center; gap: 14px; padding: 12px 0; flex-wrap: wrap; }
 .issue .key-name { flex: 1 1 260px; }
+.rows + .button { margin: 4px 0 0 -14px; }
 .key-name > .wrap { white-space: normal; }
 .stats { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 16px; }
 .stat { display: flex; align-items: baseline; gap: 7px; padding: 10px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); cursor: pointer; color: var(--muted); }

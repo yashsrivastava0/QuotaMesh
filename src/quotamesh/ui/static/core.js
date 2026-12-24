@@ -236,6 +236,13 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
   QM.current = key => key.places.filter(place => !place.gone);
   QM.usedIn = key => [...new Set(QM.current(key).map(place => place.project))];
   QM.key = id => QM.state.keys.find(key => key.id === id);
+  QM.names = keys => keys.slice(0, 4).map(key => key.label).join(', ') + (keys.length > 4 ? ` and ${keys.length - 4} more` : '');
+  // "Claude (3)" says little away from the list of keys, so a name that was made up reads "Claude key".
+  QM.called = key => (key.label.replace(/ \(\d+\)$/, '') === key.service_name ? `${key.service_name} key` : key.label);
+  QM.where = key => {
+    const [first, ...others] = QM.usedIn(key);
+    return first ? `${first}${others.length ? ` and ${others.length} more` : ''}: ` : '';
+  };
   // Project IDs, team IDs and public keys are saved too, but nobody counts them as keys.
   QM.secrets = () => QM.state.keys.filter(key => key.kind !== 'id');
   QM.account = key => {
@@ -401,23 +408,25 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
 
   QM.BROKEN = ['rejected', 'expired', 'no_credit', 'blocked'];
 
+  QM.working = key => QM.siblings(key).filter(other => other.state === 'working');
+
+  // Everything that waits for a person, the most urgent first.
   QM.attention = state => {
-    const items = [];
     const used = key => QM.current(key).some(place => !place.commented);
-    for (const folder of state.folders.filter(f => !f.exists || f.problem)) items.push({kind: 'folder', folder});
     // A connected project has already moved on to another key, so there is nothing to do.
     const covered = key => QM.current(key).every(place => place.connected || place.commented) && QM.siblings(key).length > 0;
-    for (const key of state.keys.filter(k => k.enabled && used(k) && !covered(k))) {
-      if (QM.BROKEN.includes(key.state)) items.push({kind: 'key', key});
-    }
-    const ending = state.keys.filter(key => QM.ending(key) && used(key));
-    if (ending.length) items.push({kind: 'ending', keys: ending});
-    if (state.sync.problem) items.push({kind: 'sync'});
+    const broken = state.keys.filter(key => QM.BROKEN.includes(key.state) && used(key) && !covered(key))
+      .map(key => ({kind: 'key', key, rank: QM.working(key).length ? QM.BROKEN.indexOf(key.state) : -1}))
+      .sort((a, b) => a.rank - b.rank);
+    const ending = state.keys.filter(key => QM.ending(key) && used(key)).sort(QM.byEnd);
     const unknown = state.keys.filter(key => key.service === 'unknown');
-    if (unknown.length) items.push({kind: 'unknown', keys: unknown});
-    const unowned = state.projects.filter(project => !project.owner);
-    if (unowned.length) items.push({kind: 'owner', projects: unowned});
-    return items;
+    return QM.solid([
+      state.folders.filter(folder => !folder.exists || folder.problem).map(folder => ({kind: 'folder', folder})),
+      broken,
+      ending.length > 0 && {kind: 'ending', keys: ending},
+      state.sync.problem && {kind: 'sync'},
+      unknown.length > 0 && {kind: 'unknown', keys: unknown},
+    ]);
   };
 
   // Habits that make a leak likely. Nothing is broken, so these never show as a number in the menu.
