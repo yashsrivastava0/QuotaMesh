@@ -59,9 +59,11 @@ jobs:
         with:
           name: QuotaMesh-windows
           path: dist
-      - name: Use a screen that fits the window
+      - name: Clear the first-use questions away and use a screen that fits the window
         continue-on-error: true
-        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+        run: |
+          Stop-Process -Name WWAHost, UserOOBEBroker, CloudExperienceHostBroker -Force -ErrorAction SilentlyContinue
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
       - run: python scripts/windows_app_smoke.py (Get-Item dist\*-setup.exe).FullName --screenshots output/windows
       - uses: actions/upload-artifact@v4
         if: always()

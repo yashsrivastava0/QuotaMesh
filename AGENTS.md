@@ -32,7 +32,7 @@ browser password autofill, running apps on a Claude subscription, and AI identif
 - `src/quotamesh/wiring.py`, `envwrite.py`, `autostart.py`: Connect, Undo, Use another key, start with Windows or at login in the Mac app.
 - `src/quotamesh/routes/library.py`, `routes/dashboard.py`, `routes/session.py`, `security.py`, `ui/`: dashboard API, page shell, local access checks, plain JavaScript.
 - `src/quotamesh/routes/gateway.py`, `routing.py`, `engine/`, `registry/`: the older `/v1/chat/completions` with `qm/<name>`, kept working. `engine/classify.py` also reads refusals for checks and the proxy.
-- `src/quotamesh/desktop.py`, `macos.py`, `routes/desktop.py`, `packaging/macos/`: the Mac app: server on a thread, Cocoa window, native dialogs, build. See [`docs/mac-app.md`](docs/mac-app.md).
+- `src/quotamesh/desktop.py`, `macos.py`, `windows.py`, `routes/desktop.py`, `packaging/`: the Mac and Windows apps: server on a thread, native window and dialogs, builds. See [`docs/mac-app.md`](docs/mac-app.md) and [`docs/windows-app.md`](docs/windows-app.md).
 - `src/quotamesh/app.py`, `cli.py`, `demo.py`: application factory, commands, and sample projects with made-up keys and stand-in services.
 - `tests/`: behaviour and security tests; `tests/conftest.py` blocks real network; `tests/live/` is the opt-in real-service suite; `tests/fixtures/providers/` holds sanitized real replies.
 - `scripts/`: browser, release and SDK smoke checks, live probe, benchmark, demo video, testing-guide PDF.
@@ -85,6 +85,6 @@ If the virtual environment has no `pip`, install with `uv pip install --python .
 
 Scripts that open a vault for testing set `QUOTAMESH_KEYCHAIN=off` and `QUOTAMESH_DATA_DIR`, so
 they leave the computer's credential store and real data alone. Tests must not turn on "Start with
-Windows" for real.
+Windows" for real; only `scripts/windows_app_smoke.py` does, on GitHub's throwaway machines.
 
 Python 3.11 or newer is required. Never commit local data, secrets, virtual environments, build output, `.env` files, `.codex/` or `.claude/` settings, or `.DS_Store` files.

@@ -19,14 +19,14 @@ When this document and the code differ, the code is right.
 | `wiring.py`, `envwrite.py`, `autostart.py` | Connect, Undo, Use another key, start with Windows |
 | `routes/library.py`, `routes/dashboard.py`, `routes/session.py`, `security.py`, `ui/` | Dashboard API, page shell, sign-in |
 | `routes/gateway.py`, `routing.py`, `engine/` | The older `/v1/chat/completions` with `qm/<name>` models |
-| `desktop.py`, `macos.py`, `routes/desktop.py` | The [Mac app](mac-app.md): its window, native dialogs and clipboard |
+| `desktop.py`, `macos.py`, `windows.py`, `routes/desktop.py` | The [Mac](mac-app.md) and [Windows](windows-app.md) apps: window, native dialogs and clipboard |
 | `cli.py`, `demo.py` | Commands; sample projects with made-up keys and stand-in services |
 
 `engine/classify.py` is shared: both the checks and the proxy use it to read what a refusal means.
 
 ## Finding keys
 
-- Only inside folders the user added, or that the Mac app added on its first start. A whole drive is refused, and folders cannot overlap.
+- Only inside folders the user added, or that a desktop app added on its first start. A whole drive is refused, and folders cannot overlap.
 - Read: `.env`, `.env.*`, `*.env`, `.envrc`, `.dev.vars`, `.streamlit/secrets.toml` and JSON files
   named like service accounts. Files over 64 KiB are skipped.
 - Skipped: templates (`.env.example` and similar), links, `node_modules`, `.git`, virtual

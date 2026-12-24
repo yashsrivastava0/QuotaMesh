@@ -31,7 +31,7 @@ keys use one token. Both can be turned off in **Settings**.
   the menu bar and the Dock icon bring the window back.
 - **Quit QuotaMesh** stops it. Connected projects fail until it is open again.
 - **Settings, Open at login** starts it in the menu bar without a window.
-- **File, Restore Recovery File…** brings your keys to a new Mac.
+- **File, Restore Recovery File…**, also in **Settings**, brings your keys to a new Mac.
 
 It uses the same data folder as the command-line version (`~/.local/share/quotamesh`), so only one
 of them can run at a time. The app also answers the commands:
@@ -59,7 +59,8 @@ uses `cryptography` 48, the last version published for those Macs (checked Decem
 security problems reported in it since are in certificate checking and PKCS#7, which QuotaMesh does
 not use, but it gets no more fixes; keep that in mind before promising Intel support for long.
 
-`desktop.py` runs the local server on a thread, `macos.py` is the Cocoa window, menus and icon,
+`desktop.py` runs the local server on a thread and holds what the
+[Windows app](windows-app.md) shares, `macos.py` is the Cocoa window, menus and icon,
 and `routes/desktop.py` gives the window native dialogs and the clipboard. The page itself is the
 same as in the browser. It still talks to `127.0.0.1:8787`, which connected projects use too.
 

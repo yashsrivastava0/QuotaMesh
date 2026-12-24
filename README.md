@@ -19,8 +19,9 @@ It runs on your computer. No account, no cloud, no telemetry.
 
 ## Quick start
 
-**On a Mac** there is an app with its own window that finds your keys by itself: see
-[the Mac app](docs/mac-app.md). The rest of this section is for the command-line version.
+**On a Mac or a Windows PC** there is an app with its own window that finds your keys by itself:
+see [the Mac app](docs/mac-app.md) and [the Windows app](docs/windows-app.md). The rest of this
+section is for the command-line version.
 
 You need Python 3.11 or newer. The version on PyPI is older and does not have what is described
 here, so install from a copy of this repository:
@@ -242,7 +243,7 @@ On Windows use `.venv\Scripts\python.exe -m ruff`, `-m pytest` and so on.
 
 Ordinary tests reach no real service. The [live tests](docs/live-testing.md) do, and are opt-in.
 
-More: [Mac app](docs/mac-app.md), [architecture](docs/architecture.md), [dashboard](docs/frontend-experience.md),
+More: [Mac app](docs/mac-app.md), [Windows app](docs/windows-app.md), [architecture](docs/architecture.md), [dashboard](docs/frontend-experience.md),
 [user stories](docs/user-stories.md), [testing guide](docs/final-testing-guide.md),
 [roadmap](ROADMAP.md), [contributing](CONTRIBUTING.md), [agent guide](AGENTS.md).
 Licensed under MIT.

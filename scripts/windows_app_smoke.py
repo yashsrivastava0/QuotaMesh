@@ -23,6 +23,7 @@ import httpx
 
 ORIGIN = "http://127.0.0.1:8787"
 RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
+THEME = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
 PASSPHRASE = "correct horse battery"
 DIALOG = "#32770"
 WM_CLOSE = 0x10
@@ -255,11 +256,9 @@ def main():
             listed = subprocess.run(
                 [str(installed / "quotamesh-cli.exe"), "list"],
                 capture_output=True,
-                text=True,
-                encoding="utf-8",
-                env=environment | {"PYTHONUTF8": "1"},
+                env=environment,
                 check=True,
-            ).stdout
+            ).stdout.decode("mbcs", "replace")
             assert "shop" in listed and value not in listed, listed
             passed("quotamesh-cli answers commands in a terminal")
 
@@ -301,6 +300,8 @@ def main():
             passed(f"quit stops everything, in {quit_app():.1f} s")
 
             subprocess.run(["cmdkey", "/delete:QuotaMesh"], check=True, capture_output=True)
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, THEME) as theme:
+                winreg.SetValueEx(theme, "AppsUseLightTheme", 0, winreg.REG_DWORD, 0)
             launch()
             dialog("question about the locked keys")
             time.sleep(1)
@@ -322,7 +323,7 @@ def main():
             client.post(f"/api/desktop/keys/{state()['keys'][0]['id']}/copy").raise_for_status()
             assert powershell("Get-Clipboard") == value
             time.sleep(2)
-            shot("settings")
+            shot("dark")
             passed(
                 "with its master key lost, the app offers the recovery file and gets the key back"
             )
