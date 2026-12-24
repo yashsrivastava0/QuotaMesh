@@ -348,17 +348,18 @@
       if (retire && !plan.changes.length) await QM.act(null, () => QM.api(`/api/keys/${key.id}`, {replaced: true}, 'PATCH'));
       const names = [...new Set(key.places.map(place => place.name))];
       const projects = QM.state.projects.filter(project => key.places.some(place => place.project_id === project.id));
+      const step = (...parts) => h('span', null, parts);
       const steps = QM.solid([
-        plan.changes.length > 0 && 'Restart the app, so it reads its settings again.',
-        plan.kept.map(row => [h('strong', null, row.file), `: change ${row.name} by hand.`]),
-        [...new Set(key.elsewhere.map(place => `${place.project} on ${place.device}`))].map(place => [h('strong', null, place), ' still has the old key. Open QuotaMesh there and choose “Change this key”.']),
-        projects.flatMap(project => (project.checkup?.deployed || []).filter(place => !place.names.length || place.names.some(name => names.includes(name))).map(place => [
+        plan.changes.length > 0 && step('Restart the app, so it reads its settings again.'),
+        plan.kept.map(row => step(h('strong', null, row.file), `: change ${row.name} by hand.`)),
+        [...new Set(key.elsewhere.map(place => `${place.project} on ${place.device}`))].map(place => step(h('strong', null, place), ' still has the old key. Open QuotaMesh there and choose “Change this key”.')),
+        projects.flatMap(project => (project.checkup?.deployed || []).filter(place => !place.names.length || place.names.some(name => names.includes(name))).map(place => step(
           h('strong', null, `${project.name} on ${place.on}`), `: enter the new ${list(place.names.length ? place.names.filter(name => names.includes(name)) : names)} there${place.on === 'GitHub Actions' ? '' : ', then deploy again'}. `,
-          place.on === 'GitHub Actions' && project.remote?.startsWith('github.com/') && QM.external('Open its secrets', `https://${project.remote}/settings/secrets/actions`)])),
-        retire && !login && [`Then delete the old key at ${key.service_name}. `, key.manage_url && QM.external('Open', key.manage_url), key.checkable && ' QuotaMesh keeps testing it and tells you when it is off.'],
+          place.on === 'GitHub Actions' && project.remote?.startsWith('github.com/') && QM.external('Open its secrets', `https://${project.remote}/settings/secrets/actions`)))),
+        retire && !login && step(`Then delete the old key at ${key.service_name}. `, key.manage_url && QM.external('Open', key.manage_url), key.checkable && ' QuotaMesh keeps testing it and tells you when it is off.'),
       ]);
       area.replaceChildren(h('p', {class: 'notice good'}, plan.changes.length ? `Changed ${QM.count(plan.changes.length, 'file')}.` : 'Saved.'),
-        ...QM.solid([steps.length > 0 && [h('h3', null, 'What is left'), h('ul', {class: 'todo'}, steps.map(step => h('li', null, h('label', {class: 'option'}, h('input', {type: 'checkbox'}), h('span', null, step)))))]]),
+        ...QM.solid([steps.length > 0 && [h('h3', null, 'What is left'), h('ul', {class: 'todo'}, steps.map(row => h('li', null, h('label', {class: 'option'}, h('input', {type: 'checkbox'}), row))))]]),
         h('div', {class: 'actions end'}, button('Done', () => dialog.close(), 'primary')));
       area.querySelector('.actions .primary').focus();
     };

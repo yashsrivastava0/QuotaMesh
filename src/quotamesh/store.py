@@ -38,6 +38,15 @@ def utc_now() -> str:
     return datetime.now(UTC).isoformat()
 
 
+def later(*moments: str | None) -> str:
+    """Now, or just after these moments when the clock of another device was ahead.
+
+    The latest change wins on every device, so a change has to be later than what it changes.
+    """
+    after = [datetime.fromisoformat(m) + timedelta(microseconds=1) for m in moments if m]
+    return max([utc_now(), *(moment.isoformat() for moment in after)])
+
+
 def identity(
     kind: str, service: str, username: str | None, value: str, site: str | None = None
 ) -> str:
@@ -553,8 +562,12 @@ class Store:
             ("credentials", "credit_ends_at TEXT"),
             ("credentials", "paid_at TEXT"),  # the person has just paid, so look again soon
             ("credentials", "sign_in TEXT"),  # with Google, GitHub, an email address
+            ("credentials", "arrived_at TEXT"),  # when another device's value came to this one
             ("project_profiles", "checkup TEXT"),  # see care.py; names only
             ("folders", "unread TEXT"),  # files the last scan could not read: [{file, why}]
+            # Which of the other device's projects it is, as two may have the same name.
+            ("remote_places", "origin TEXT"),
+            ("env_files", "origin TEXT"),
         ):
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
         # Notices the person does not want to see again.
@@ -901,10 +914,11 @@ class Store:
                 )
             ]
 
-    def delete_credential(self, identifier):
+    def delete_credential(self, identifier, at: str | None = None):
         with self.connection() as conn:
             row = conn.execute(
-                "SELECT 1 FROM credentials WHERE id=? AND deleted_at IS NULL", (identifier,)
+                "SELECT created_at,edited_at FROM credentials WHERE id=? AND deleted_at IS NULL",
+                (identifier,),
             ).fetchone()
             if not row:
                 raise LookupError("Credential not found")
@@ -912,7 +926,7 @@ class Store:
             conn.execute("DELETE FROM profile_targets WHERE credential_id=?", (identifier,))
             conn.execute(
                 "UPDATE credentials SET deleted_at=?,enabled=0,status='DISABLED' WHERE id=?",
-                (utc_now(), identifier),
+                (later(row["created_at"], row["edited_at"], at), identifier),
             )
             conn.execute("DELETE FROM secrets WHERE credential_id=?", (identifier,))
 

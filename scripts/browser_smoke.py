@@ -633,7 +633,8 @@ def care_journey(browser, app, port, shots):
         walk.shot("24-change", full=False)
         walk.button("Change", walk.dialog, exact=False).click()
         expect(walk.dialog.get_by_text("What is left")).to_be_visible()
-        expect(walk.dialog).to_contain_text("online-shop on Vercel")
+        deploy = "online-shop on Vercel: enter the new RESEND_API_KEY there, then deploy again."
+        expect(walk.dialog.locator(".todo li", has_text=deploy)).to_have_count(1)
         walk.shot("25-left", full=False)
         for file in ("client-site/server/.env", "online-shop/backend/.env"):
             assert values(folder / file)["RESEND_API_KEY"] == fresh

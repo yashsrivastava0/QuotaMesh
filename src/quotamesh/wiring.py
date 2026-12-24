@@ -7,18 +7,20 @@ that was shown, so a file that changed in between is never edited blindly.
 from __future__ import annotations
 
 import json
+import os
 import re
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
+from contextlib import suppress
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from quotamesh import envwrite
+from quotamesh import envwrite, formats
 from quotamesh.envfile import Assignment, EnvFileError, assignments
 from quotamesh.envwrite import Edit
 from quotamesh.library import Library, LibraryError
-from quotamesh.recognize import service_for_url, words
+from quotamesh.recognize import TOKEN_PREFIX, service_for_url, username_for, words
 from quotamesh.scan import file_kind
 from quotamesh.services import Service, service
 from quotamesh.store import utc_now
@@ -94,9 +96,17 @@ def _prefix(line: str) -> str:
 
 def _show(line: int, old: str | None, new: str, secrets: Iterable[tuple[str, str]]) -> dict:
     def clean(text: str) -> str:
+        """The line with short secrets. A comment behind the value may hold others."""
         text = text.lstrip(envwrite.BOM).rstrip("\r\n")
-        for value, hint in secrets:
-            text = text.replace(value, hint)
+        name, sign, rest = text.partition("=")
+        value = envwrite.pair(text)[1]
+        value = next((secret for secret, _ in secrets if secret in rest), value)
+        before, value, after = rest.partition(value) if value else ("", "", rest)
+        comment = re.search(r"\s*(?:#|;|//)\s*\S.*", after)
+        after = after[: comment.start()] + "  # …" if comment else after
+        text = name + sign + before + value + after
+        for secret, hint in secrets:
+            text = text.replace(secret, hint)
         return text
 
     return {"line": line, "old": None if old is None else clean(old), "new": clean(new)}
@@ -245,8 +255,8 @@ def _plan_address(change, known, active, lines, key_item, here, key_name) -> str
 
 def needs_recovery(library: Library, keys: Iterable[int]) -> bool:
     """True while a key would exist only in the vault, without a recovery file that has it."""
-    saved = library.store.setting("recovery_saved_at")
-    return not saved or any(library.key(key)["created_at"] > saved for key in keys)
+    saved, rows = library.store.setting("recovery_saved_at"), map(library.key, keys)
+    return not saved or any(max(r["created_at"], r["arrived_at"] or "") > saved for r in rows)
 
 
 def _write(changes: list[Change]) -> None:
@@ -314,37 +324,111 @@ def connect(library: Library, identifier: int, site: str, version: str) -> dict[
     return {"files": len({change.file for change in plan.changes})}
 
 
-def disconnect(library: Library, identifier: int) -> dict[str, Any]:
-    """Give every file its own lines back, newest change first."""
-    library.project(identifier)
-    context, missed, restored = f"connection:{identifier}", [], set()
+@dataclass
+class Undone:
+    """What Undo did for one file, and for copies of it under another name."""
+
+    written: list[Path] = field(default_factory=list)
+    done: list[int] = field(default_factory=list)  # rows of ``connections``
+    left: list[tuple[Edit, int | None]] = field(default_factory=list)  # and the line it is on
+    why: str = ""
+    missed: bool = False  # a line was changed by hand
+
+
+def _undo(path: Path, rows: dict[int, list[Edit]], connected: Collection[str]) -> Undone:
+    """Take the edits of one file back. A key and its address go together or stay together."""
+    result, texts = Undone(), {}
+    try:
+        texts[path] = envwrite.read(path)
+    except EnvFileError as exc:
+        result.why = str(exc) if os.path.lexists(path) else f"{path.name} is not there any more."
+    with suppress(OSError):
+        for other in sorted(path.parent.iterdir()):  # .env may be called .env.local now
+            if file_kind(other.name, other.parent.name) == "env" and str(other) not in connected:
+                with suppress(EnvFileError):
+                    texts[other] = envwrite.read(other)
+    before, names = dict(texts), set().union(*map(envwrite.names, rows.values()))
+    for number, edits in rows.items():
+        others = names - envwrite.names(edits)
+        after, rest = dict(texts), edits
+        for place, lines in texts.items():
+            after[place], rest = envwrite.undo(lines, rest, others)
+        stuck = [e for e in rest if any(envwrite.holds(t, e, others) for t in after.values())]
+        lost = path not in texts and any(TOKEN_PREFIX in edit.new for edit in rest)
+        if stuck or lost:
+            result.left += [(edit, _line_of(texts.get(path, []), edit)) for edit in stuck or rest]
+            result.why = result.why or "It is not clear which line is which."
+            continue
+        texts = after
+        result.done.append(number)
+        result.missed = result.missed or bool(rest)
+    try:
+        for place in [place for place in texts if texts[place] != before[place]]:
+            envwrite.write(place, texts[place])
+            result.written.append(place)
+    except EnvFileError as exc:
+        for place in result.written:
+            envwrite.write(place, before[place])
+        left = [
+            (edit, _line_of(before.get(path, []), edit)) for row in rows.values() for edit in row
+        ]
+        return Undone(left=left, why=str(exc))
+    return result
+
+
+def _line_of(lines: list[str], edit: Edit) -> int | None:
+    wanted = envwrite.pair(edit.new)
+    return next((n for n, line in enumerate(lines, 1) if envwrite.pair(line) == wanted), None)
+
+
+def disconnect(library: Library, identifier: int, *, leave: bool = False) -> dict[str, Any]:
+    """Give every file its own lines back, newest change first.
+
+    What cannot be given back stays saved, and the project stays connected, so Undo works again
+    later. ``left`` names those lines and their keys. With ``leave`` it is given up.
+    """
+    project = library.project(identifier)
+    missed, restored, left = set(), set(), []
     with library.scan_lock:
-        with library.store.connection() as conn:
-            rows = conn.execute(
-                "SELECT * FROM connections WHERE project_id=? ORDER BY id DESC", (identifier,)
-            ).fetchall()
-        for row in rows:
-            path = Path(row["file"])
-            edits = [Edit(**e) for e in json.loads(library.store.vault.open(row["edits"], context))]
-            if path.is_file():
-                try:
-                    lines, absent = envwrite.undo(envwrite.read(path), edits)
-                    envwrite.write(path, lines)
-                except EnvFileError as exc:
-                    raise LibraryError(str(exc)) from None
-                restored.add(row["file"])
-                if absent:
-                    missed.append(path.name)
-            else:
-                missed.append(path.name)
+        connected = library.connected_edits(identifier)
+        for file, rows in connected.items():
+            path = Path(file)
+            result = _undo(path, rows, connected)
+            restored.update(map(str, result.written))
+            if result.missed:
+                missed.add(path.name)
+            if result.left:
+                left.append(
+                    {
+                        "file": library.short_name(file, project["path"]),
+                        "why": result.why,
+                        "lines": [_by_hand(library, edit, line) for edit, line in result.left],
+                    }
+                )
             with library.store.connection() as conn:
-                conn.execute("DELETE FROM connections WHERE id=?", (row["id"],))
-        with library.store.connection() as conn:
-            conn.execute("UPDATE project_profiles SET connected_at=NULL WHERE id=?", (identifier,))
-        library.event("disconnected", project_id=identifier)
+                gone = rows if leave else result.done
+                conn.executemany("DELETE FROM connections WHERE id=?", [(row,) for row in gone])
+        if leave or not left:
+            with library.store.connection() as conn:
+                conn.execute(
+                    "UPDATE project_profiles SET connected_at=NULL WHERE id=?", (identifier,)
+                )
+            library.event("disconnected", project_id=identifier)
         for file in restored:
             library.scan_file(file)
-    return {"files": len(restored), "missed": sorted(set(missed))}
+    return {"files": len(restored), "missed": sorted(missed), "left": left}
+
+
+def _by_hand(library: Library, edit: Edit, line: int | None) -> dict[str, Any]:
+    """A line somebody has to change: its variable, and the saved key that belongs there."""
+    key = library.key_for_value(envwrite.pair(edit.old)[1]) if edit.old else None
+    return {
+        "name": envwrite.pair(edit.new)[0],
+        "line": line,
+        "remove": edit.old is None,
+        "key": key and key["id"],
+        "label": key and key["label"],
+    }
 
 
 # --- Replace -------------------------------------------------------------------------------
@@ -358,10 +442,8 @@ def plan_replace(library: Library, old_id: int, new_id: int) -> Plan:
     if old_key["owner"] != new_key["owner"]:
         raise LibraryError("Both keys need the same owner.")
     old_value, new_value = library.reveal(old_id), library.reveal(new_id)
-    pairs = [(old_value, new_value, old_key["hint"], new_key["hint"])]
-    if old_key["username"] and new_key["username"] and old_key["username"] != new_key["username"]:
-        pairs.append((old_key["username"], new_key["username"]) * 2)
-    elif bool(old_key["username"]) != bool(new_key["username"]):
+    before, after = old_key["username"], new_key["username"]
+    if bool(before) != bool(after):
         raise LibraryError("One of these keys is missing its user name or ID. Add it first.")
     hints = [(old_value, old_key["hint"]), (new_value, new_key["hint"])]
     for file in library.key_files(old_id):
@@ -373,7 +455,8 @@ def plan_replace(library: Library, old_id: int, new_id: int) -> Plan:
             continue
         row = {"file": file, "name": found[0].name, "label": old_key["label"]}
         row["reason"] = "This file has to be changed by hand."
-        if file_kind(path.name, path.parent.name) not in LINE_BY_LINE or "\n" in old_value:
+        kind = file_kind(path.name, path.parent.name)
+        if kind not in LINE_BY_LINE or library.is_tool(file) or "\n" in old_value:
             plan.kept.append(row)
             continue
         try:
@@ -381,23 +464,55 @@ def plan_replace(library: Library, old_id: int, new_id: int) -> Plan:
         except EnvFileError as exc:
             plan.kept.append(row | {"reason": str(exc)})
             continue
-        for number, line in enumerate(lines, start=1):
-            if line.lstrip(envwrite.BOM).lstrip().startswith("#"):
-                continue
-            name, separator, rest = line.partition("=")
-            for before, after, *_ in pairs:
-                # The whole value, not a longer one that happens to contain it.
-                if re.search(rf"(?<![\w-]){re.escape(before)}(?![\w-])", rest):
-                    rest = rest.replace(before, after, 1)
-            new = name + separator + rest
-            if new != line:
-                change.edits.append(Edit(number, line, new))
-                change.shown.append(_show(number, line, new, hints))
-        if change.edits:
-            plan.changes.append(change)
-        else:
+        names, users, others = {f.name for f in found}, [], []
+        for name, value, number in _rows(kind, lines):
+            if value == old_value and any(n == name or n.endswith("_" + name) for n in names):
+                users.append((number, name, old_value, new_value))
+            elif before and before != after and value == before:
+                # ADMIN_USER belongs to ADMIN_PASSWORD, while APP_ROLE=admin is something else.
+                own = any(username_for(f.name, f.match, {name: value}) for f in found)
+                (users if own else others).append((number, name, before, after))
+        for number, name, was, will in users:
+            line = lines[number - 1]
+            new = _with_value(kind, line, name, was, will)
+            if new is None:
+                change.edits.clear()  # half a pair would lock the project out
+                break
+            change.edits.append(Edit(number, line, new))
+            change.shown.append(_show(number, line, new, hints))
+        if not change.edits:
             plan.kept.append(row)
+            continue
+        plan.changes.append(change)
+        if before != after and not any(was == before for _, _, was, _ in users):
+            reason = f"It says {before} as well. Change it by hand if it belongs to this key."
+            plan.kept += [row | {"name": name, "reason": reason} for _, name, *_ in others]
     return plan
+
+
+def _rows(kind: str, lines: list[str]) -> list[tuple[str, str, int]]:
+    """(variable, value, line) of every setting that counts."""
+    text = "".join(lines).lstrip(envwrite.BOM)
+    if kind == "env":
+        return [(name, item.value.reveal(), item.line) for name, item in _active(lines).items()]
+    return [(name, value, line) for name, value, line, _ in formats.lines(text)]
+
+
+def _with_value(kind: str, line: str, name: str, before: str, after: str) -> str | None:
+    """The line with another value, in quotes when it needs them. None when that is unclear."""
+    start, separator, rest = line.partition("=")
+    if before not in rest:
+        return None
+    plain = rest.replace(before, after, 1)
+    quoted = rest.replace(before, f"'{after}'", 1)
+    bare = rest.lstrip()[:1] not in {'"', "'", "`"}
+    if kind == "env" and bare and re.search(r"[\s#'\"\\$`]", after):
+        plain = quoted
+    for new in (plain, quoted):
+        found = _rows(kind, [start + separator + new])
+        if [value for _, value, _ in found] == [after]:
+            return start + separator + new
+    return None
 
 
 def replace(

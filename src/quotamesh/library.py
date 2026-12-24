@@ -55,7 +55,7 @@ from quotamesh.scan import (
     website,
 )
 from quotamesh.services import CATEGORIES, notice_for, notices, service, services
-from quotamesh.store import Store, identity, utc_now
+from quotamesh.store import Store, identity, later, utc_now
 from quotamesh.vault import mask
 
 LOG = logging.getLogger("quotamesh")
@@ -489,6 +489,11 @@ class Library:
         how = tools.kinds(Path.home()).get(os.path.normcase(file))
         return tools.read(file, how) if how else read_file(file)
 
+    @staticmethod
+    def is_tool(file: str) -> bool:
+        """The settings of a command-line tool, which are read but never written."""
+        return os.path.normcase(file) in tools.kinds(Path.home()) or tools.is_variables(file)
+
     # --- The tools' own settings on this computer --------------------------------------------
 
     def scan_tools(self, home: Path | None = None) -> dict[str, int]:
@@ -589,7 +594,9 @@ class Library:
             inside = self.short_name(str(file), str(root))
             tracked = int(inside in repository.tracked)
             for found in (*scan.found, *scan.ids):
-                identifier, new = self._save_found(conn, found, project["owner"], source="scan")
+                identifier, new = self._save_found(
+                    conn, found, project["owner"], source="scan", file=str(file)
+                )
                 if identifier is None:
                     continue
                 keep.add((identifier, found.name))
@@ -640,8 +647,18 @@ class Library:
             (digest,),
         ).fetchone()
 
-    def _same_entry(self, conn, found: Found, digest: str, plain: str):
+    def _same_entry(self, conn, found: Found, digest: str, plain: str, file: str | None):
         """The saved entry this is, also when a login's user name was not known in one place."""
+        # What the person corrected about an entry stays with its place in the file.
+        if file and (
+            row := conn.execute(
+                "SELECT c.* FROM sightings s JOIN credentials c ON c.id=s.credential_id "
+                "WHERE s.file=? AND s.name=? AND c.fingerprint=? AND c.edited_at IS NOT NULL "
+                "AND c.deleted_at IS NULL ORDER BY s.gone_at IS NOT NULL,s.id LIMIT 1",
+                (file, found.name, plain[:12]),
+            ).fetchone()
+        ):
+            return row
         if (row := self._saved(conn, digest)) or found.match.kind != "password":
             return row
         if found.username:
@@ -658,18 +675,18 @@ class Library:
         return logins[0] if len(logins) == 1 else None
 
     def _save_found(
-        self, conn, found: Found, owner: str | None, *, source: str
+        self, conn, found: Found, owner: str | None, *, source: str, file: str | None = None
     ) -> tuple[int | None, bool]:
         value, match, vault = found.value.reveal(), found.match, self.store.vault
         same = identity(match.kind, match.service, found.username, value, found.site)
         digest = vault.digest(same)
         plain = vault.digest(value)
-        row = self._same_entry(conn, found, digest, plain)
+        row, removed = self._same_entry(conn, found, digest, plain, file), None
         if row and row["deleted_at"]:
             if source == "scan":
                 return None, False  # The user removed this key; do not bring it back.
             conn.execute("UPDATE credentials SET digest='' WHERE id=?", (row["id"],))
-            row = None
+            row, removed = None, row["deleted_at"]
         if row:
             learned = {"owner": owner, "username": found.username, "email": found.email}
             learned = {k: v for k, v in learned.items() if v and not row[k]}
@@ -717,7 +734,7 @@ class Library:
             "expires_source": ends and "value",
             "testable": int(testable),
             "source": source,
-            "created_at": now,
+            "created_at": later(removed),
             "updated_at": now,
             "next_check_at": now if known.check and testable else None,
         }
@@ -777,14 +794,10 @@ class Library:
         lines = text.splitlines(keepends=True)
         if project["connected_at"]:
             # The real lines, so the copy also works where QuotaMesh does not run.
-            for row in conn.execute(
-                "SELECT edits FROM connections WHERE project_id=? AND file=? ORDER BY id DESC",
-                (project["id"], str(file)),
-            ):
-                edits = json.loads(
-                    self.store.vault.open(row["edits"], f"connection:{project['id']}")
-                )
-                lines, _ = envwrite.undo(lines, [envwrite.Edit(**edit) for edit in edits])
+            edits = self.connected_edits(project["id"]).get(str(file), {}).values()
+            names = set().union(*map(envwrite.names, edits))
+            for row in edits:
+                lines, _ = envwrite.undo(lines, row, names - envwrite.names(row))
         text = "".join(lines)
         if TOKEN_PREFIX in text:
             return
@@ -837,9 +850,11 @@ class Library:
             return [
                 dict(row)
                 for row in conn.execute(
+                    # A project here may have had another name at the time.
                     "SELECT id,saved_at,current FROM env_files WHERE file=? AND project_id IS ? "
-                    "AND device_id IS ? AND project=? ORDER BY id DESC",
-                    (file["file"], file["project_id"], file["device_id"], file["project"]),
+                    "AND device_id IS ? AND origin IS ? AND (project=? OR project_id IS NOT NULL) "
+                    "ORDER BY id DESC",
+                    [file[n] for n in ("file", "project_id", "device_id", "origin", "project")],
                 )
             ]
 
@@ -861,7 +876,11 @@ class Library:
         return target
 
     def _local_project(self, file: dict[str, Any]) -> dict[str, Any] | None:
-        """The same project on this computer: by its Git address, or else by its name."""
+        """The same project on this computer: by its Git address, or else by its name.
+
+        Many folders are called ``web``, so a name counts only together with a key or a file that
+        both have, and only when one project fits.
+        """
         with self.store.connection() as conn:
             rows = [
                 dict(row)
@@ -873,9 +892,29 @@ class Library:
             return next((r for r in rows if r["id"] == file["project_id"]), None)
         if file["remote"]:
             same = [r for r in rows if r["remote"] == file["remote"]]
-        else:
-            same = [r for r in rows if r["name"].lower() == file["project"].lower()]
-        return next((r for r in same if os.path.isdir(r["path"])), None)
+            return next((r for r in same if os.path.isdir(r["path"])), None)
+        same = [r for r in rows if r["name"].lower() == file["project"].lower()]
+        same = [r for r in same if os.path.isdir(r["path"]) and self._shares(r["id"], file)]
+        return same[0] if len(same) == 1 else None
+
+    def _shares(self, project: int, file: dict[str, Any]) -> bool:
+        """Whether a project here and one on another device have a key or a file in common."""
+        there = [file[name] for name in ("device_id", "project", "remote", "origin")]
+        same = "x.device_id=? AND x.project=? AND x.remote IS ? AND x.origin IS ?"
+        with self.store.connection() as conn:
+            return any(
+                conn.execute(query + same, [project, *there]).fetchone()
+                for query in (
+                    (
+                        "SELECT 1 FROM sightings s JOIN remote_places x "
+                        "ON x.credential_id=s.credential_id WHERE s.project_id=? AND "
+                    ),
+                    (
+                        "SELECT 1 FROM env_files e JOIN env_files x ON x.digest=e.digest "
+                        "WHERE e.project_id=? AND "
+                    ),
+                )
+            )
 
     def put_back(self, identifier: int, folder: str | None = None) -> tuple[str, bool]:
         """Create a kept file where it is missing. An existing file is never touched.
@@ -901,6 +940,17 @@ class Library:
         self.record_file(target, root, read_file(target), quiet=True)
         return str(target), ended
 
+    def connected_edits(self, project: int) -> dict[str, dict[int, list[envwrite.Edit]]]:
+        """What Connect changed in every file, newest first: file -> {row: edits}."""
+        found: dict[str, dict[int, list[envwrite.Edit]]] = defaultdict(dict)
+        with self.store.connection() as conn:
+            for row in conn.execute(
+                "SELECT * FROM connections WHERE project_id=? ORDER BY id DESC", (project,)
+            ):
+                edits = json.loads(self.store.vault.open(row["edits"], f"connection:{project}"))
+                found[row["file"]][row["id"]] = [envwrite.Edit(**edit) for edit in edits]
+        return found
+
     def _connection_ended(self, file: str) -> bool:
         with self.store.connection() as conn:
             row = conn.execute(
@@ -925,14 +975,7 @@ class Library:
             if row["deleted_at"]:
                 conn.execute("UPDATE project_profiles SET deleted_at=NULL WHERE id=?", (row["id"],))
             return dict(row)
-        base = re.sub(r"[^a-z0-9]+", "-", root.name.lower()).strip("-")[:50] or "project"
-        slug, number = base, 1
-        while (
-            slug == "default"
-            or conn.execute("SELECT 1 FROM project_profiles WHERE slug=?", (slug,)).fetchone()
-        ):
-            number += 1
-            slug = f"{base}-{number}"
+        slug = self.free_slug(conn, root.name)
         # Id 1 belongs to the original "default" profile of earlier versions.
         conn.execute(
             "INSERT OR IGNORE INTO project_profiles(id,name,slug,max_attempts) "
@@ -943,6 +986,18 @@ class Library:
             (COMPUTER if root == Path.home() else (clean(root.name) or path)[:100], slug, path),
         )
         return dict(conn.execute("SELECT * FROM project_profiles WHERE path=?", (path,)).fetchone())
+
+    @staticmethod
+    def free_slug(conn, name: str) -> str:
+        base = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:50] or "project"
+        slug, number = base, 1
+        while (
+            slug == "default"
+            or conn.execute("SELECT 1 FROM project_profiles WHERE slug=?", (slug,)).fetchone()
+        ):
+            number += 1
+            slug = f"{base}-{number}"
+        return slug
 
     def project(self, identifier: int) -> dict[str, Any]:
         with self.store.connection() as conn:
@@ -1251,7 +1306,8 @@ class Library:
             values |= self._new_value(key, changes["value"])
         if not values:
             return
-        values["updated_at"] = values["edited_at"] = utc_now()
+        values["updated_at"] = utc_now()
+        values["edited_at"] = later(key["edited_at"], key["created_at"])
         with self.store.connection() as conn:
             self.store._begin_immediate(conn)
             conn.execute(
@@ -1297,6 +1353,7 @@ class Library:
         return {
             "digest": digest,
             "fingerprint": plain[:12],
+            "arrived_at": utc_now(),
             "hint": mask(value, key["kind"]),
             "status": "ACTIVE",
             "status_reason": None,
@@ -1359,8 +1416,11 @@ class Library:
                     lines.append(f"{variable}={text}")
         return "\n".join(lines) + "\n"
 
-    def remove_key(self, identifier: int) -> None:
-        """Forget a key. Its fingerprint stays, so the next scan does not bring it back."""
+    def remove_key(self, identifier: int, at: str | None = None) -> None:
+        """Forget a key. Its fingerprint stays, so the next scan does not bring it back.
+
+        ``at`` is when another device forgot it.
+        """
         self.key(identifier)
         with self.store.connection() as conn:
             if conn.execute(
@@ -1371,7 +1431,7 @@ class Library:
                 raise LibraryError(
                     "A connected project started from this key. Undo Connect there first."
                 )
-        self.store.delete_credential(identifier)
+        self.store.delete_credential(identifier, at)
         with self.store.connection() as conn:
             conn.execute("DELETE FROM sightings WHERE credential_id=?", (identifier,))
             conn.execute("DELETE FROM remote_places WHERE credential_id=?", (identifier,))
@@ -2062,7 +2122,7 @@ class Library:
                 )
             }
         for row in rows:
-            place = (row["device_id"], row["project"], row["remote"])
+            place = (row["device_id"], row["project"], row["remote"], row["origin"])
             if place not in found:
                 local = self._local_project(row)
                 found[place] = {

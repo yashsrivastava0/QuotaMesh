@@ -10,6 +10,7 @@ import json
 import sqlite3
 from collections import defaultdict
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any
 
 from quotamesh.envfile import MAX_BYTES, MAX_VALUE, Secret
@@ -94,7 +95,8 @@ def collect_device(library: Library) -> dict[str, Any]:
     with store.connection() as conn:
         places = defaultdict(list)
         for row in conn.execute(
-            "SELECT c.uid,s.file,s.line,s.name,s.commented,p.name AS project,p.path,p.remote "
+            "SELECT c.uid,s.file,s.line,s.name,s.commented,s.project_id,p.name AS project,p.path,"
+            "p.remote "
             "FROM sightings s JOIN project_profiles p ON p.id=s.project_id "
             "JOIN credentials c ON c.id=s.credential_id "
             "WHERE s.gone_at IS NULL AND c.deleted_at IS NULL ORDER BY s.file,s.line,s.name"
@@ -103,6 +105,7 @@ def collect_device(library: Library) -> dict[str, Any]:
                 {
                     "project": row["project"],
                     "remote": row["remote"],
+                    "origin": str(row["project_id"]),
                     "file": library.short_name(row["file"], row["path"]),
                     "line": row["line"],
                     "name": row["name"],
@@ -139,6 +142,7 @@ def collect_files(library: Library) -> list[dict[str, Any]]:
         {
             "project": row["name"],
             "remote": row["address"],
+            "origin": str(row["project_id"]),
             "file": row["file"],
             "saved_at": row["saved_at"],
             "content": library.store.vault.open(row["content"], f"envfile:{row['digest']}"),
@@ -148,6 +152,15 @@ def collect_files(library: Library) -> list[dict[str, Any]]:
 
 
 # --- Joining one ---------------------------------------------------------------------------------
+
+
+def _moment(value: Any) -> str | None:
+    """When something happened, written the way it is written here, so that it can be compared."""
+    try:
+        found = datetime.fromisoformat(value) if isinstance(value, str) else None
+        return found.astimezone(UTC).isoformat() if found and found.tzinfo else None
+    except (ValueError, OverflowError):
+        return None
 
 
 def _text(value: Any, limit: int = 200) -> str | None:
@@ -164,6 +177,7 @@ def _plain(key: dict[str, Any]) -> dict[str, Any] | None:
     if not isinstance(value, str) or not value or len(value) > MAX_VALUE or not kind:
         return None
     row = {name: _text(key.get(name), 500) for name in FIELDS}
+    row |= {name: _moment(key.get(name)) for name in ("created_at", "edited_at")}
     row["provider_id"] = row["provider_id"] or "unknown"
     row["label"] = _text(key.get("label"), 100) or service(row["provider_id"]).name
     row["owner"] = _text(key.get("owner"), 40)
@@ -258,8 +272,9 @@ def _join_key(library: Library, conn: sqlite3.Connection, key: dict, source: str
             values |= {"provider_id": known.id, "kind": key["kind"]}
             values |= {"testable": int(key["testable"])}
             values |= {"next_check_at": utc_now() if checked else None}
-    if new and key["created_at"]:
-        values["created_at"] = key["created_at"]
+    if new:
+        values["arrived_at"] = utc_now()
+        values["created_at"] = key["created_at"] or row["created_at"]
     if new and source == "recovery" and key["base_url"]:
         # Addresses are taken only from the person's own backup, never from a share.
         values["base_url"] = key["base_url"]
@@ -303,7 +318,7 @@ def _remove(library: Library, conn: sqlite3.Connection, removed: Any) -> int:
     """Forget keys that another device forgot, unless a project here still holds them."""
     count = 0
     for entry in _rows(removed):
-        uid, at = _text(entry.get("uid")), _text(entry.get("at"))
+        uid, at = _text(entry.get("uid")), _moment(entry.get("at"))
         if not uid or not at:
             continue
         row = conn.execute(
@@ -313,7 +328,7 @@ def _remove(library: Library, conn: sqlite3.Connection, removed: Any) -> int:
             (uid, at),
         ).fetchone()
         if row:
-            library.remove_key(row["id"])
+            library.remove_key(row["id"], at)
             count += 1
     return count
 
@@ -321,35 +336,32 @@ def _remove(library: Library, conn: sqlite3.Connection, removed: Any) -> int:
 def join_files(library: Library, conn, device: str, files: Any) -> int:
     """The .env files of another device, sealed again with this computer's own key."""
     vault, keep, changed = library.store.vault, set(), 0
-    known = {
-        (row["project"], row["remote"], row["file"]): row
-        for row in conn.execute("SELECT * FROM env_files WHERE device_id=?", (device,))
-    }
+    known = conn.execute("SELECT * FROM env_files WHERE device_id=?", (device,)).fetchall()
+    parts = ("project", "remote", "origin", "file", "digest")
+    here = {tuple(row[part] for part in parts): row["id"] for row in known}
     for entry in _rows(files):
         content, project = entry.get("content"), _text(entry.get("project"))
         file, remote = _text(entry.get("file"), 400), _text(entry.get("remote"), 300)
         if not isinstance(content, str) or not project or not file or len(content) > MAX_BYTES:
             continue
-        digest, place = vault.digest(content), (project, remote, file)
-        old = known.get(place)
-        if old and old["digest"] == digest:
-            keep.add(old["id"])
+        digest = vault.digest(content)
+        place = (project, remote, _text(entry.get("origin"), 20), file, digest)
+        if place in here:
+            keep.add(here[place])
             continue
-        keep.add(
-            conn.execute(
-                "INSERT INTO env_files(device_id,project,remote,file,content,digest,saved_at) "
-                "VALUES(?,?,?,?,?,?,?)",
-                (
-                    device,
-                    *place,
-                    vault.seal(content, f"envfile:{digest}"),
-                    digest,
-                    _text(entry.get("saved_at")) or utc_now(),
-                ),
-            ).lastrowid
-        )
+        here[place] = conn.execute(
+            "INSERT INTO env_files(device_id,project,remote,origin,file,digest,content,saved_at) "
+            "VALUES(?,?,?,?,?,?,?,?)",
+            (
+                device,
+                *place,
+                vault.seal(content, f"envfile:{digest}"),
+                _text(entry.get("saved_at")) or utc_now(),
+            ),
+        ).lastrowid
+        keep.add(here[place])
         changed += 1
-    for row in known.values():
+    for row in known:
         if row["id"] not in keep:
             conn.execute("DELETE FROM env_files WHERE id=?", (row["id"],))
             changed += 1
@@ -377,7 +389,7 @@ def join_device(library: Library, device: dict[str, str], package: dict[str, Any
             for place in _rows(key.get("places")) if identifier else []:
                 line = place.get("line")
                 conn.execute(
-                    "INSERT INTO remote_places VALUES(?,?,?,?,?,?,?,?)",
+                    "INSERT INTO remote_places VALUES(?,?,?,?,?,?,?,?,?)",
                     (
                         device["id"],
                         identifier,
@@ -387,6 +399,7 @@ def join_device(library: Library, device: dict[str, str], package: dict[str, Any
                         line if isinstance(line, int) else 0,
                         _text(place.get("name")) or "?",
                         int(bool(place.get("commented"))),
+                        _text(place.get("origin"), 20),
                     ),
                 )
                 after += 1

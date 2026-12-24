@@ -136,10 +136,33 @@ ADDED_IN_V7 = {
 
 
 ADDED_IN_V8 = {
-    "credentials": "replaced_at renew_at credit_ends_at paid_at sign_in",
+    "credentials": "replaced_at renew_at credit_ends_at paid_at sign_in arrived_at",
     "project_profiles": "checkup",
     "folders": "unread",
+    "remote_places": "origin",
+    "env_files": "origin",
 }
+
+
+def test_v7_database_keeps_everything_for_the_check_up(tmp_path):
+    """The step from 0.4.0."""
+    write = tmp_path / "code/shop/.env"
+    write.parent.mkdir(parents=True)
+    write.write_text(f"STRIPE_SECRET_KEY={fake('sk' + '_live_', 24)}\n")
+    library = Library(Store(tmp_path / "data"))
+    folder = library.add_folder(str(tmp_path / "code"))["id"]
+    library.scan_folder(folder)
+    with library.store.connection() as conn:
+        for table in ("waved_off", "given"):
+            conn.execute(f"DROP TABLE {table}")
+        for table, columns in ADDED_IN_V8.items():
+            for column in columns.split():
+                conn.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
+        conn.execute("PRAGMA user_version=7")
+    library.store.close()
+    library = Library(Store(tmp_path / "data"))
+    assert library.projects()[0]["files"][0]["versions"] == 1
+    assert library.scan_folder(folder)["keys"] == len(library.all_keys()) == 1
 
 
 def test_v6_database_learns_accounts_tags_and_end_dates(tmp_path):
@@ -164,7 +187,9 @@ def test_v6_database_learns_accounts_tags_and_end_dates(tmp_path):
             conn.execute(f"DROP TABLE {table}")
         for added in (ADDED_IN_V7, ADDED_IN_V8):
             for table, columns in added.items():
-                for column in columns.split():
+                for column in (
+                    columns.split() if table not in {"remote_places", "env_files"} else ()
+                ):
                     conn.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
         conn.execute("PRAGMA user_version=6")
     library.store.close()
