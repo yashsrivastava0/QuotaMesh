@@ -202,6 +202,15 @@ input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); m
 .bar { position: sticky; bottom: 16px; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px; margin-top: 20px; padding: 12px 16px; border: 1px solid var(--control); border-radius: 12px; background: var(--surface); box-shadow: 0 8px 28px rgb(0 0 0 / 18%); }
 .tools { flex: 1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px; }
 h2.section { margin-top: 16px; }
+.fold { padding: 0 0 0 18px; border: 0; background: none; font-weight: inherit; text-align: left; text-indent: -18px; overflow-wrap: anywhere; cursor: pointer; }
+.fold::before { content: "\25B8"; display: inline-block; width: 18px; text-indent: 0; color: var(--muted); }
+.fold[aria-expanded=true]::before { content: "\25BE"; }
+.project h2:has(.fold) ~ .path { padding-left: 18px; }
+/* A closed project opens with a click anywhere on it. */
+.project:has(.fold[aria-expanded=false]) { position: relative; padding-block: 14px; }
+.project:has(.fold[aria-expanded=false]):hover { border-color: var(--control); }
+.fold[aria-expanded=false]::after { content: ""; position: absolute; inset: 0; border-radius: 12px; }
+.summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; min-height: 28px; font-size: .87rem; }
 .kept { margin-top: 12px; }
 .ids { margin-top: 16px; }
 .ids .link { justify-self: start; text-align: left; }
@@ -210,6 +219,7 @@ h2.section { margin-top: 16px; }
 .file h3 { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 28px; margin-bottom: 4px; overflow-wrap: anywhere; font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-weight: 500; }
 
 .linked { margin-top: 12px; padding: 10px 14px; border-radius: 8px; background: var(--accent-soft); }
+.linked + .small { margin-top: 8px; }
 .link { padding: 0; border: 0; background: none; color: var(--accent); font-weight: 550; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .lines { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: .83rem; }
 .lines li { padding: 5px 12px 5px 28px; overflow-wrap: anywhere; position: relative; }
