@@ -99,13 +99,15 @@ def dialog(what):
     )
 
 
-def keys(text, enter=True):
-    """Type into whatever has the keyboard."""
-    typed = "".join("{" + c + "}" if c in "+^%~(){}[]" else c for c in text)
-    typed = typed.replace("'", "''") + ("{ENTER}" if enter else "")
+def answer_with(text):
+    """Paste into whatever has the keyboard and press Enter. Typing would meet autocompletion."""
+    paste = "Set-Clipboard -Value '{}'; $k::SendWait('^a^v'); Start-Sleep 1; ".format(
+        text.replace("'", "''")
+    )
     powershell(
-        "Add-Type -AssemblyName System.Windows.Forms; "
-        f"[System.Windows.Forms.SendKeys]::SendWait('{typed}')"
+        "Add-Type -AssemblyName System.Windows.Forms; $k = [System.Windows.Forms.SendKeys]; "
+        + (paste if text else "")
+        + "$k::SendWait('{ENTER}')"
     )
 
 
@@ -170,7 +172,8 @@ def main():
         home, data, recovery = root / "home", root / "data", root / "keys.qmr"
         project = home / "Projects/shop"
         project.mkdir(parents=True)
-        (home / "Pictures").mkdir()
+        for name in ("Desktop", "Documents", "Pictures"):
+            (home / name).mkdir()
         (root / "more work").mkdir()
         value = secrets.token_hex(12)
         for folder in (project, home / "Pictures"):
@@ -211,7 +214,7 @@ def main():
                 shot(f"dialog-{name}")
                 user32.PostMessageW(handle, WM_CLOSE, 0, 0)
             else:
-                keys(answer)
+                answer_with(answer)
             asking.join(30)
             assert replies, f"the {name} dialog did not finish"
             return replies[0]
@@ -234,7 +237,7 @@ def main():
             found = state()
             assert found["desktop"] == "windows"
             folders = [f["path"] for f in found["folders"]]
-            assert folders == [str(home / "Projects")], folders
+            assert folders == [str(home / name) for name in ("Desktop", "Documents", "Projects")]
             assert [p["name"] for p in found["projects"]] == ["shop"]
             passed("found the project and its key without being asked, and left Pictures alone")
             assert found["settings"]["vault"] == "keychain", found["settings"]["vault"]
@@ -306,17 +309,17 @@ def main():
             dialog("question about the locked keys")
             time.sleep(1)
             shot("locked")
-            keys("")  # Yes is the default answer
+            answer_with("")  # Yes is the default
             wait(lambda: window("Choose your QuotaMesh recovery file"), "no file dialog", 20)
             time.sleep(2)
-            keys(str(recovery))
+            answer_with(str(recovery))
             wait(lambda: window("Open recovery file"), "no passphrase question", 20)
             time.sleep(1)
             shot("passphrase")
-            keys(PASSPHRASE)
+            answer_with(PASSPHRASE)
             wait(lambda: window("Your keys are restored"), "the keys were not restored", 30)
             shot("restored")
-            keys("")
+            answer_with("")
             wait(web_view_connected, "the window did not open after restoring")
             sign_in()
             assert len(state()["keys"]) == 1
