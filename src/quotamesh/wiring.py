@@ -19,7 +19,7 @@ from quotamesh.envfile import Assignment, EnvFileError, assignments
 from quotamesh.envwrite import Edit
 from quotamesh.library import Library, LibraryError
 from quotamesh.recognize import service_for_url, words
-from quotamesh.scan import file_kind, read_file
+from quotamesh.scan import file_kind
 from quotamesh.services import Service, service
 from quotamesh.store import utc_now
 from quotamesh.vault import mask
@@ -28,6 +28,8 @@ from quotamesh.vault import mask
 DEPLOYED = frozenset(["production", "prod", "staging", "stage", "preview"])
 # Gemini clients without a setting for the address. The newer google-genai has one.
 FIXED_GEMINI = ("google-generativeai", '"@google/generative-ai"', '"@ai-sdk/google"')
+# Kinds of files with one ``name = value`` per line, which "Use another key" may edit.
+LINE_BY_LINE = frozenset(["env", "toml", "lines"])
 MANIFESTS = ("package.json", "pyproject.toml", "requirements.txt")
 
 
@@ -131,12 +133,14 @@ def _address(known: Service, active: dict[str, Assignment]) -> list[Assignment]:
 def plan_connect(library: Library, identifier: int, site: str) -> Plan:
     """Which lines would change so the project's calls go through QuotaMesh at ``site``."""
     project = library.project(identifier)
+    if project["path"] == str(Path.home()):
+        raise LibraryError("Connect works for project folders, not for this computer's tools.")
     if not project["owner"]:
         raise LibraryError("Say who pays for this project first.")
     token, root, plan = library.project_token(identifier), Path(project["path"]), Plan()
     for file in library.project_files(identifier):
         path = Path(file)
-        scan = read_file(path)
+        scan = library.read(path)
         if scan.problem or not scan.found:
             continue
         lines = envwrite.read(path) if file_kind(path.name, path.parent.name) == "env" else []
@@ -358,13 +362,14 @@ def plan_replace(library: Library, old_id: int, new_id: int) -> Plan:
     for file in library.key_files(old_id):
         path = Path(file)
         found = [
-            f for f in read_file(path).found if not f.commented and f.value.reveal() == old_value
+            f for f in library.read(path).found if not f.commented and f.value.reveal() == old_value
         ]
         if not found:
             continue
-        if file_kind(path.name, path.parent.name) == "json" or "\n" in old_value:
-            row = {"file": file, "name": found[0].name, "label": old_key["label"]}
-            plan.kept.append(row | {"reason": "This file has to be replaced by hand."})
+        row = {"file": file, "name": found[0].name, "label": old_key["label"]}
+        row["reason"] = "This file has to be changed by hand."
+        if file_kind(path.name, path.parent.name) not in LINE_BY_LINE or "\n" in old_value:
+            plan.kept.append(row)
             continue
         lines, change = envwrite.read(path), Change(file, old_key["provider_id"])
         for number, line in enumerate(lines, start=1):
@@ -381,6 +386,8 @@ def plan_replace(library: Library, old_id: int, new_id: int) -> Plan:
                 change.shown.append(_show(number, line, new, hints))
         if change.edits:
             plan.changes.append(change)
+        else:
+            plan.kept.append(row)
     return plan
 
 

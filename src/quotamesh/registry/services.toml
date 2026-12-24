@@ -1939,6 +1939,7 @@ litellm = { name = "LiteLLM", category = "ai", names = ["LITELLM"] }
 braintrust = { name = "Braintrust", category = "ai", names = ["BRAINTRUST"] }
 arize = { name = "Arize", category = "ai", names = ["ARIZE", "PHOENIX"] }
 comet = { name = "Comet", category = "ai", names = ["COMET", "OPIK"] }
+kaggle = { name = "Kaggle", category = "ai", names = ["KAGGLE"], value = ['KGAT_[a-f0-9]{32}'], username = "KAGGLE_USERNAME", manage_url = "https://www.kaggle.com/settings" }
 roboflow = { name = "Roboflow", category = "ai", names = ["ROBOFLOW"], value = ['rf_[A-Za-z0-9]{20,}'] }
 ollama = { name = "Ollama", category = "ai", names = ["OLLAMA"], hosts = ["ollama.com"], manage_url = "https://ollama.com/settings/keys" }
 runpod = { name = "RunPod", category = "ai", names = ["RUNPOD"], value = ['rpa_[A-Za-z0-9]{40,}'], manage_url = "https://console.runpod.io/user/settings" }

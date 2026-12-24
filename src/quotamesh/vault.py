@@ -158,7 +158,9 @@ def load_master(data_dir: Path, vault_id: str, location: str) -> bytes:
 
 
 def mask(value: str, kind: str = "ai") -> str:
-    """A recognisable but useless preview, such as ``sk-ant-…x9Qz``."""
+    """A recognisable but useless preview, such as ``sk-ant-…x9Qz``. IDs are shown as they are."""
+    if kind == "id" and not re.search(r"//[^/@]*:[^/@]*@", value):
+        return value[:120]
     if "://" in value:
         try:
             url = urlsplit(value)

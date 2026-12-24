@@ -43,7 +43,7 @@ def _clean(value: str) -> str:
 
 
 LINE = re.compile(
-    r"^(?P<indent>\s*)(?P<item>-\s+)?(?P<quote>[\"']?)(?P<key>[@/\w][\w.@/:$-]*?)(?P=quote)"
+    r"^(?P<indent>\s*)(?P<item>-\s+)?:?(?P<quote>[\"']?)(?P<key>[@/\w][\w.@/:$-]*?)(?P=quote)"
     r"\s*(?P<sign>:(?=\s|$)|=)\s*(?P<value>.*)$"
 )
 

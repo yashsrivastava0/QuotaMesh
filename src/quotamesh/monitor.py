@@ -22,7 +22,7 @@ CHECKS_EVERY = 5
 logger = logging.getLogger("quotamesh")
 
 
-def scan(app, identifiers: list[int] | None = None) -> dict[str, int]:
+def scan(app, identifiers: list[int] | None = None, *, everything: bool = False) -> dict[str, int]:
     """Scan the given folders, or all of them, publishing progress for the dashboard."""
     library, feed = app.state.library, app.state.activity
     totals = {"files": 0, "keys": 0, "new": 0, "ms": 0}
@@ -36,7 +36,11 @@ def scan(app, identifiers: list[int] | None = None) -> dict[str, int]:
                 def progress(files: int, keys: int, path=folder["path"]) -> None:
                     app.state.scan = {"folder": path, "files": files, "keys": keys}
 
-                for name, value in library.scan_folder(folder["id"], progress).items():
+                found = library.scan_folder(folder["id"], progress, everything=everything)
+                for name, value in found.items():
+                    totals[name] += value
+            if identifiers is None and not app.state.demo_folder:
+                for name, value in library.scan_tools().items():
                     totals[name] += value
         finally:
             app.state.scan = None

@@ -14,23 +14,47 @@ import secrets
 import sys
 import threading
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable
 from contextlib import suppress
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from quotamesh import envwrite, gitinfo, tools
 from quotamesh.config import registry
 from quotamesh.engine.select import quota_key
-from quotamesh.envfile import suggested_plan
-from quotamesh.recognize import TOKEN_PREFIX, in_browser
-from quotamesh.scan import FileScan, Found, likely_folders, project_root, read_file, walk
+from quotamesh.envfile import MAX_VALUE, Secret, suggested_plan
+from quotamesh.recognize import (
+    EMAIL,
+    TOKEN_PREFIX,
+    Match,
+    expiry_of,
+    identify,
+    in_browser,
+    not_an_api_key,
+    recognize,
+    tags_for,
+)
+from quotamesh.scan import (
+    FileScan,
+    Found,
+    file_kind,
+    is_code,
+    likely_folders,
+    project_root,
+    read_file,
+    walk,
+)
 from quotamesh.services import CATEGORIES, service, services
-from quotamesh.store import Store, utc_now
+from quotamesh.store import Store, identity, utc_now
 from quotamesh.vault import mask
 
 EVENT_LIMIT = 500
+KEPT_VERSIONS = 10  # of one .env file
+MAX_TAGS = 12
+COMPUTER = "This computer"  # the project that holds the tools' own settings
 NOT_ALLOWED = "QuotaMesh may not open this folder." + (
     " Allow it in System Settings, Privacy & Security, Files and Folders."
     if sys.platform == "darwin"
@@ -41,6 +65,7 @@ STATES = {
     "no_credit": "No credit",
     "limited": "Rate limited",
     "rejected": "Rejected",
+    "expired": "Expired",
     "blocked": "Blocked",
     "unchecked": "Not checked",
     "off": "Turned off",
@@ -51,7 +76,11 @@ REASONS = {
     "auth": "The service rejected this key. It was probably revoked or replaced.",
     "region_blocked": "The service does not accept this key from your location.",
     "balance": "The balance reported by the service is used up.",
+    "switched_off": "The service switched this key or its account off.",
 }
+# A name worth writing into a .env file; "in code" and a lone "KEY" are not.
+VARIABLE = re.compile(r"(?!(?:API_)?KEY$|ID$)[A-Za-z_]\w{1,99}")
+BLOCKED = frozenset(["region_blocked", "switched_off"])
 
 
 class LibraryError(ValueError):
@@ -68,6 +97,42 @@ def clean(text: str | None, limit: int = 100) -> str | None:
     """Trimmed printable text, or None when nothing is left."""
     value = "".join(ch for ch in (text or "").strip() if ch.isprintable())
     return value[:limit] or None
+
+
+def clean_tags(tags: list[str]) -> list[str]:
+    """Trimmed, without repeats that differ only in case."""
+    found = {}
+    for tag in tags:
+        if text := clean(tag, 30):
+            found.setdefault(text.lower(), text)
+    return list(found.values())[:MAX_TAGS]
+
+
+def end_date(text: str | None) -> str | None:
+    """``2027-01-31`` or a full moment. A day counts until it is over."""
+    if not text:
+        return None
+    try:
+        found = datetime.fromisoformat(text)
+    except ValueError:
+        raise LibraryError("Enter the date as year-month-day.") from None
+    if len(text) == 10:
+        found += timedelta(days=1)
+    return (found if found.tzinfo else found.replace(tzinfo=UTC)).isoformat()
+
+
+def facts_of(name: str, value: str, row) -> dict[str, Any]:
+    """Columns that the value and its variable explain by themselves."""
+    known, found = service(row["provider_id"]), recognize(name, value) or identify(name, value)
+    certain = found is not None and found.certain and found.service == known.id
+    match, ends = Match(known.id, row["kind"], certain), expiry_of(value)
+    testable = row["kind"] != "id" and not not_an_api_key(name, match)
+    return {
+        "tags": json.dumps(tags_for(name, value, match)),
+        "expires_at": ends,
+        "expires_source": ends and "value",
+        "testable": int(testable and (known.check is None or known.check.fits(value))),
+    }
 
 
 class Library:
@@ -150,56 +215,84 @@ class Library:
             ]
 
     def scan_folder(
-        self, identifier: int, progress: Callable[[int, int], None] | None = None
+        self,
+        identifier: int,
+        progress: Callable[[int, int], None] | None = None,
+        *,
+        everything: bool = False,
     ) -> dict[str, int]:
-        """Read every secret file in one folder and record the result."""
+        """Read every secret file in one folder and record the result.
+
+        Code is read once and then only when it changed; ``everything`` reads all of it again.
+        """
         with self.store.connection() as conn:
             row = conn.execute("SELECT * FROM folders WHERE id=?", (identifier,)).fetchone()
         if not row:
             raise NotFound("Folder not found")
         folder, first = Path(row["path"]), row["scanned_at"] is None
-        started = time.monotonic()
+        started, now = time.monotonic(), utc_now()
+        nothing = {"files": 0, "keys": 0, "new": 0, "ms": 0}
         if not folder.is_dir():
             with self.store.connection() as conn:
                 conn.execute(
                     "UPDATE folders SET problem=? WHERE id=?", ("Folder not found", identifier)
                 )
-            return {"files": 0, "keys": 0, "new": 0, "ms": 0}
+            return nothing
         try:
             os.scandir(folder).close()
         except OSError:
             # Not the same as an empty folder: its keys must not be marked as gone.
             with self.store.connection() as conn:
                 conn.execute("UPDATE folders SET problem=? WHERE id=?", (NOT_ALLOWED, identifier))
-            return {"files": 0, "keys": 0, "new": 0, "ms": 0}
+            return nothing
+        since = None
+        if self.store.setting("scan_code", "1") == "1":
+            read_at = row["read_at"] if not everything else None
+            since = datetime.fromisoformat(read_at).timestamp() - 60 if read_at else 0.0
         cache: dict = {}
-        files, keys, new = [], set(), []
-        for file in walk(folder):
+        repositories: dict[Path, gitinfo.Repository] = {}
+        # Recorded by scan_tools(), under their own project.
+        mine = tools.kinds(Path.home()) if self.store.setting("tool_files") == "1" else {}
+        files, keys, new, plain = 0, set(), [], []
+        present, code = set(), self._code_files()
+        for file in walk(folder, code_since=since):
+            path = os.path.normcase(file)
+            if path in mine:
+                continue
+            scan = read_file(file)
+            present.add(path)
+            coded = file_kind(file.name, file.parent.name) is None
+            if coded and not scan.found and path not in code:
+                continue  # ordinary code
             root = project_root(file, folder, cache)
-            found, created = self.record_file(file, root, read_file(file), quiet=first)
-            files.append(str(file))
+            if root not in repositories:
+                repositories[root] = gitinfo.read(root)
+            found, created = self.record_file(file, root, scan, repositories[root], quiet=first)
+            files += not coded or bool(found)
             keys.update(found)
             new.extend(created)
+            if scan.text and not found:
+                plain.append((file, root, scan))
             if progress:
-                progress(len(files), len(keys))
+                progress(files, len(keys))
+        for file, root, scan in plain:
+            # Settings without a key still belong to the project once another file made it one.
+            self._keep_plain(file, root, scan)
         with self.store.connection() as conn:
-            known = [
-                r["file"]
-                for r in conn.execute("SELECT DISTINCT file FROM sightings WHERE gone_at IS NULL")
-            ]
-            present = {os.path.normcase(f) for f in files}
-            for file in known:
-                if self._within(file, str(folder)) and os.path.normcase(file) not in present:
+            for file in self.known_files():
+                path = os.path.normcase(file)
+                unread = path in mine or is_code(Path(file).name) and os.path.isfile(file)
+                if self._within(file, str(folder)) and path not in present and not unread:
                     self._mark_gone(conn, file)
             conn.execute(
-                "UPDATE folders SET scanned_at=?,files=?,problem=NULL WHERE id=?",
-                (utc_now(), len(files), identifier),
+                "UPDATE folders SET scanned_at=?,read_at=?,files=?,problem=NULL WHERE id=?",
+                (utc_now(), now if since is not None else None, files, identifier),
             )
             if first and new:
                 count = "1 key" if len(new) == 1 else f"{len(new)} keys"
                 self._event(conn, "scanned", detail=f"{count} in {folder.name}")
         return {
-            "files": len(files),
+            "files": files,
             "keys": len(keys),
             "new": len(new),
             "ms": int((time.monotonic() - started) * 1000),
@@ -219,14 +312,55 @@ class Library:
             if not file.is_file():
                 self._mark_gone(conn, path)
                 return set(), []
-        return self.record_file(file, Path(row["path"]), read_file(file))
+        return self.record_file(file, Path(row["path"]), self.read(file))
+
+    @staticmethod
+    def read(file: Path) -> FileScan:
+        """Read a known file in its own format, also when only its place tells which that is."""
+        how = tools.kinds(Path.home()).get(os.path.normcase(file))
+        return tools.read(file, how) if how else read_file(file)
+
+    # --- The tools' own settings on this computer --------------------------------------------
+
+    def scan_tools(self, home: Path | None = None) -> dict[str, int]:
+        """Read the keys that command-line tools keep in the home folder, once it is allowed."""
+        home, started = home or Path.home(), time.monotonic()
+        if self.store.setting("tool_files") != "1":
+            return {"files": 0, "keys": 0, "new": 0, "ms": 0}
+        first = self.store.setting("tools_scanned_at") is None
+        files, keys, new = 0, set(), []
+        for file, scan in tools.read_all(home):
+            found, created = self.record_file(file, home, scan, gitinfo.Repository(), quiet=first)
+            files += bool(found)
+            keys.update(found)
+            new.extend(created)
+        self.store.set_setting("tools_scanned_at", utc_now())
+        if first and new:
+            count = "1 key" if len(new) == 1 else f"{len(new)} keys"
+            self.event("scanned", detail=f"{count} in this computer's tools")
+        ms = int((time.monotonic() - started) * 1000)
+        return {"files": files, "keys": len(keys), "new": len(new), "ms": ms}
+
+    def forget_tools(self, home: Path | None = None) -> None:
+        """Stop reading the tools' files. Keys already saved stay, without their place."""
+        kinds = tools.kinds(home or Path.home())
+        with self.store.connection() as conn:
+            for row in conn.execute("SELECT DISTINCT file FROM sightings").fetchall():
+                if os.path.normcase(row["file"]) in kinds or tools.is_variables(row["file"]):
+                    self._mark_gone(conn, row["file"])
+        self.store.set_setting("tools_scanned_at", None)
 
     def known_files(self) -> list[str]:
         with self.store.connection() as conn:
             return [
                 row["file"]
                 for row in conn.execute("SELECT DISTINCT file FROM sightings WHERE gone_at IS NULL")
+                if not tools.is_variables(row["file"])
             ]
+
+    def _code_files(self) -> set[str]:
+        """Code that held a key at the last look, so its removal is noticed too."""
+        return {os.path.normcase(f) for f in self.known_files() if is_code(Path(f).name)}
 
     def _mark_gone(self, conn, file: str, keep: set[tuple[int, str]] = frozenset()) -> None:
         for row in conn.execute(
@@ -236,30 +370,47 @@ class Library:
                 conn.execute("UPDATE sightings SET gone_at=? WHERE id=?", (utc_now(), row["id"]))
 
     def record_file(
-        self, file: Path, root: Path, scan: FileScan, *, quiet: bool = False
+        self,
+        file: Path,
+        root: Path,
+        scan: FileScan,
+        repository: gitinfo.Repository | None = None,
+        *,
+        quiet: bool = False,
     ) -> tuple[set[int], list[int]]:
-        """Save what one file holds. Returns (all key ids in it, ids that are new)."""
+        """Save what one file holds. Returns (all key ids in it, ids that are new).
+
+        IDs and public keys are saved as well, but they are neither counted nor announced.
+        """
         if scan.problem:
             return set(), []  # Unreadable right now; what is known about it stays.
         keys, created, keep = set(), [], set()
         with self.store.connection() as conn:
             self.store._begin_immediate(conn)
-            if not scan.found and not scan.tokens:
+            if not scan.found and not scan.ids and not scan.tokens:
                 self._mark_gone(conn, str(file))
                 return set(), []
+            repository = repository or gitinfo.read(root)
             project = self._project(conn, root)
-            for found in scan.found:
+            if (project["remote"], project["git_email"]) != (repository.remote, repository.email):
+                conn.execute(
+                    "UPDATE project_profiles SET remote=?,git_email=? WHERE id=?",
+                    (repository.remote, repository.email, project["id"]),
+                )
+                project |= {"remote": repository.remote, "git_email": repository.email}
+            inside = os.path.relpath(file, root).replace("\\", "/")
+            tracked = int(inside in repository.tracked)
+            for found in (*scan.found, *scan.ids):
                 identifier, new = self._save_found(conn, found, project["owner"], source="scan")
                 if identifier is None:
                     continue
-                keys.add(identifier)
                 keep.add((identifier, found.name))
                 conn.execute(
                     """INSERT INTO sightings
-                    (credential_id,project_id,file,line,name,commented,seen_at)
-                    VALUES(?,?,?,?,?,?,?) ON CONFLICT(credential_id,file,name) DO UPDATE SET
+                    (credential_id,project_id,file,line,name,commented,tracked,seen_at)
+                    VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(credential_id,file,name) DO UPDATE SET
                     project_id=excluded.project_id,line=excluded.line,commented=excluded.commented,
-                    linked=0,seen_at=excluded.seen_at,gone_at=NULL""",
+                    tracked=excluded.tracked,linked=0,seen_at=excluded.seen_at,gone_at=NULL""",
                     (
                         identifier,
                         project["id"],
@@ -267,9 +418,13 @@ class Library:
                         found.line,
                         found.name,
                         int(found.commented),
+                        tracked,
                         utc_now(),
                     ),
                 )
+                if found.match.kind == "id":
+                    continue
+                keys.add(identifier)
                 if new:
                     created.append(identifier)
                     if not quiet:
@@ -287,32 +442,56 @@ class Library:
                         keep.add(place)
                         conn.execute("UPDATE sightings SET linked=1 WHERE id=?", (row["id"],))
             self._mark_gone(conn, str(file), keep)
+            if scan.text:
+                self._keep_file(conn, project, file, scan.text.reveal())
         return keys, created
+
+    def _saved(self, conn, digest: str):
+        return conn.execute(
+            "SELECT * FROM credentials WHERE digest=? ORDER BY deleted_at IS NOT NULL, id LIMIT 1",
+            (digest,),
+        ).fetchone()
+
+    def _same_entry(self, conn, found: Found, digest: str, plain: str):
+        """The saved entry this is, also when a login's user name was not known in one place."""
+        if (row := self._saved(conn, digest)) or found.match.kind != "password":
+            return row
+        if found.username:
+            row = self._saved(conn, plain)
+            if row and row["kind"] == "password" and not row["username"]:
+                conn.execute("UPDATE credentials SET digest=? WHERE id=?", (digest, row["id"]))
+                return row
+            return None
+        logins = conn.execute(
+            "SELECT * FROM credentials WHERE fingerprint=? AND kind='password' "
+            "AND deleted_at IS NULL LIMIT 2",
+            (plain[:12],),
+        ).fetchall()
+        return logins[0] if len(logins) == 1 else None
 
     def _save_found(
         self, conn, found: Found, owner: str | None, *, source: str
     ) -> tuple[int | None, bool]:
-        value = found.value.reveal()
-        digest = self.store.vault.digest(value)
-        row = conn.execute(
-            "SELECT id,owner,deleted_at,username FROM credentials WHERE digest=? "
-            "ORDER BY deleted_at IS NOT NULL, id LIMIT 1",
-            (digest,),
-        ).fetchone()
+        value, match, vault = found.value.reveal(), found.match, self.store.vault
+        digest = vault.digest(identity(match.kind, match.service, found.username, value))
+        plain = vault.digest(value)
+        row = self._same_entry(conn, found, digest, plain)
         if row and row["deleted_at"]:
             if source == "scan":
                 return None, False  # The user removed this key; do not bring it back.
             conn.execute("UPDATE credentials SET digest='' WHERE id=?", (row["id"],))
             row = None
         if row:
-            if owner and not row["owner"]:
-                conn.execute("UPDATE credentials SET owner=? WHERE id=?", (owner, row["id"]))
-            if found.username and not row["username"]:
+            learned = {"owner": owner, "username": found.username, "email": found.email}
+            learned = {k: v for k, v in learned.items() if v and not row[k]}
+            if learned:
                 conn.execute(
-                    "UPDATE credentials SET username=? WHERE id=?", (found.username, row["id"])
+                    "UPDATE credentials SET " + ",".join(k + "=?" for k in learned) + " WHERE id=?",
+                    [*learned.values(), row["id"]],
                 )
+            self._save_login(conn, row["id"], found, owner, source)
             return row["id"], False
-        known, now = service(found.match.service), utc_now()
+        known, now = service(match.service), utc_now()
         label, number = found.label, 1
         while conn.execute(
             "SELECT 1 FROM credentials WHERE label=? AND deleted_at IS NULL", (label,)
@@ -320,30 +499,193 @@ class Library:
             number += 1
             label = f"{found.label} ({number})"
         legacy = registry().get(known.id)
-        plan = suggested_plan(known.id)
-        cursor = conn.execute(
-            """INSERT INTO credentials(provider_id,label,plan_type,base_url,fingerprint,digest,hint,
-            kind,owner,username,source,created_at,updated_at,next_check_at)
-            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+        ends = expiry_of(value)
+        testable = (
+            found.testable
+            and match.kind != "id"
+            and (known.check is None or known.check.fits(value))
+        )
+        values = {
+            "uid": secrets.token_hex(12),
+            "provider_id": known.id,
+            "label": label,
+            "variable": found.name if VARIABLE.fullmatch(found.name) else None,
+            "plan_type": "FREE" if known.free_tier else suggested_plan(known.id),
+            "base_url": legacy.base_url if legacy else "",
+            "fingerprint": plain[:12],
+            "digest": digest,
+            "hint": mask(value, match.kind),
+            "kind": match.kind,
+            "owner": owner,
+            "username": found.username,
+            "email": found.email,
+            "note": found.note,
+            "tags": json.dumps(clean_tags(list(found.tags))),
+            "expires_at": ends,
+            "expires_source": ends and "value",
+            "testable": int(testable),
+            "source": source,
+            "created_at": now,
+            "updated_at": now,
+            "next_check_at": now if known.check and testable else None,
+        }
+        identifier = conn.execute(
+            f"INSERT INTO credentials({','.join(values)}) VALUES({','.join('?' for _ in values)})",
+            list(values.values()),
+        ).lastrowid
+        self.store._save_secret(conn, identifier, value, None)
+        self._save_login(conn, identifier, found, owner, source)
+        return identifier, True
+
+    def _save_login(self, conn, identifier: int, found: Found, owner, source: str) -> None:
+        """Keep the account's password beside its key, when a comment told both."""
+        if not found.login or not found.email:
+            return
+        row = conn.execute("SELECT login_id FROM credentials WHERE id=?", (identifier,)).fetchone()
+        if row["login_id"]:
+            return
+        login = self._login(service(found.match.service).name, found.login, found.email)
+        login_id, _ = self._save_found(conn, login, owner, source=source)
+        conn.execute("UPDATE credentials SET login_id=? WHERE id=?", (login_id, identifier))
+
+    @staticmethod
+    def _login(name: str, password: Secret, username: str | None) -> Found:
+        match = Match("password", "password", False)
+        return Found(name, password, match, 1, False, f"{name} login"[:100], username)
+
+    # --- Kept .env files ----------------------------------------------------------------------
+
+    def _keep_plain(self, file: Path, root: Path, scan: FileScan) -> None:
+        with self.store.connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM project_profiles WHERE path=? AND deleted_at IS NULL", (str(root),)
+            ).fetchone()
+            if row:
+                self._keep_file(conn, dict(row), file, scan.text.reveal())
+
+    def _keep_file(self, conn, project: dict[str, Any], file: Path, text: str) -> None:
+        """Remember what a .env file says, encrypted, with its last few versions."""
+        lines = text.splitlines(keepends=True)
+        if project["connected_at"]:
+            # The real lines, so the copy also works where QuotaMesh does not run.
+            for row in conn.execute(
+                "SELECT edits FROM connections WHERE project_id=? AND file=? ORDER BY id DESC",
+                (project["id"], str(file)),
+            ):
+                edits = json.loads(
+                    self.store.vault.open(row["edits"], f"connection:{project['id']}")
+                )
+                lines, _ = envwrite.undo(lines, [envwrite.Edit(**edit) for edit in edits])
+        text = "".join(lines)
+        if TOKEN_PREFIX in text:
+            return
+        inside = os.path.relpath(file, project["path"]).replace("\\", "/")
+        digest = self.store.vault.digest(text)
+        now = conn.execute(
+            "SELECT digest FROM env_files WHERE project_id=? AND file=? AND current=1 "
+            "AND device_id IS NULL",
+            (project["id"], inside),
+        ).fetchone()
+        if now and now["digest"] == digest:
+            return
+        conn.execute(
+            "UPDATE env_files SET current=0 WHERE project_id=? AND file=? AND device_id IS NULL",
+            (project["id"], inside),
+        )
+        conn.execute(
+            "INSERT INTO env_files(project_id,project,remote,file,content,digest,saved_at) "
+            "VALUES(?,?,?,?,?,?,?)",
             (
-                known.id,
-                label,
-                "FREE" if known.free_tier else plan,
-                legacy.base_url if legacy else "",
-                digest[:12],
+                project["id"],
+                project["name"],
+                project["remote"],
+                inside,
+                self.store.vault.seal(text, f"envfile:{digest}"),
                 digest,
-                mask(value, found.match.kind),
-                found.match.kind,
-                owner,
-                found.username,
-                source,
-                now,
-                now,
-                now if known.check else None,
+                utc_now(),
             ),
         )
-        self.store._save_secret(conn, cursor.lastrowid, value, None)
-        return cursor.lastrowid, True
+        conn.execute(
+            "DELETE FROM env_files WHERE project_id=? AND file=? AND device_id IS NULL "
+            "AND id NOT IN (SELECT id FROM env_files WHERE project_id=? AND file=? "
+            "AND device_id IS NULL ORDER BY id DESC LIMIT ?)",
+            (project["id"], inside, project["id"], inside, KEPT_VERSIONS),
+        )
+
+    def kept_file(self, identifier: int) -> dict[str, Any]:
+        """One kept file with its text. The text holds secrets, so it counts as Reveal."""
+        with self.store.connection() as conn:
+            row = conn.execute("SELECT * FROM env_files WHERE id=?", (identifier,)).fetchone()
+        if not row:
+            raise NotFound("That file is not kept any more.")
+        text = self.store.vault.open(row["content"], f"envfile:{row['digest']}")
+        return dict(row) | {"content": text}
+
+    def file_versions(self, identifier: int) -> list[dict[str, Any]]:
+        """Earlier versions of the same file, newest first."""
+        file = self.kept_file(identifier)
+        with self.store.connection() as conn:
+            return [
+                dict(row)
+                for row in conn.execute(
+                    "SELECT id,saved_at,current FROM env_files WHERE file=? AND project_id IS ? "
+                    "AND device_id IS ? AND project=? ORDER BY id DESC",
+                    (file["file"], file["project_id"], file["device_id"], file["project"]),
+                )
+            ]
+
+    def place_for(self, file: dict[str, Any], folder: str | None = None) -> Path:
+        """Where a kept file belongs on this computer: in its project, or in a chosen folder."""
+        if folder:
+            root = Path(folder.strip().strip('"')).expanduser()
+        else:
+            local = self._local_project(file)
+            if local is None:
+                raise LibraryError("Choose the project's folder on this computer.")
+            root = Path(local["path"])
+        if not root.is_absolute() or not root.is_dir():
+            raise LibraryError("That folder does not exist.")
+        root = root.resolve()
+        target = (root / file["file"]).resolve()
+        if not target.is_relative_to(root) or file_kind(target.name, target.parent.name) != "env":
+            raise LibraryError("This file cannot be put there.")
+        return target
+
+    def _local_project(self, file: dict[str, Any]) -> dict[str, Any] | None:
+        """The same project on this computer: by its Git address, or else by its name."""
+        with self.store.connection() as conn:
+            rows = [
+                dict(row)
+                for row in conn.execute(
+                    "SELECT * FROM project_profiles WHERE deleted_at IS NULL AND path IS NOT NULL"
+                )
+            ]
+        if file["project_id"]:
+            return next((r for r in rows if r["id"] == file["project_id"]), None)
+        if file["remote"]:
+            same = [r for r in rows if r["remote"] == file["remote"]]
+        else:
+            same = [r for r in rows if r["name"].lower() == file["project"].lower()]
+        return next((r for r in same if os.path.isdir(r["path"])), None)
+
+    def put_back(self, identifier: int, folder: str | None = None) -> str:
+        """Create a kept file where it is missing. An existing file is never touched."""
+        file = self.kept_file(identifier)
+        target = self.place_for(file, folder)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            raise LibraryError(
+                f"{target.name} already exists there, so it was left as it is."
+            ) from None
+        except OSError:
+            raise LibraryError("The file could not be created there.") from None
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(file["content"].encode("utf-8"))
+        root = Path(folder).resolve() if folder else Path(self._local_project(file)["path"])
+        self.record_file(target, root, read_file(target), quiet=True)
+        return str(target)
 
     # --- Projects ---------------------------------------------------------------------------
 
@@ -369,7 +711,7 @@ class Library:
         )
         conn.execute(
             "INSERT INTO project_profiles(name,slug,path,allow_paid,max_attempts) VALUES(?,?,?,1,5)",
-            ((clean(root.name) or path)[:100], slug, path),
+            (COMPUTER if root == Path.home() else (clean(root.name) or path)[:100], slug, path),
         )
         return dict(conn.execute("SELECT * FROM project_profiles WHERE path=?", (path,)).fetchone())
 
@@ -485,12 +827,12 @@ class Library:
     def add_pasted(self, scan: FileScan, owner: str | None = None) -> dict[str, Any]:
         if scan.problem:
             raise LibraryError(scan.problem)
-        if not scan.found:
+        if not scan.found and not scan.ids:
             raise LibraryError("No key was found in that text.")
         added, existing = [], []
         with self.store.connection() as conn:
             self.store._begin_immediate(conn)
-            for found in scan.found:
+            for found in (*scan.found, *scan.ids):
                 identifier, new = self._save_found(conn, found, clean(owner, 40), source="paste")
                 (added if new else existing).append(identifier)
                 if new:
@@ -500,17 +842,18 @@ class Library:
     def add_secret(
         self, *, name: str, value: str, username: str | None, note: str | None, owner: str | None
     ) -> int:
-        """Save something typed in by hand, such as a website password."""
-        from quotamesh.envfile import MAX_VALUE, Secret
-        from quotamesh.recognize import Match, recognize
-
+        """Save something typed in by hand, such as a website password or a team ID."""
         label = clean(name)
         if not label or not value.strip() or len(value) > MAX_VALUE:
             raise LibraryError("Enter a name and a value.")
         match = recognize("API_KEY", value)
         if not match or not match.certain:
-            match = Match("password", "password", False)
-        found = Found(label, Secret(value), match, 1, False, label, clean(username, 200))
+            known = identify(re.sub(r"\W+", "_", label), value)
+            match = known or Match("password", "password", False)
+        tags = tuple(tags_for("", value, match))
+        found = Found(label, Secret(value), match, 1, False, label, clean(username, 200), tags=tags)
+        if found.username and EMAIL.fullmatch(found.username):
+            found = replace(found, email=found.username)
         with self.store.connection() as conn:
             self.store._begin_immediate(conn)
             identifier, new = self._save_found(conn, found, clean(owner, 40), source="manual")
@@ -542,6 +885,13 @@ class Library:
             values["note"] = clean(changes["note"], 500)
         if "username" in changes:
             values["username"] = clean(changes["username"], 200)
+        if "email" in changes:
+            values["email"] = clean(changes["email"], 200)
+        if "tags" in changes:
+            values["tags"] = json.dumps(clean_tags(changes["tags"] or []))
+        if "expires" in changes:
+            ends = end_date(changes["expires"])
+            values |= {"expires_at": ends, "expires_source": ends and "entered"}
         if "enabled" in changes:
             values["enabled"] = int(bool(changes["enabled"]))
         if "free" in changes:
@@ -560,25 +910,132 @@ class Library:
             legacy = registry().get(chosen.id)
             values |= {
                 "provider_id": chosen.id,
-                "kind": chosen.category,
+                "kind": "id" if key["kind"] == "id" else chosen.category,
                 "base_url": legacy.base_url if legacy else "",
                 "plan_type": "FREE" if chosen.free_tier else suggested_plan(chosen.id),
                 "status": "ACTIVE",
                 "status_reason": None,
                 "checked_at": None,
                 "balance_json": None,
-                "next_check_at": utc_now() if chosen.check else None,
             }
+            value = self.reveal(identifier)
+            fits = chosen.check is None or chosen.check.fits(value)
+            values["testable"] = int(fits and key["kind"] != "id")
+            values["next_check_at"] = utc_now() if chosen.check and values["testable"] else None
             if "label" not in values and key["provider_id"] == "unknown":
                 values["label"] = f"{chosen.name} · {key['label']}"[:100]
+        if "password" in changes:
+            values["login_id"] = self._set_password(key, changes["password"], values.get("email"))
+        if "value" in changes:
+            values |= self._new_value(key, changes["value"])
         if not values:
             return
-        values["updated_at"] = utc_now()
+        values["updated_at"] = values["edited_at"] = utc_now()
         with self.store.connection() as conn:
+            self.store._begin_immediate(conn)
             conn.execute(
                 "UPDATE credentials SET " + ",".join(k + "=?" for k in values) + " WHERE id=?",
                 [*values.values(), identifier],
             )
+            if {"username", "service"} & changes.keys():
+                self._refresh_identity(conn, identifier)
+
+    def _refresh_identity(self, conn, identifier: int) -> None:
+        """A login is its user name and password together, and an ID belongs to its service."""
+        row = conn.execute("SELECT * FROM credentials WHERE id=?", (identifier,)).fetchone()
+        same = identity(row["kind"], row["provider_id"], row["username"], self.reveal(identifier))
+        digest = self.store.vault.digest(same)
+        if conn.execute(
+            "SELECT 1 FROM credentials WHERE digest=? AND id!=? AND deleted_at IS NULL",
+            (digest, identifier),
+        ).fetchone():
+            raise LibraryError("This is already saved as another entry.")
+        conn.execute("UPDATE credentials SET digest=? WHERE id=?", (digest, identifier))
+
+    def _new_value(self, key: dict[str, Any], value: str | None) -> dict[str, Any]:
+        """Change a value typed in by hand. One that a file holds is changed in that file."""
+        if not value or not value.strip() or len(value) > MAX_VALUE:
+            raise LibraryError("Enter a value.")
+        with self.store.connection() as conn:
+            if conn.execute(
+                "SELECT 1 FROM sightings WHERE credential_id=? AND gone_at IS NULL", (key["id"],)
+            ).fetchone():
+                raise LibraryError("Change it in the project's file. QuotaMesh notices by itself.")
+            plain = self.store.vault.digest(value)
+            same = identity(key["kind"], key["provider_id"], key["username"], value)
+            digest = self.store.vault.digest(same)
+            if conn.execute(
+                "SELECT 1 FROM credentials WHERE digest=? AND id!=? AND deleted_at IS NULL",
+                (digest, key["id"]),
+            ).fetchone():
+                raise LibraryError("This value is already saved.")
+            self.store._save_secret(conn, key["id"], value, None)
+        known, ends = service(key["provider_id"]), expiry_of(value)
+        testable = bool(key["testable"]) and (known.check is None or known.check.fits(value))
+        return {
+            "digest": digest,
+            "fingerprint": plain[:12],
+            "hint": mask(value, key["kind"]),
+            "status": "ACTIVE",
+            "status_reason": None,
+            "checked_at": None,
+            "balance_json": None,
+            "account_json": None,
+            "expires_at": ends,
+            "expires_source": ends and "value",
+            "next_check_at": utc_now() if known.check and testable else None,
+        }
+
+    def _set_password(self, key: dict[str, Any], password: str | None, email: str | None):
+        """Save the password of the account a key belongs to, as an entry of its own."""
+        if not password:
+            return None
+        if len(password) > MAX_VALUE:
+            raise LibraryError("That password is too long.")
+        email = email or key["email"] or (json.loads(key["account_json"] or "{}")).get("email")
+        login = self._login(service(key["provider_id"]).name, Secret(password), email)
+        with self.store.connection() as conn:
+            identifier, _ = self._save_found(conn, login, key["owner"], source="manual")
+        return identifier
+
+    def update_keys(self, identifiers: list[int], changes: dict[str, Any]) -> None:
+        """The same change for several keys. ``add_tags`` and ``remove_tags`` keep other tags."""
+        add, remove = changes.pop("add_tags", []), changes.pop("remove_tags", [])
+        gone = {tag.lower() for tag in clean_tags(remove)}
+        with self.store.connection() as conn:
+            self.store._begin_immediate(conn)
+            for identifier in identifiers:
+                tags = {}
+                if add or remove:
+                    now = json.loads(self.key(identifier)["tags"])
+                    tags = {"tags": [t for t in now if t.lower() not in gone] + add}
+                self.update_key(identifier, changes | tags)
+
+    def as_env(self, identifiers: list[int]) -> str:
+        """Saved keys as lines for a ``.env`` file, each under the name it already has."""
+        lines, used = [], set()
+        with self.store.connection():
+            for identifier in identifiers:
+                key, value = self.key(identifier), self.reveal(identifier)
+                known, name = service(key["provider_id"]), key["variable"]
+                if not name:
+                    name = "_".join(known.names[0]) if known.names else key["label"]
+                    name += "_API_KEY" if known.names and key["kind"] != "id" else ""
+                    name = re.sub(r"\W+", "_", name).strip("_").upper() or "KEY"
+                base, number = name, 1
+                while name in used:
+                    number += 1
+                    name = f"{base}_{number}"
+                pairs = [(name, value)]
+                if known.username and key["username"] and known.username not in used:
+                    pairs.insert(0, (known.username, key["username"]))
+                for variable, text in pairs:
+                    used.add(variable)
+                    if re.search(r"[\s#'\"\\$`]", text):
+                        escaped = text.replace("\\", "\\\\").replace('"', '\\"')
+                        text = f'"{escaped}"' if "'" in text or "\n" in text else f"'{text}'"
+                    lines.append(f"{variable}={text}")
+        return "\n".join(lines) + "\n"
 
     def remove_key(self, identifier: int) -> None:
         """Forget a key. Its fingerprint stays, so the next scan does not bring it back."""
@@ -595,6 +1052,8 @@ class Library:
         self.store.delete_credential(identifier)
         with self.store.connection() as conn:
             conn.execute("DELETE FROM sightings WHERE credential_id=?", (identifier,))
+            conn.execute("DELETE FROM remote_places WHERE credential_id=?", (identifier,))
+            conn.execute("UPDATE credentials SET login_id=NULL WHERE login_id=?", (identifier,))
 
     def reveal(self, identifier: int) -> str:
         value = self.store.reveal(identifier)
@@ -615,20 +1074,20 @@ class Library:
                 row[0]
                 for row in conn.execute(
                     "SELECT id FROM credentials WHERE deleted_at IS NULL AND enabled=1 "
-                    "AND next_check_at IS NOT NULL AND next_check_at<=? ORDER BY next_check_at",
+                    "AND testable=1 AND next_check_at IS NOT NULL AND next_check_at<=? ORDER BY next_check_at",
                     (now.isoformat(),),
                 )
             ]
 
     def checkable(self) -> list[int]:
-        """Every key that is turned on and whose service has a check."""
+        """Every key that is turned on and that its service's check can judge."""
         known = [s.id for s in services().values() if s.check]
         with self.store.connection() as conn:
             return [
                 row[0]
                 for row in conn.execute(
                     "SELECT id FROM credentials WHERE deleted_at IS NULL AND enabled=1 "
-                    f"AND provider_id IN ({','.join('?' * len(known))})",
+                    f"AND testable=1 AND provider_id IN ({','.join('?' * len(known))})",
                     known,
                 )
             ]
@@ -643,7 +1102,7 @@ class Library:
         # A key saved for another address, such as a local stand-in, never goes to the real one.
         elsewhere = key["base_url"] and legacy and key["base_url"] != legacy.base_url
         secret = self.store.reveal(identifier) or os.environ.get(key["env_name"] or "")
-        if known.check is None or elsewhere or not secret:
+        if known.check is None or not key["testable"] or elsewhere or not secret:
             with self.store.connection() as conn:
                 conn.execute("UPDATE credentials SET next_check_at=NULL WHERE id=?", (identifier,))
             return None
@@ -663,15 +1122,20 @@ class Library:
             )
             if result.state == "unknown":
                 return
+            values = {"checked_at": now.isoformat()}
+            if result.balance:
+                values["balance_json"] = json.dumps(result.balance)
+            if result.account:
+                values["account_json"] = json.dumps(
+                    {**result.account, "at": now.isoformat()}, ensure_ascii=False
+                )
+            if result.expires:
+                values |= {"expires_at": result.expires, "expires_source": "service"}
             conn.execute(
-                "UPDATE credentials SET checked_at=?,balance_json=COALESCE(?,balance_json) "
-                "WHERE id=? AND digest=?",
-                (
-                    now.isoformat(),
-                    json.dumps(result.balance) if result.balance else None,
-                    identifier,
-                    revision,
-                ),
+                "UPDATE credentials SET "
+                + ",".join(k + "=?" for k in values)
+                + " WHERE id=? AND digest=?",
+                [*values.values(), identifier, revision],
             )
         if result.state != "limited":  # A listing limit says nothing about using the key.
             self.set_state(identifier, revision, result.state, result.reason)
@@ -711,11 +1175,12 @@ class Library:
                 for row in conn.execute(
                     """SELECT c.*,s.env_name FROM credentials c
                     JOIN secrets s ON s.credential_id=c.id
-                    WHERE c.deleted_at IS NULL AND c.enabled=1 AND c.provider_id=? AND c.owner=?
+                    WHERE c.deleted_at IS NULL AND c.enabled=1 AND c.testable=1
+                    AND c.provider_id=? AND c.owner=? AND (c.expires_at IS NULL OR c.expires_at>?)
                     ORDER BY EXISTS(SELECT 1 FROM sightings g WHERE g.credential_id=c.id
                     AND g.project_id=? AND g.gone_at IS NULL AND g.commented=0) DESC,
                     c.priority,c.id""",
-                    (service_id, project["owner"], project["id"]),
+                    (service_id, project["owner"], now.isoformat(), project["id"]),
                 )
             ]
         legacy = registry().get(service_id)
@@ -820,18 +1285,32 @@ class Library:
                 """SELECT s.*,p.name AS project,p.path AS root FROM sightings s
                 JOIN project_profiles p ON p.id=s.project_id ORDER BY s.file,s.line"""
             ):
+                variables = tools.is_variables(r["file"])
                 places[r["credential_id"]].append(
                     {
                         "project_id": r["project_id"],
                         "project": r["project"],
-                        "file": os.path.relpath(r["file"], r["root"]).replace("\\", "/"),
+                        "file": "Windows user variables"
+                        if variables
+                        else os.path.relpath(r["file"], r["root"]).replace("\\", "/"),
                         "line": r["line"],
                         "name": r["name"],
                         "commented": bool(r["commented"]),
                         "gone": bool(r["gone_at"]),
                         "browser": in_browser(r["name"]),
+                        "code": not variables and is_code(os.path.basename(r["file"])),
+                        "tracked": bool(r["tracked"]) and not r["gone_at"],
                         "connected": bool(r["linked"]) and not r["gone_at"],
                     }
+                )
+            elsewhere = defaultdict(list)
+            for r in conn.execute(
+                "SELECT r.*,d.name AS device FROM remote_places r JOIN devices d "
+                "ON d.id=r.device_id ORDER BY d.name,r.project,r.file,r.line"
+            ):
+                elsewhere[r["credential_id"]].append(
+                    {k: r[k] for k in ("device", "device_id", "project", "file", "line", "name")}
+                    | {"commented": bool(r["commented"])}
                 )
             limits = defaultdict(list)
             for r in conn.execute(
@@ -851,27 +1330,45 @@ class Library:
                     (month,),
                 )
             }
+        labels = {row["id"]: row["label"] for row in rows}
+        shared = Counter(row["fingerprint"] for row in rows if row["kind"] == "password")
         return [
-            self._key_view(row, places[row["id"]], limits[quota_key(row)], usage.get(row["id"]))
+            self._key_view(
+                row, places[row["id"]], limits[quota_key(row)], usage.get(row["id"]), now
+            )
+            | {
+                "elsewhere": elsewhere[row["id"]],
+                "login": row["login_id"] in labels
+                and {"id": row["login_id"], "label": labels[row["login_id"]]}
+                or None,
+                "reused": shared[row["fingerprint"]] - 1 if row["kind"] == "password" else 0,
+            }
             for row in rows
         ]
 
     @staticmethod
-    def _key_view(row, places, limits, usage) -> dict[str, Any]:
+    def _key_view(row, places, limits, usage, now) -> dict[str, Any]:
         known = service(row["provider_id"])
+        ends = row["expires_at"]
         balance = json.loads(row["balance_json"]) if row["balance_json"] else None
         until = max((limit["until"] for limit in limits), default=None)
         if not row["enabled"]:
             state = "off"
+        elif ends and datetime.fromisoformat(ends) <= now:
+            state = "expired"
         elif row["status"] == "INVALID":
             state = "rejected"
         elif row["status"] == "UNUSABLE":
-            state = "blocked" if row["status_reason"] == "region_blocked" else "no_credit"
+            state = "blocked" if row["status_reason"] in BLOCKED else "no_credit"
         elif limits:
             state = "limited"
         elif row["checked_at"] or row["last_used_at"]:
             state = "working"
-        elif row["kind"] in {"password", "app", "database"} or known.id == "private_key":
+        elif (
+            row["kind"] in {"password", "app", "database", "id"}
+            or known.id in {"private_key", "wallet"}
+            or not row["testable"]
+        ):
             state = "stored"  # Nothing to test, so "not checked" would only raise questions.
         else:
             state = "unchecked"
@@ -898,6 +1395,9 @@ class Library:
             "hint": row["hint"],
             "owner": row["owner"],
             "username": row["username"],
+            "email": row["email"],
+            "account": json.loads(row["account_json"]) if row["account_json"] else None,
+            "tags": json.loads(row["tags"]),
             "note": row["note"],
             "enabled": bool(row["enabled"]),
             "free": row["plan_type"] == "FREE",
@@ -913,7 +1413,9 @@ class Library:
                 for limit in limits
             ],
             "until": until,
-            "checkable": known.check is not None,
+            "checkable": known.check is not None and bool(row["testable"]),
+            "expires_at": ends,
+            "expires_source": row["expires_source"],
             "checked_at": row["checked_at"],
             "next_check_at": row["next_check_at"],
             "last_used_at": row["last_used_at"],
@@ -951,6 +1453,13 @@ class Library:
             linked = defaultdict(list)
             for r in conn.execute("SELECT project_id,service,file FROM connections ORDER BY id"):
                 linked[r["project_id"]].append({"service": r["service"], "file": r["file"]})
+            files = defaultdict(list)
+            for r in conn.execute(
+                "SELECT id,project_id,file,saved_at,(SELECT count(*) FROM env_files o WHERE "
+                "o.project_id=e.project_id AND o.file=e.file AND o.device_id IS NULL) AS versions "
+                "FROM env_files e WHERE device_id IS NULL AND current=1 ORDER BY file"
+            ):
+                files[r["project_id"]].append(dict(r))
             in_use = {
                 (r["profile_id"], r["provider_id"]): r["credential_id"]
                 for r in conn.execute(
@@ -958,11 +1467,17 @@ class Library:
                     "WHERE outcome='OK' GROUP BY profile_id,provider_id"
                 )
             }
-        by_project = defaultdict(dict)
+        by_project, ids = defaultdict(dict), defaultdict(list)
         for key in keys:
             for place in key["places"]:
-                if not place["gone"]:
+                if place["gone"]:
+                    continue
+                if key["kind"] == "id":
+                    if key["id"] not in ids[place["project_id"]]:
+                        ids[place["project_id"]].append(key["id"])
+                else:
                     by_project[place["project_id"]].setdefault(key["id"], []).append(place)
+        home = os.path.normcase(Path.home())
         return [
             {
                 "id": row["id"],
@@ -971,6 +1486,20 @@ class Library:
                 "path": row["path"],
                 "owner": row["owner"],
                 "exists": os.path.isdir(row["path"]),
+                "computer": os.path.normcase(row["path"]) == home,
+                "remote": row["remote"],
+                "git_email": row["git_email"],
+                "ids": ids[row["id"]],
+                "files": [
+                    {
+                        "id": f["id"],
+                        "file": f["file"],
+                        "saved_at": f["saved_at"],
+                        "versions": f["versions"],
+                        "missing": not os.path.exists(os.path.join(row["path"], f["file"])),
+                    }
+                    for f in files[row["id"]]
+                ],
                 "connected_at": row["connected_at"],
                 "last_request_at": row["last_request_at"],
                 "connections": [
@@ -992,7 +1521,7 @@ class Library:
                 and {k: v for k, v in usage[row["id"]].items() if k != "profile_id"},
             }
             for row in rows
-            if by_project[row["id"]] or row["connected_at"]
+            if by_project[row["id"]] or ids[row["id"]] or row["connected_at"]
         ]
 
     def owners(self) -> list[str]:

@@ -41,6 +41,7 @@ SECRET_WORDS = frozenset(
         "KEY",
         "KEYS",
         "APIKEY",
+        "AUTHTOKEN",
         "TOKEN",
         "TOKENS",
         "SECRET",
@@ -526,7 +527,7 @@ def username_for(name: str, match: Match, variables: Mapping[str, str]) -> str |
                 if AWS_ID.fullmatch(value):
                     return value
         return None
-    value = variables.get(sibling)
+    value = next((v for n, v in variables.items() if n.upper() == sibling), "")
     return value if value and not looks_fake(value) else None
 
 

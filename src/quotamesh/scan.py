@@ -15,7 +15,7 @@ import stat
 import tomllib
 from collections.abc import Iterator
 from contextlib import suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from quotamesh import formats
@@ -254,6 +254,7 @@ class FileScan:
     ids: list[Found] = field(default_factory=list)  # project IDs, public keys: not secret
     tokens: list[tuple[str, str]] = field(default_factory=list)  # (variable, QuotaMesh token)
     problem: str | None = None
+    text: Secret | None = None  # a whole .env file, which is kept encrypted
 
 
 def is_link(entry: os.DirEntry) -> bool:
@@ -460,17 +461,20 @@ READERS = {
 }
 
 
-def read_file(path: Path, kind: str | None = None) -> FileScan:
-    """Recognise every secret in one file. Problems never include file content."""
+def read_file(path: Path, kind: str | None = None, prefix: str = "") -> FileScan:
+    """Recognise every secret in one file. Problems never include file content.
+
+    ``prefix`` names the tool whose file this is, for names that say too little: ``token``.
+    """
     kind = kind or file_kind(path.name, path.parent.name) or ("code" if is_code(path.name) else "")
     try:
-        if path.stat().st_size > (MAX_CODE if kind == "code" else MAX_BYTES):
-            return FileScan(problem="Larger than 64 KiB, so it was skipped")
+        if path.stat().st_size > (MAX_BYTES if kind in {"env", ""} else MAX_CODE):
+            return FileScan(problem="Too large, so it was skipped")
         content = path.read_bytes()
     except OSError:
         return FileScan(problem="Could not be read")
     if kind == "code":
-        return _recognise_rows(list(formats.code(content)), certain=True)
+        return recognise_rows(list(formats.code(content)), certain=True)
     try:
         if kind in {"env", ""}:
             rows = [
@@ -478,18 +482,20 @@ def read_file(path: Path, kind: str | None = None) -> FileScan:
                 for item in assignments(content)
                 if item.value is not None
             ]
-            return _recognise_rows(rows, content.decode("utf-8-sig").splitlines())
+            text = content.decode("utf-8")
+            scan = recognise_rows(rows, text.lstrip("\ufeff").splitlines())
+            return replace(scan, text=Secret(text)) if kind and rows else scan
         text = content.decode("utf-8-sig")
         if kind == "json":
             account = _service_account(text)
-            return account if account.found else _recognise_rows(list(formats.tree(text)))
+            return account if account.found else recognise_rows(list(formats.tree(text)))
         if kind == "toml":
             pairs = list(_flatten(tomllib.loads(text)))
             rows = [(name, value, _line_of(content, value), False) for name, value in pairs]
         elif kind == "pem":
             return _private_key(path.name, text.strip())
         elif kind == "plain":  # a file that is nothing but one token
-            rows = [(path.parent.name.lstrip(".") + "_token", text.strip(), 1, False)]
+            rows = [("token", text.strip(), 1, False)]
         elif kind == "link":
             fields = formats.LINKS.get((path.parent.name.lower(), path.name.lower()))
             fields = fields or formats.LINKS["", path.name.lower()]
@@ -498,7 +504,9 @@ def read_file(path: Path, kind: str | None = None) -> FileScan:
             rows = list(READERS[kind](text))
     except (EnvFileError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
         return FileScan(problem=str(exc) if isinstance(exc, EnvFileError) else "Not readable text")
-    return _recognise_rows(rows, text.splitlines())
+    if prefix:
+        rows = [(f"{prefix}_{name}", *rest) for name, *rest in rows]
+    return recognise_rows(rows, text.splitlines())
 
 
 def _other_rows(name: str, text: str) -> list[formats.Row]:
@@ -557,7 +565,7 @@ def _beside(lines: list[str], line: int) -> tuple[str | None, str | None, str | 
     )
 
 
-def _recognise_rows(
+def recognise_rows(
     rows: list[formats.Row], lines: list[str] | None = None, *, certain: bool = False
 ) -> FileScan:
     """``certain`` accepts only values that prove their own service, for text such as code."""
@@ -615,7 +623,7 @@ def read_pasted(text: str) -> FileScan:
     text = text.strip()
     if re.match(r"\{\s*\"", text):
         account = _service_account(text)
-        return account if account.found else _recognise_rows(list(formats.tree(text)))
+        return account if account.found else recognise_rows(list(formats.tree(text)))
     single = "\n" not in text or text.startswith("-----BEGIN")
     if single and not re.match(r"(?:export\s+)?[A-Za-z_]\w*\s*=", text):
         if looks_fake(text):
@@ -635,7 +643,7 @@ def read_pasted(text: str) -> FileScan:
         ]
     except EnvFileError as exc:
         return FileScan(problem=str(exc))
-    scan = _recognise_rows(rows, text.splitlines())
+    scan = recognise_rows(rows, text.splitlines())
     if not scan.found and not scan.ids and len(rows) == 1 and not looks_fake(rows[0][1]):
         # A single explicit line is saved even when the name gives no hint.
         name, value, line, _ = rows[0]

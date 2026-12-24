@@ -31,11 +31,21 @@ from quotamesh.vault import (
 )
 
 LOG = logging.getLogger("quotamesh")
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 
 def utc_now() -> str:
     return datetime.now(UTC).isoformat()
+
+
+def identity(kind: str, service: str, username: str | None, value: str) -> str:
+    """What makes a saved entry the same one again.
+
+    That is its value, except that two logins may share a password, and two services an ID.
+    """
+    if kind == "password" and username:
+        return f"password\0{username.lower()}\0{value}"
+    return f"id\0{service}\0{value}" if kind == "id" else value
 
 
 class _ThreadConnection:
@@ -361,6 +371,11 @@ class Store:
                 conn.execute("PRAGMA user_version=6")
             else:
                 self.vault = self._open_vault(conn)
+            if version < 7:
+                if not conn.in_transaction:
+                    conn.execute("BEGIN IMMEDIATE")
+                self._migrate_accounts(conn)
+                conn.execute("PRAGMA user_version=7")
         if os.name != "nt":
             self.path.chmod(0o600)
 
@@ -451,6 +466,75 @@ class Store:
         )
         if upgrade and rows:
             self._set(conn, "scrub_pending", "1")
+
+    def _migrate_accounts(self, conn: sqlite3.Connection) -> None:
+        """Schema v7: tags, accounts, end dates, kept .env files and other devices."""
+        for table, columns in {
+            "credentials": (
+                "uid TEXT NOT NULL DEFAULT ''",  # the same on every device
+                "tags TEXT NOT NULL DEFAULT '[]'",
+                "variable TEXT",  # the name it was found or pasted under
+                "email TEXT",
+                "account_json TEXT",  # what the service itself reports
+                "login_id INTEGER",  # the saved password of this account
+                "expires_at TEXT",
+                "expires_source TEXT",  # service, value or entered
+                "testable INTEGER NOT NULL DEFAULT 1",
+                "edited_at TEXT",  # last change made by the person, for other devices
+            ),
+            "project_profiles": ("remote TEXT", "git_email TEXT"),
+            "sightings": ("tracked INTEGER NOT NULL DEFAULT 0",),  # the file is in Git
+            "folders": ("read_at TEXT",),  # start of the last scan; code is re-read since then
+        }.items():
+            for column in columns:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
+        for statement in (
+            """CREATE TABLE devices (
+                id TEXT PRIMARY KEY, name TEXT NOT NULL, system TEXT NOT NULL DEFAULT '',
+                synced_at TEXT NOT NULL
+            )""",
+            """CREATE TABLE remote_places (
+                device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+                credential_id INTEGER NOT NULL REFERENCES credentials(id) ON DELETE CASCADE,
+                project TEXT NOT NULL, remote TEXT, file TEXT NOT NULL, line INTEGER NOT NULL,
+                name TEXT NOT NULL, commented INTEGER NOT NULL DEFAULT 0
+            )""",
+            "CREATE INDEX remote_places_key ON remote_places(credential_id)",
+            # Copies of .env files, sealed. Without a device they are this computer's own.
+            """CREATE TABLE env_files (
+                id INTEGER PRIMARY KEY,
+                device_id TEXT REFERENCES devices(id) ON DELETE CASCADE,
+                project_id INTEGER REFERENCES project_profiles(id) ON DELETE CASCADE,
+                project TEXT NOT NULL, remote TEXT, file TEXT NOT NULL, content TEXT NOT NULL,
+                digest TEXT NOT NULL, saved_at TEXT NOT NULL, current INTEGER NOT NULL DEFAULT 1
+            )""",
+            "CREATE INDEX env_files_project ON env_files(project_id)",
+        ):
+            conn.execute(statement)
+        from quotamesh.library import facts_of
+
+        for row in conn.execute(
+            "SELECT c.*,s.secret_value,(SELECT name FROM sightings g WHERE g.credential_id=c.id "
+            "ORDER BY g.id LIMIT 1) AS variable_name FROM credentials c "
+            "LEFT JOIN secrets s ON s.credential_id=c.id"
+        ).fetchall():
+            values: dict[str, Any] = {
+                "uid": secrets.token_hex(12),
+                "variable": row["variable_name"],
+            }
+            if row["secret_value"] is not None:
+                value = self.vault.open(row["secret_value"], f"credential:{row['id']}")
+                values |= facts_of(row["variable_name"] or "KEY", value, row)
+                same = identity(row["kind"], row["provider_id"], row["username"], value)
+                values["digest"] = self.vault.digest(same)
+                if not values["testable"]:
+                    # Earlier versions sent these to the check and showed them as rejected.
+                    values |= {"status": "ACTIVE", "status_reason": None}
+                    values |= {"checked_at": None, "next_check_at": None}
+            conn.execute(
+                "UPDATE credentials SET " + ",".join(k + "=?" for k in values) + " WHERE id=?",
+                [*values.values(), row["id"]],
+            )
 
     @staticmethod
     def _set(conn: sqlite3.Connection, key: str, value: str | None) -> None:
@@ -554,9 +638,7 @@ class Store:
 
     def _reject_duplicate(self, conn, provider, base_url, secret, env, exclude=0):
         if self._find_duplicate(conn, provider, base_url, secret, env, exclude) is not None:
-            raise DuplicateCredential(
-                "This key is already saved."
-            )
+            raise DuplicateCredential("This key is already saved.")
 
     def gateway_key(self) -> str:
         path = self.data_dir / "gateway-key"
@@ -685,7 +767,8 @@ class Store:
                 self._opened(r)
                 for r in conn.execute(
                     "SELECT c.*,s.secret_value,s.env_name FROM credentials c "
-                    "JOIN secrets s ON c.id=s.credential_id WHERE c.deleted_at IS NULL"
+                    "JOIN secrets s ON c.id=s.credential_id "
+                    "WHERE c.deleted_at IS NULL AND c.kind!='id'"
                 )
             ]
             states = {
@@ -717,6 +800,7 @@ class Store:
         secret = values.pop("secret_value")
         env = values.pop("env_name")
         values.update(
+            uid=secrets.token_hex(12),
             created_at=now,
             updated_at=now,
             **(self._identity(secret, env) | {k: values[k] for k in ("hint",) if k in values}),
