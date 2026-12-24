@@ -164,8 +164,7 @@
     const words = text.toLowerCase().split(/\s+/).filter(Boolean);
     const found = (...parts) => words.every(word => parts.join(' ').toLowerCase().includes(word));
     const labels = ids => ids.map(id => QM.key(id)?.label);
-    // A deleted project without copies of its files has nothing left to offer.
-    const projects = QM.state.projects.filter(project => project.exists || project.connected_at || project.keys.length);
+    const projects = QM.projects();
     const deleted = QM.state.projects.filter(project => !projects.includes(project) && missing(project).length && found(project.name, project.path));
     const remote = QM.state.elsewhere.filter(item => item.files.length && found(item.project, item.device, item.remote, ...labels(item.keys)));
     const waiting = QM.state.waiting.filter(folder => found(folder.name, folder.path));

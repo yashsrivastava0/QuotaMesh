@@ -161,14 +161,17 @@
     return remaining > 0 && (limit ? remaining <= limit / 10 : unit === 'usd' && remaining < 1);
   };
 
+  // Works, costs money, and every visitor of a website can take it.
+  QM.leaks = key => key.state === 'working' && !key.tags.includes('Public') && ['ai', 'search', 'payments', 'messaging'].includes(key.kind)
+    && QM.current(key).some(place => place.browser && !place.commented);
+
   // `weight` puts what stops an app or costs money first. From 7 on it is good to know, not urgent.
   QM.careIssues = state => {
     const items = [];
     const add = (kind, weight, cause, rest) => items.push({kind, weight, subject: QM.subject(kind, cause), ...rest});
     for (const key of state.keys.filter(item => item.enabled && item.kind !== 'id')) {
       const used = inUse(key), live = !['rejected', 'expired'].includes(key.state);
-      const money = ['ai', 'search', 'payments', 'messaging'].includes(key.kind) && !key.tags.includes('Public');
-      if (key.state === 'working' && money && QM.current(key).some(place => place.browser && !place.commented)) add('leak', 1, [key.id], {key});
+      if (QM.leaks(key)) add('leak', 1, [key.id], {key});
       if (key.replaced_at && used && live) add('stale', 4, [key.id, key.replaced_at], {key});
       else if (key.replaced_at && live) add('old', 6, [key.id, key.replaced_at], {key});
       if (key.replaced_at) continue;
@@ -200,7 +203,7 @@
       text: `Replaced ${QM.ago(key.replaced_at)}, and nothing here uses it. Delete it at ${key.service_name}, so nobody else can use it.`, main: key.manage_url && QM.external('Delete it there', key.manage_url, 'button')}),
     credit: ({key}) => ({key, title: `The credit of your ${QM.called(key)} ${QM.untilText(key.credit_ends_at)}`, text: key.credit ? `${QM.creditText(key.credit)}.` : 'Use it before it is gone.', main: key.billing_url && QM.external('Open its credit', key.billing_url, 'button')}),
     low: ({key}) => ({key, title: `${QM.where(key)}${QM.called(key)} is almost empty`, text: `${QM.creditText(key.credit)}.`, main: (key.billing_url || key.manage_url) && QM.external('Add credit', key.billing_url || key.manage_url, 'button')}),
-    renew: ({key}) => ({key, title: `Time to change ${QM.where(key)}${QM.called(key)}`, text: 'You asked to be reminded.', main: change(key)}),
+    renew: ({key}) => ({key, title: `${QM.where(key)}${QM.where(key) ? 't' : 'T'}ime to change the ${QM.called(key)}`, text: 'You asked to be reminded.', main: change(key)}),
     lost: ({project, row}) => {
       const names = lostNames(row);
       return {title: `${project.name}: ${row.file} has lost ${QM.count(names.length, 'line')}`, text: `${names.slice(0, 4).join(', ')}${names.length > 4 ? ` and ${names.length - 4} more` : ''}. QuotaMesh kept them.`, main: look('Bring them back', project)};

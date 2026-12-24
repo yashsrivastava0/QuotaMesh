@@ -56,6 +56,7 @@
       options.replaceChildren(...paths.map(path => h('li', null, h('label', null,
         h('input', {type: 'checkbox', checked: chosen.has(path), onchange: event => { chosen[event.target.checked ? 'add' : 'delete'](path); start.disabled = !chosen.size; }}),
         h('span', null, h('strong', null, path.split(/[\\/]/).filter(Boolean).pop()), h('span', {class: 'muted'}, path))))));
+      options.hidden = !paths.length;
       start.disabled = !chosen.size;
     };
     draw();
@@ -171,10 +172,10 @@
     const chip = (name, label, filterBy = name) => tally(name) > 0 && h('button', {type: 'button', class: 'stat ' + name, onclick: () => QM.showKeys({state: filterBy})},
       h('strong', null, String(tally(name))), h('span', null, label));
     const money = QM.moneyLeft();
-    const items = QM.attention(state), unowned = state.projects.filter(project => !project.owner);
+    const items = QM.attention(state), projects = QM.projects(), unowned = projects.filter(project => !project.owner);
     QM.fill(root,
       h('div', {class: 'page-head'}, h('div', null, h('h1', null, 'Home'),
-        h('p', {class: 'muted'}, `${QM.count(secrets.length, 'key')} in ${QM.count(state.projects.length, 'project')}`),
+        h('p', {class: 'muted'}, `${QM.count(secrets.length, 'key')} in ${QM.count(projects.length, 'project')}`),
         money.total > 0 && h('p', {class: 'muted small'}, `${QM.dollars(money.total)} of credit left at ${QM.count(money.services, 'service')}, as far as known`)),
       button('Add key', QM.addKey, 'primary')),
       h('div', {class: 'stats'}, chip('working', 'working'), chip('no_credit', 'no credit'), chip('limited', 'rate limited'), chip('rejected', 'rejected'), chip('expired', 'expired'), chip('blocked', 'blocked'), chip('unchecked', 'not checked')),
@@ -210,13 +211,14 @@
     reused: 'One leak opens every account with that password.',
   };
   function safety() {
-    const leaks = new Set(QM.careIssues(QM.state).filter(item => item.kind === 'leak').map(item => item.key.id)); // these are above
-    const habits = QM.risks().map(risk => ({...risk, keys: risk.keys.filter(key => risk.kind !== 'browser' || !leaks.has(key.id))}))
+    const habits = QM.risks().map(risk => ({...risk, keys: risk.keys.filter(key => risk.kind !== 'browser' || !QM.leaks(key))})) // these are above
       .filter(risk => risk.keys.length).map(({kind, name, keys}) => ({
-        subject: QM.subject(kind, keys.map(key => key.id)), title: `${name}: ${QM.count(keys.length, kind === 'reused' ? 'login' : 'key')}`,
+        kind, subject: QM.subject(kind, keys.map(key => key.id)), title: `${name}: ${QM.count(keys.length, kind === 'reused' ? 'login' : 'key')}`,
         text: ADVICE[kind] || QM.RISKS[kind].advice, label: 'Show', run: () => (keys.length === 1 ? QM.openKey(keys[0].id) : QM.showKeys({state: kind})),
       })).filter(risk => !QM.state.waved_off.includes(risk.subject));
-    const risks = [...QM.projectRisks().map(risk => ({...risk, run: event => QM.checkup(risk.project, event.currentTarget)})), ...habits];
+    // What others can read already comes first.
+    const open = habits.filter(({kind}) => ['git', 'browser'].includes(kind));
+    const risks = [...open, ...QM.projectRisks().map(risk => ({...risk, run: event => QM.checkup(risk.project, event.currentTarget)})), ...habits.filter(risk => !open.includes(risk))];
     return risks.length > 0 && h('section', {class: 'card'}, h('h2', null, 'Worth making safer'),
       rows('safety', risks.map(({subject, title, text, label, run}) => h('li', {class: 'issue'},
         h('div', {class: 'key-name'}, h('strong', null, title), h('span', {class: 'muted wrap'}, text)),

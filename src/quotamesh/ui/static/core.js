@@ -196,7 +196,7 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
       const same = twins(element, area), left = row >= 0 && (rows()[row] || rows().pop());
       const target = same[nth] || same[0]
         || (card && [...area.querySelectorAll('[data-id]')].find(item => item.dataset.id === card)?.querySelector('button,select'))
-        || (left && (left.querySelector(element.tagName) || left.querySelector('button,select')));
+        || (left && ([...left.querySelectorAll('button')].find(other => other.textContent === element.textContent) || left.querySelector(element.tagName) || left.querySelector('button,select')));
       for (const element of QM.solid([target, document.getElementById('main')])) {
         element.focus({preventScroll: true});
         if (document.activeElement === element) return;
@@ -235,6 +235,8 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
   QM.tile = key => h('span', {class: 'tile ' + key.kind, 'aria-hidden': 'true'}, (key.service_name || '?')[0].toUpperCase());
   QM.current = key => key.places.filter(place => !place.gone);
   QM.usedIn = key => [...new Set(QM.current(key).map(place => place.project))];
+  // A deleted project without keys is listed only for the copies of its files.
+  QM.projects = () => QM.state.projects.filter(project => project.exists || project.connected_at || project.keys.length);
   QM.key = id => QM.state.keys.find(key => key.id === id);
   QM.names = keys => keys.slice(0, 4).map(key => key.label).join(', ') + (keys.length > 4 ? ` and ${keys.length - 4} more` : '');
   // "Claude (3)" says little away from the list of keys, so a name that was made up reads "Claude key".
