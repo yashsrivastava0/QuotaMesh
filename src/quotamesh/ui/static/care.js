@@ -263,6 +263,27 @@
     button('Change this key…', () => QM.replaceKey(key)),
     !LOGINS.includes(key.kind) && button('It leaked', () => QM.replaceKey(key, {leaked: true}), 'quiet')];
 
+  // Where a key is besides this computer's files: "Vercel" when its project is deployed there, or a device.
+  QM.places = key => {
+    const deployed = QM.current(key).filter(place => !place.commented).flatMap(place => {
+      const project = QM.state.projects.find(item => item.id === place.project_id);
+      return (project?.checkup?.deployed || []).filter(({names}) => !names.length || names.includes(place.name)).map(({on}) => on);
+    });
+    return [...new Set([...deployed, ...key.elsewhere.map(place => place.device)])];
+  };
+
+  // Money that is left, each account once: several keys of one account report the same balance.
+  QM.moneyLeft = () => {
+    const accounts = new Map();
+    for (const key of QM.state.keys) {
+      if (key.credit?.unit !== 'usd' || !(key.credit.remaining > 0) || key.replaced_at) continue;
+      const same = key.credit.source === 'entered' ? key.id : key.account?.id || QM.account(key) || key.credit.remaining;
+      accounts.set(`${key.service} ${same}`, {service: key.service, left: key.credit.remaining});
+    }
+    const rows = [...accounts.values()];
+    return {total: rows.reduce((sum, row) => sum + row.left, 0), services: new Set(rows.map(row => row.service)).size};
+  };
+
   // --- A key that changes -----------------------------------------------------------------------------------
 
   QM.replaceKey = (key, {leaked = false} = {}) => {
