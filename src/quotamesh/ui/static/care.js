@@ -211,6 +211,58 @@
     });
   };
 
+  // --- Parts of a key's panel -------------------------------------------------------------------------------
+
+  const dateField = (label, name, moment, send, note) => {
+    const input = h('input', {type: 'date', name, value: moment ? QM.lastDay(moment).toLocaleDateString('sv') : '', onchange: () => send(input, {[name]: input.value || ''})});
+    return QM.field(label, input, note);
+  };
+  const later = (days, from = Date.now()) => new Date(new Date(from).setHours(12, 0, 0, 0) + days * DAY).toLocaleDateString('sv');
+
+  // What is worth knowing about this key, above everything else in its panel.
+  QM.keyNotes = (key, save) => [
+    key.replaced_at && h('p', {class: 'notice'}, `Replaced ${QM.ago(key.replaced_at)}. `,
+      ['rejected', 'expired'].includes(key.state) ? 'It is off, so you can remove it.'
+        : inUse(key) ? 'Some of your projects still use it.' : ['Delete it at ', key.manage_url ? QM.external(key.service_name, key.manage_url) : key.service_name, ', so nobody else can use it. '],
+      ' ', button('It was not replaced', () => save({replaced: false}), 'quiet small')),
+    key.notice && h('p', {class: 'notice'}, key.notice.text, ' ', QM.external('Read more', key.notice.source)),
+    key.renew_at && daysTo(key.renew_at) <= 0 && h('p', {class: 'notice'}, 'You asked to be reminded to change this key.'),
+    QM.forgotten(key) && h('p', {class: 'notice'}, QM.usedIn(key).length ? 'It works, but its project has not been touched for half a year. ' : 'It works, but nothing here uses it. ',
+      key.manage_url && ['Delete it at ', QM.external(key.service_name, key.manage_url), ' if you do not need it.']),
+  ];
+
+  // Under the credit: when it ends, and what to do once it is paid for.
+  QM.keyMoney = (key, send) => [
+    (key.credit || key.credit_ends_at) && [
+      dateField('Credit ends on', 'credit_ends', key.credit_ends_at, send, key.credit_days ? `Bought credit lasts ${key.credit_days === 365 ? 'a year' : `${key.credit_days} days`} there.` : ''),
+      key.credit_days > 0 && !key.credit_ends_at && button('I bought it today', event => QM.act(event.currentTarget, () => QM.api(`/api/keys/${key.id}`, {credit_ends: later(key.credit_days)}, 'PATCH'), 'Saved')),
+    ],
+    h('div', {class: 'actions'},
+      key.billing_url && QM.external('Add credit', key.billing_url, 'button'),
+      ['no_credit', 'limited'].includes(key.state) && (key.paid_at && daysTo(key.paid_at) > -1 / 24
+        ? h('span', {class: 'muted small'}, 'Looking every two minutes, because you have just paid.')
+        : key.checkable && button('I have just paid', event => QM.act(event.currentTarget, () => QM.api(`/api/keys/${key.id}/paid`, {}), 'QuotaMesh looks every two minutes for an hour.'))),
+      key.limits_url && QM.external('Set a spending limit', key.limits_url, 'button quiet')),
+  ];
+
+  // Which button of the sign-in page belongs to this account.
+  QM.signIn = (key, send) => {
+    const input = h('input', {type: 'text', name: 'sign_in', list: 'sign-in-ways', maxlength: 60, value: key.sign_in || '', placeholder: 'Google, GitHub, password…', autocomplete: 'off', onchange: () => send(input, {sign_in: input.value})});
+    return [QM.field('How you sign in there', input), h('datalist', {id: 'sign-in-ways'}, ['Google', 'GitHub', 'Email and password', 'Microsoft', 'Apple', 'Link by email', 'Company sign-in'].map(way => h('option', {value: way})))];
+  };
+
+  QM.renewField = (key, send) => [dateField('Remind me to change it on', 'renew', key.renew_at, send),
+    !key.renew_at && button('In three months', event => QM.act(event.currentTarget, () => QM.api(`/api/keys/${key.id}`, {renew: later(90)}, 'PATCH'), 'Saved'), 'quiet')];
+
+  QM.givenTo = key => key.given.length > 0 && h('section', null, h('h3', null, 'Given to'),
+    h('ul', {class: 'places'}, key.given.map(({person, at}) => h('li', null, h('strong', null, person), h('span', null, QM.time(at)),
+      button('Show all of theirs', () => QM.showKeys({text: person}), 'quiet small', {'aria-label': `Show all keys given to ${person}`})))),
+    h('p', {class: 'muted small'}, 'If they leave, change these keys.'));
+
+  QM.changeButtons = key => key.kind !== 'id' && !key.replaced_at && [
+    button('Change this key…', () => QM.replaceKey(key)),
+    !LOGINS.includes(key.kind) && button('It leaked', () => QM.replaceKey(key, {leaked: true}), 'quiet')];
+
   // --- A key that changes -----------------------------------------------------------------------------------
 
   QM.replaceKey = (key, {leaked = false} = {}) => {
