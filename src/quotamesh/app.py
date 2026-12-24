@@ -21,6 +21,7 @@ from quotamesh.config import data_directory
 from quotamesh.library import Library, LibraryError
 from quotamesh.lifecycle import process_lock
 from quotamesh.routes.dashboard import router as dashboard_router
+from quotamesh.routes.desktop import router as desktop_router
 from quotamesh.routes.gateway import router as gateway_router
 from quotamesh.routes.library import router as library_router
 from quotamesh.routes.proxy import router as proxy_router
@@ -115,6 +116,7 @@ def create_app(
     app.state.activity = ActivityFeed()
     app.state.library = Library(store)
     app.state.demo_folder = None  # the only folder `quotamesh demo` may read
+    app.state.desktop = None  # the desktop app's native dialogs, when it runs inside one
     app.state.scan = None  # progress of a running folder scan
     app.state.checking = set()  # ids of keys being checked right now
     app.state.check_slots = asyncio.Semaphore(4)
@@ -129,6 +131,7 @@ def create_app(
     app.include_router(session_router)
     app.include_router(library_router)
     app.include_router(proxy_router)
+    app.include_router(desktop_router)
 
     @app.exception_handler(LibraryError)
     async def refused(request: Request, exc: LibraryError):

@@ -13,6 +13,7 @@ import re
 import stat
 import tomllib
 from collections.abc import Iterator
+from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -77,6 +78,24 @@ SKIPPED = frozenset(
     ]
 )
 HOME_SKIPPED = frozenset({"appdata", "library", "application data"})  # only directly in the home
+# Folders in the home that hold media, downloads or installed tools rather than your projects.
+NOT_PROJECTS = frozenset(
+    [
+        "library",
+        "applications",
+        "downloads",
+        "movies",
+        "music",
+        "pictures",
+        "public",
+        "go",
+        "anaconda3",
+        "miniconda3",
+        "miniforge3",
+        "google-cloud-sdk",
+        "homebrew",
+    ]
+)
 TEMPLATE_WORDS = frozenset(
     ["example", "examples", "sample", "template", "tmpl", "dist", "defaults", "default", "schema"]
 )
@@ -187,6 +206,26 @@ def file_kind(name: str, parent: str = "") -> str | None:
     if any(fnmatch.fnmatch(lower, pattern) for pattern in JSON_NAMES):
         return "json"
     return None
+
+
+def likely_folders(home: Path) -> list[Path]:
+    """Folders directly in the home that may hold projects, such as Desktop or Developer.
+
+    Only their names are read here. macOS asks before the first look inside Desktop or Documents.
+    """
+    found = []
+    try:
+        with os.scandir(home) as entries:
+            for entry in entries:
+                name = entry.name.lower()
+                if name.startswith(".") or name in NOT_PROJECTS or name in SKIPPED:
+                    continue
+                with suppress(OSError):
+                    if not is_link(entry) and entry.is_dir(follow_symlinks=False):
+                        found.append(Path(entry.path))
+    except OSError:
+        return []
+    return sorted(found)
 
 
 def walk(root: Path) -> Iterator[Path]:

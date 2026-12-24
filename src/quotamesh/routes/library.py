@@ -97,6 +97,7 @@ def snapshot(app) -> dict:
             "autostart": autostart.enabled() if autostart.supported() and not demo else None,
         },
         "demo": demo,
+        "desktop": app.state.desktop is not None,
     }
 
 
@@ -299,11 +300,11 @@ def save_settings(request: Request, body: Preferences):
     values = body.model_dump(exclude_none=True)
     if "autostart" in values:
         if request.app.state.demo_folder or not autostart.supported():
-            raise LibraryError("This is available on Windows only, and not in the demo.")
+            raise LibraryError("Only on Windows and in the Mac app, and not in the demo.")
         try:
             autostart.switch(values.pop("autostart"), request.url.port or 8787)
         except OSError:
-            raise LibraryError("Windows did not allow this change.") from None
+            raise LibraryError("Your computer did not allow this change.") from None
     for name, value in values.items():
         request.app.state.store.set_setting(name, str(int(value)))
     request.app.state.activity.changed()

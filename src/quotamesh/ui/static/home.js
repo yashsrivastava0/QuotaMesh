@@ -14,6 +14,13 @@
   };
 
   QM.pickFolder = async onpick => {
+    if (QM.state.desktop) {
+      try {
+        const {path} = await QM.api('/api/desktop/folder', {});
+        if (path) onpick(path);
+      } catch (error) { QM.toast(error.message, true); }
+      return;
+    }
     const body = h('div', {class: 'stack'});
     const dialog = QM.dialog('Choose a folder', body);
     const show = async path => {
@@ -121,7 +128,7 @@
       h('section', {class: 'card'}, h('h2', null, 'Needs attention'),
         list.length ? h('ul', {class: 'rows'}, list.map(item => {
           if (item.kind === 'key') return keyIssue(item.key);
-          if (item.kind === 'folder') return h('li', {class: 'issue'}, h('div', {class: 'key-name'}, h('strong', null, 'A folder is missing'), h('span', {class: 'muted'}, item.folder.path)), h('a', {class: 'button', href: '/settings'}, 'Settings'));
+          if (item.kind === 'folder') return h('li', {class: 'issue'}, h('div', {class: 'key-name'}, h('strong', null, item.folder.exists ? 'A folder cannot be read' : 'A folder is missing'), h('span', {class: 'muted'}, item.folder.path, item.folder.exists && `. ${item.folder.problem}`)), h('a', {class: 'button', href: '/settings'}, 'Settings'));
           return h('li', {class: 'issue'}, h('div', {class: 'key-name'}, h('strong', null, `${QM.count(item.keys.length, 'key')} without a known service`), h('span', {class: 'muted'}, item.keys.slice(0, 4).map(key => key.label).join(', '))),
             button(item.keys.length === 1 ? 'Name it' : 'Name them', () => (item.keys.length === 1 ? QM.openKey(item.keys[0].id) : QM.showKeys({text: 'unknown'}))));
         })) : h('p', {class: 'muted'}, 'Nothing right now.')),
@@ -143,7 +150,8 @@
       const empty = !folders.length && !keys.length;
       if (empty && root.querySelector('.welcome')) return; // Keep the ticked boxes.
       if (empty) welcome();
-      else if (scan && !keys.length) root.replaceChildren(h('div', {class: 'welcome'}, h('h1', null, 'Looking for keys…'), scanning()));
+      else if (scan && !keys.length) root.replaceChildren(h('div', {class: 'welcome'}, h('h1', null, 'Looking for keys…'),
+        QM.state.desktop && h('p', {class: 'lead'}, 'QuotaMesh reads the .env files in your project folders and keeps the keys encrypted on this computer. You can change the folders in Settings.'), scanning()));
       else if (!QM.busy(root)) dashboard();
     },
   };

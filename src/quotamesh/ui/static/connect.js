@@ -44,7 +44,7 @@
       h('p', null, `This project will get its ${names} key from QuotaMesh. When a key is empty, limited or rejected, the next key paid by ${project.owner} takes over.`),
       changes(plan), kept(plan),
       h('p', {class: 'notice'}, 'QuotaMesh has to be running whenever this project makes a call. Undo puts these lines back.'),
-      autostart === false && h('label', {class: 'option'}, start, h('span', null, h('strong', null, 'Start QuotaMesh with Windows'), h('span', {class: 'muted'}, 'It runs in the background, without a window.'))),
+      autostart === false && h('label', {class: 'option'}, start, h('span', null, h('strong', null, QM.state.desktop ? 'Open QuotaMesh when I sign in' : 'Start QuotaMesh with Windows'), h('span', {class: 'muted'}, QM.state.desktop ? 'It opens in the menu bar, without a window.' : 'It runs in the background, without a window.'))),
       plan.needs_recovery && h('p', null, 'The real key leaves the file, so save a recovery file first. It is your copy if this computer breaks.'),
       h('div', {class: 'actions end'}, button('Cancel', () => dialog.close()),
         button(plan.needs_recovery ? 'Save recovery file, then connect' : 'Connect', event => (plan.needs_recovery ? QM.recoveryDialog(() => run(null)) : run(event.currentTarget)), 'primary')),

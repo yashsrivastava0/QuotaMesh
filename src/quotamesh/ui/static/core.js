@@ -223,6 +223,8 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
   QM.field = (label, control, help) => h('label', {class: 'field'}, h('span', null, label), control, help && h('small', null, help));
 
   QM.copyKey = (key, button) => QM.act(button, async () => {
+    // The desktop app copies by itself, so the value never reaches this page.
+    if (QM.state.desktop) { await QM.api(`/api/desktop/keys/${key.id}/copy`, {}); return; }
     const {value} = await QM.api(`/api/keys/${key.id}/reveal`, {});
     await navigator.clipboard.writeText(value);
   }, `Copied ${key.label}`);
@@ -232,7 +234,7 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
   QM.attention = state => {
     const items = [];
     const used = key => QM.current(key).some(place => !place.commented);
-    for (const folder of state.folders.filter(f => !f.exists)) items.push({kind: 'folder', folder});
+    for (const folder of state.folders.filter(f => !f.exists || f.problem)) items.push({kind: 'folder', folder});
     // A connected project has already moved on to another key, so there is nothing to do.
     const covered = key => QM.current(key).every(place => place.connected || place.commented) && QM.siblings(key).length > 0;
     for (const key of state.keys.filter(k => k.enabled && used(k) && !covered(k))) {

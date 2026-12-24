@@ -14,7 +14,7 @@
       state.scan && h('p', {class: 'notice busy', role: 'status'}, `Looking in ${state.scan.folder}…`),
       state.folders.length ? h('ul', {class: 'rows'}, state.folders.map(folder => h('li', {class: 'issue'},
         h('div', {class: 'key-name'}, h('strong', {class: 'path'}, folder.path),
-          h('span', {class: folder.exists ? 'muted' : 'warn'}, folder.exists ? ['Scanned ', QM.time(folder.scanned_at), ` · ${QM.count(folder.files, 'file')} with settings`] : 'This folder no longer exists')),
+          h('span', {class: folder.exists && !folder.problem ? 'muted' : 'warn'}, folder.exists && folder.problem ? folder.problem : folder.exists ? ['Scanned ', QM.time(folder.scanned_at), ` · ${QM.count(folder.files, 'file')} with settings`] : 'This folder no longer exists')),
         button('Stop watching', async event => {
           const sure = await QM.confirm('Stop watching this folder?', `${folder.path}. Its keys stay saved in QuotaMesh and its files are not changed.`, 'Stop watching', false);
           if (sure) QM.act(event.target, () => QM.api('/api/folders/' + folder.id, undefined, 'DELETE'), 'Done');
@@ -28,6 +28,13 @@
     const dialog = QM.dialog('Save a recovery file', h('form', {class: 'stack', onsubmit: async event => {
       event.preventDefault();
       if (first.value !== second.value) { QM.toast('The two passphrases are different.', true); return; }
+      if (QM.state.desktop) {
+        const done = await QM.act(event.submitter, () => QM.api('/api/desktop/recovery', {passphrase: first.value}), result => (result.saved ? 'Recovery file saved' : 'Nothing was saved'));
+        if (!done?.saved) return;
+        dialog.close();
+        onsaved?.();
+        return;
+      }
       const file = await QM.act(event.submitter, async () => (await QM.request('/api/recovery', {passphrase: first.value})).blob(), 'Recovery file saved to your downloads');
       if (!file) return;
       const url = URL.createObjectURL(file);
@@ -70,9 +77,10 @@
   function startup() {
     const {autostart} = QM.state.settings;
     if (autostart === null) return '';
-    return h('section', {class: 'card'}, h('h2', null, 'Start with Windows'), h('label', {class: 'option'},
+    const how = QM.state.desktop ? 'It opens in the menu bar, without a window.' : 'It runs in the background, without a window. Open it with `quotamesh open` or your bookmark.';
+    return h('section', {class: 'card'}, h('h2', null, QM.state.desktop ? 'Open at login' : 'Start with Windows'), h('label', {class: 'option'},
       h('input', {type: 'checkbox', name: 'autostart', checked: autostart, onchange: event => QM.act(event.target, () => QM.api('/api/settings', {autostart: event.target.checked}), 'Saved')}),
-      h('span', null, h('strong', null, 'Start QuotaMesh when I sign in'), h('span', {class: 'muted'}, 'Connected projects need it. It runs in the background, without a window. Open it with `quotamesh open` or your bookmark.'))));
+      h('span', null, h('strong', null, 'Start QuotaMesh when I sign in'), h('span', {class: 'muted'}, `Connected projects need it. ${how}`))));
   }
 
   // In display order.

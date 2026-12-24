@@ -11,10 +11,12 @@ import json
 import os
 import re
 import secrets
+import sys
 import threading
 import time
 from collections import defaultdict
 from collections.abc import Callable
+from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -23,12 +25,17 @@ from quotamesh.config import registry
 from quotamesh.engine.select import quota_key
 from quotamesh.envfile import suggested_plan
 from quotamesh.recognize import TOKEN_PREFIX, in_browser
-from quotamesh.scan import FileScan, Found, project_root, read_file, walk
+from quotamesh.scan import FileScan, Found, likely_folders, project_root, read_file, walk
 from quotamesh.services import CATEGORIES, service, services
 from quotamesh.store import Store, utc_now
 from quotamesh.vault import mask
 
 EVENT_LIMIT = 500
+NOT_ALLOWED = "QuotaMesh may not open this folder." + (
+    " Allow it in System Settings, Privacy & Security, Files and Folders."
+    if sys.platform == "darwin"
+    else ""
+)
 STATES = {
     "working": "Working",
     "no_credit": "No credit",
@@ -89,6 +96,22 @@ class Library:
             )
             return {"id": cursor.lastrowid, "path": str(folder)}
 
+    def add_usual_folders(self, home: Path | None = None) -> int:
+        """Add the home's project folders once, for the desktop app's first start.
+
+        It never happens again, so folders that were removed later stay removed.
+        """
+        if self.store.setting("usual_folders_added"):
+            return 0
+        added = 0
+        if not self.folders():
+            for folder in likely_folders(home or Path.home()):
+                with suppress(LibraryError):
+                    self.add_folder(str(folder))
+                    added += 1
+        self.store.set_setting("usual_folders_added", utc_now())
+        return added
+
     def remove_folder(self, identifier: int) -> None:
         """Stop watching a folder. Its keys stay saved; their places are marked as gone."""
         with self.store.connection() as conn:
@@ -141,6 +164,13 @@ class Library:
                 conn.execute(
                     "UPDATE folders SET problem=? WHERE id=?", ("Folder not found", identifier)
                 )
+            return {"files": 0, "keys": 0, "new": 0, "ms": 0}
+        try:
+            os.scandir(folder).close()
+        except OSError:
+            # Not the same as an empty folder: its keys must not be marked as gone.
+            with self.store.connection() as conn:
+                conn.execute("UPDATE folders SET problem=? WHERE id=?", (NOT_ALLOWED, identifier))
             return {"files": 0, "keys": 0, "new": 0, "ms": 0}
         cache: dict = {}
         files, keys, new = [], set(), []
