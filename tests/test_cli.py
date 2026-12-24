@@ -3,6 +3,8 @@
 import os
 import signal
 import socket
+import subprocess
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -91,7 +93,8 @@ def test_the_demo_deletes_its_folder_when_a_signal_stops_it(monkeypatch):
 def test_help_lists_the_current_commands_only():
     result = CliRunner().invoke(cli, ["--help"])
     assert result.exit_code == 0
-    for name in ("start", "open", "scan", "list", "backup", "restore", "key", "demo"):
+    names = ("start", "open", "scan", "list", "backup", "restore", "key", "demo")
+    for name in names:
         assert name in result.stdout
     for name in ("doctor", "profile", "import-env", "fake-upstream"):
         assert name not in result.stdout
@@ -101,3 +104,10 @@ def test_open_explains_a_server_that_is_not_running(tmp_path, monkeypatch):
     monkeypatch.setenv("QUOTAMESH_DATA_DIR", str(tmp_path))
     result = CliRunner().invoke(cli, ["open"])
     assert result.exit_code == 1 and "quotamesh start" in result.stdout
+
+
+def test_the_commands_start_without_the_server():
+    """Its packages take half a second to load, which is long before every commit."""
+    heavy = "{'fastapi','httpx','uvicorn','keyring'}"
+    code = f"import sys, quotamesh.cli; sys.exit(bool({heavy} & set(sys.modules)))"
+    assert subprocess.run([sys.executable, "-c", code], check=False).returncode == 0

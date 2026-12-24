@@ -1,4 +1,7 @@
-"""Commands: start the dashboard, scan folders, list keys, back up and restore."""
+"""Commands: start the dashboard, scan folders, list keys, back up and restore.
+
+The server's packages take half a second to load, so only the commands that need them do it.
+"""
 
 from __future__ import annotations
 
@@ -15,19 +18,15 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Annotated
 
-import httpx
 import typer
-import uvicorn
 from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
 
 from quotamesh import __version__
-from quotamesh.app import create_app
 from quotamesh.config import data_directory
 from quotamesh.envfile import EnvFileError, is_placeholder, parse_env, provider_for
 from quotamesh.lifecycle import process_lock
-from quotamesh.security import mint_bootstrap_token
 from quotamesh.store import Store
 from quotamesh.vault import MIN_PASSPHRASE, VaultError
 
@@ -48,6 +47,10 @@ def version(version: bool = typer.Option(False, "--version", is_eager=True)):
 
 def run_server(server, port, browser):
     """Open a browser only once Uvicorn is ready to accept the bootstrap request."""
+    import uvicorn
+
+    from quotamesh.security import mint_bootstrap_token
+
     runner = uvicorn.Server(
         uvicorn.Config(
             server,
@@ -75,6 +78,8 @@ def run_server(server, port, browser):
 
 
 def local_client(port):
+    import httpx
+
     path = data_directory() / "gateway-key"
     if not path.exists():
         console.print("Start QuotaMesh first with `quotamesh start`.", markup=False)
@@ -150,6 +155,8 @@ def start(
     ] = None,
 ) -> None:
     """Start QuotaMesh and open its dashboard."""
+    from quotamesh.app import create_app
+
     if env_file is not None:
         load_env_file(env_file)
     require_port(port)
@@ -189,6 +196,8 @@ def open_dashboard(
     ] = False,
 ) -> None:
     """Open the running dashboard with a fresh one-time login link (valid for 2 minutes)."""
+    import httpx
+
     try:
         with local_client(port) as client:
             response = client.post("/api/session/link")
