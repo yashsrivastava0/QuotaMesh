@@ -223,7 +223,10 @@ def _searches() -> list[tuple[bytes, re.Pattern[str]]]:
 
 
 SEARCHES: list[tuple[bytes, re.Pattern[str]]] = []
-ASSIGNED = re.compile(r"([A-Za-z_$][\w$]*)[\"']?\s*(?::\s*[\w.<>\[\]]+\s*)?(?::|=|=>|,)\s*[\w.(]*$")
+# The name before a value: ``name = "``, ``name: "``, ``env["NAME"] = "`` or ``set("NAME", "``.
+ASSIGNED = re.compile(
+    r"([A-Za-z_$][\w$]*)\\?[\"']?\]?\s*(?::\s*[\w.<>\[\]]+\s*)?(?::|=|=>|,)\s*[\w.(]*$"
+)
 
 
 def code(content: bytes) -> Iterator[Row]:

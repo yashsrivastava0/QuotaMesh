@@ -569,10 +569,15 @@ def _beside(lines: list[str], line: int) -> tuple[str | None, str | None, str | 
     )
 
 
+BEARER = re.compile(r"\s*Bearer\s+", re.IGNORECASE)
+
+
 def recognise_rows(
     rows: list[formats.Row], lines: list[str] | None = None, *, certain: bool = False
 ) -> FileScan:
     """``certain`` accepts only values that prove their own service, for text such as code."""
+    # A header holds the key behind a word: "Authorization": "Bearer …".
+    rows = [(name, BEARER.sub("", value), line, commented) for name, value, line, commented in rows]
     active = {name: value for name, value, _, commented in rows if not commented}
     nearby = {} if certain else addresses(active.items())
     scan, seen = FileScan(), set()

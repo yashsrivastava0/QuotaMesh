@@ -44,6 +44,7 @@ SECRET_WORDS = frozenset(
         "AUTHTOKEN",
         "TOKEN",
         "TOKENS",
+        "AUTHORIZATION",
         "SECRET",
         "SECRETS",
         "CREDENTIAL",
@@ -446,6 +447,7 @@ ID_WORDS = frozenset(["ID", "SID", "GUID", "UUID"])
 # Words that end an identifier by themselves, once the service is known: GOOGLE_CLOUD_PROJECT.
 THINGS = frozenset(
     ["PROJECT", "ORG", "ORGANIZATION", "TEAM", "ACCOUNT", "TENANT", "WORKSPACE", "BUCKET", "DOMAIN"]
+    + ["REF"]
 )
 # What an ID without a service may belong to: PROJECT_ID, TEAM_ID.
 OWNERS_OF_IDS = THINGS | frozenset(

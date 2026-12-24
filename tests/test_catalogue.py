@@ -6,9 +6,9 @@ import base64
 import json
 
 import pytest
-from test_recognize import CLAUDE, GOOGLE, HEX, fake
+from test_recognize import CLAUDE, GOOGLE, HEX, OPENAI, fake
 
-from quotamesh import formats
+from quotamesh import formats, tools
 from quotamesh.recognize import (
     addresses,
     expiry_of,
@@ -82,6 +82,11 @@ def test_more_services_are_recognised(name, value, expected):
         ("VERCEL_PROJECT_ID", fake("prj_", 28), "Vercel · Project ID"),
         ("VERCEL_ORG_ID", fake("team_", 24), "Vercel · Org ID"),
         ("AWS_ACCOUNT_ID", "123456789012", "AWS · Account ID"),
+        ("RENDER_SERVICE_ID", fake("srv-", 20), "Render · Service ID"),
+        ("CLOUDFLARE_ACCOUNT_ID", fake("", 32, HEX), "Cloudflare · Account ID"),
+        ("CLOUDFLARE_ZONE_ID", fake("", 32, HEX), "Cloudflare · Zone ID"),
+        ("SUPABASE_PROJECT_REF", "abcdefghijklmnopqrst", "Supabase · Project ref"),
+        ("GOOGLE_CLOUD_PROJECT", "my-shop-4821", "Google Cloud · Project"),
         ("GOOGLE_CLOUD_PROJECT", "my-shop-prod", "Google Cloud · Project"),
         ("NEXT_PUBLIC_FIREBASE_PROJECT_ID", "my-shop", "Firebase · Project ID"),
         ("GOOGLE_CLIENT_ID", "12345-abc.apps.googleusercontent.com", "Google sign-in · Client ID"),
@@ -279,6 +284,30 @@ def test_keys_written_into_code(tmp_path):
     }
     assert [f.commented for f in result.found] == [False, False, True]
     assert is_code("app.tsx") and not is_code("jquery.min.js") and not is_code("notes.txt")
+
+
+def test_keys_in_a_notebook_keep_their_names(tmp_path):
+    source = [
+        f"client = Anthropic(api_key='{CLAUDE}')\n",
+        f'os.environ["OPENAI_API_KEY"] = "{OPENAI}"\n',
+    ]
+    text = json.dumps({"cells": [{"cell_type": "code", "source": source}]}, indent=1)
+    names = {f.name: f.match.service for f in scan(tmp_path, "try.ipynb", text).found}
+    assert names == {"api_key": "anthropic", "OPENAI_API_KEY": "openai"}
+
+
+def test_settings_of_ai_programs_hold_keys_of_their_servers(tmp_path):
+    token, header = fake("gh" + "p_", 36), fake("lin" + "_api_", 40)
+    servers = {
+        "github": {"command": "npx", "env": {"GITHUB_PERSONAL_ACCESS_TOKEN": token}},
+        "linear": {"url": "https://x", "headers": {"Authorization": f"Bearer {header}"}},
+        "own": {"url": "https://y", "headers": {"Authorization": f"Bearer {fake('', 40)}"}},
+    }
+    file = tmp_path / "claude_desktop_config.json"
+    file.write_text(json.dumps({"mcpServers": servers}))
+    result = tools.read(file, "tree").found
+    assert [f.match.service for f in result] == ["github", "linear", "unknown"]
+    assert result[1].value.reveal() == header
 
 
 def test_code_is_walked_only_when_asked_and_only_when_changed(tmp_path):
