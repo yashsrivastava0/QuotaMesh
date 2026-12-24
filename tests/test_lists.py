@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import csv
 import io
+import os
 import re
+import stat
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -17,6 +19,7 @@ from test_library_api import app, browser, client_for  # noqa: F401 - fixtures
 from test_recognize import CLAUDE, HEX, OPENAI, fake
 
 from quotamesh import lists
+from quotamesh.desktop import SAVED_FILES
 from quotamesh.library import Library, LibraryError, NotFound
 from quotamesh.scan import read_pasted
 from quotamesh.services import Notice
@@ -529,3 +532,39 @@ async def test_readable_values_need_the_browser_and_a_clear_yes(app, filled):  #
         assert (await program.get("/api/calendar")).status_code == 200
         refused = await program.post("/api/passwords", json={"understood": True})
         assert refused.status_code == 401 and OPENAI not in refused.text
+
+
+async def test_the_desktop_app_saves_the_files_itself(app, filled, tmp_path):  # noqa: F811
+    class Shell:
+        system, save, asked = "mac", None, []
+
+        def choose_save_file(self, name):
+            self.asked.append(name)
+            return self.save
+
+    path = "/api/desktop/passwords"
+    assert (await filled.post(path, json={"understood": True})).status_code == 404
+    shell = app.state.desktop = Shell()
+    assert (await filled.post(path, json={})).status_code == 400 and not shell.asked
+    assert (await filled.post(path, json={"understood": True})).json() == {"saved": False}
+    shell.save = tmp_path / "absent/file"
+    refused = await filled.post("/api/desktop/calendar")
+    assert refused.json()["error"]["message"] == "The file could not be saved there."
+    for name, body in {
+        "calendar": None,
+        "handover": {"owner": "Acme"},
+        "passwords": {"understood": True},
+    }.items():
+        shell.save = write(tmp_path / name, "much longer than the new one" * 999)
+        os.chmod(shell.save, 0o644)
+        reply = await filled.post(f"/api/desktop/{name}", json=body)
+        assert reply.json() == {"saved": True} and OPENAI not in reply.text
+        content = shell.save.read_bytes()
+        assert (OPENAI.encode() in content) == (name == "passwords")
+        assert b"longer" not in content
+        if os.name != "nt":
+            assert stat.S_IMODE(shell.save.stat().st_mode) == 0o600
+    assert {os.path.splitext(name)[1] for name in shell.asked} <= SAVED_FILES.keys()
+    async with client_for(app) as program:
+        program.headers["Authorization"] = f"Bearer {app.state.local_key}"
+        assert (await program.post(path, json={"understood": True})).status_code == 401

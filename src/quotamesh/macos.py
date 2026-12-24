@@ -17,7 +17,7 @@ import objc
 import WebKit
 from PyObjCTools import AppHelper
 
-from quotamesh.desktop import DesktopApp
+from quotamesh.desktop import SAVED_FILES, DesktopApp
 
 NAME = "QuotaMesh"
 SIZE, SMALLEST = (1180, 800), (720, 520)
@@ -73,7 +73,7 @@ class MacShell:
             bring_forward()
             panel = AppKit.NSSavePanel.savePanel()
             panel.setNameFieldStringValue_(name)
-            panel.setMessage_("Keep this file somewhere other than this computer.")
+            panel.setMessage_(SAVED_FILES[Path(name).suffix][1] + ".")
             return Path(str(panel.URL().path())) if panel.runModal() == OK else None
 
         return self.app.on_main(ask)
