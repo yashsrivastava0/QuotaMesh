@@ -17,7 +17,7 @@ import objc
 import WebKit
 from PyObjCTools import AppHelper
 
-from quotamesh.desktop import DesktopApp
+from quotamesh.desktop import DesktopApp, forget_later
 
 NAME = "QuotaMesh"
 SIZE, SMALLEST = (1180, 800), (720, 520)
@@ -78,14 +78,22 @@ class MacShell:
 
         return self.app.on_main(ask)
 
-    def copy(self, text: str) -> None:
+    def copy(self, text: str, *, secret: bool = False) -> None:
+        board = AppKit.NSPasteboard.generalPasteboard()
+
         def write():
-            board = AppKit.NSPasteboard.generalPasteboard()
             board.clearContents()
             board.setString_forType_(text, AppKit.NSPasteboardTypeString)
             board.setString_forType_("", CONCEALED)
+            return board.changeCount()
 
-        self.app.on_main(write)
+        def forget():
+            if board.changeCount() == ours:  # nothing else was copied since
+                board.clearContents()
+
+        ours = self.app.on_main(write)
+        if secret:
+            forget_later(lambda: self.app.later(forget))
 
     def notify(self, text: str) -> None:
         def show():

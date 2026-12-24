@@ -19,7 +19,7 @@ from pathlib import Path
 
 import clr
 
-from quotamesh.desktop import STOP_SECONDS, DesktopApp
+from quotamesh.desktop import STOP_SECONDS, DesktopApp, forget_later
 from quotamesh.instance import listen
 
 NAME = "QuotaMesh"
@@ -154,7 +154,9 @@ class WindowsShell:
 
         return self.app.on_main(ask)
 
-    def copy(self, text: str) -> None:
+    def copy(self, text: str, *, secret: bool = False) -> None:
+        number = ctypes.windll.user32.GetClipboardSequenceNumber
+
         def write():
             data = Forms.DataObject()
             data.SetData("UnicodeText", text)
@@ -162,8 +164,15 @@ class WindowsShell:
                 nothing = System.Array[System.Byte](bytes(4))
                 data.SetData(name, System.IO.MemoryStream(nothing))
             Forms.Clipboard.SetDataObject(data, True, 10, 50)
+            return number()
 
-        self.app.on_main(write)
+        def forget():
+            if number() == ours:  # nothing else was copied since
+                Forms.Clipboard.Clear()
+
+        ours = self.app.on_main(write)
+        if secret:
+            forget_later(lambda: self.app.later(forget))
 
     def notify(self, text: str) -> None:
         def show():

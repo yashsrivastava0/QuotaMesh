@@ -401,6 +401,9 @@ def main():
             passed(
                 "with its master key lost, the app offers the recovery file and gets the key back"
             )
+            time.sleep(65)
+            assert powershell("Get-Clipboard") == ""
+            passed("a copied key leaves the clipboard after a minute")
 
             client.post("/api/settings", json={"autostart": True}).raise_for_status()
             subprocess.run(

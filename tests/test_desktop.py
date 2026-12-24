@@ -29,6 +29,7 @@ class FakeShell:
 
     def __init__(self, folder=None, save=None):
         self.folder, self.save, self.copied, self.asked = folder, save, [], 0
+        self.secret = []
 
     def choose_folder(self):
         return self.folder
@@ -37,8 +38,9 @@ class FakeShell:
         assert name.startswith("quotamesh-recovery-") and name.endswith(".qmr")
         return self.save
 
-    def copy(self, text):
+    def copy(self, text, *, secret=False):
         self.copied.append(text)
+        self.secret.append(secret)
 
     def restore(self):
         self.asked += 1
@@ -243,6 +245,7 @@ async def test_copy_uses_the_native_clipboard_and_never_returns_the_value(tmp_pa
         some = await client.post("/api/desktop/env", json={"ids": saved.json()["added"]})
         await client.post("/api/desktop/copy", json={"text": "a share"})
     assert shell.copied == [value, f"MAIL={value}\n", "a share"]
+    assert shell.secret == [True, True, False]  # keys leave the clipboard again after a minute
     assert value not in reply.text + some.text
 
 

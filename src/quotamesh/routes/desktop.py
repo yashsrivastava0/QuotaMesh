@@ -35,7 +35,7 @@ def choose_folder(request: Request):
 @router.post("/keys/{identifier}/copy")
 def copy_key(request: Request, identifier: int):
     """Copy a key without sending it to the page."""
-    desktop_app(request).copy(request.app.state.library.reveal(identifier))
+    desktop_app(request).copy(request.app.state.library.reveal(identifier), secret=True)
     return {"copied": True}
 
 
@@ -49,7 +49,7 @@ def copy_text(request: Request, body: Shown):
 @router.post("/env")
 def copy_env(request: Request, body: Some):
     """Copy chosen keys as ``.env`` lines without sending them to the page."""
-    desktop_app(request).copy(request.app.state.library.as_env(body.ids))
+    desktop_app(request).copy(request.app.state.library.as_env(body.ids), secret=True)
     return {"copied": True}
 
 

@@ -264,6 +264,7 @@ class ManyChanges(Body):
     ids: Chosen
     owner: str | None = Field(None, max_length=100)
     enabled: bool | None = None
+    renew: str | None = Field(None, max_length=40)
     add_tags: Tags | None = None
     remove_tags: Tags | None = None
 

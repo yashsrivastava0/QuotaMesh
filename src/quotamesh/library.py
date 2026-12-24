@@ -1018,30 +1018,27 @@ class Library:
         return identifier
 
     def retire(self, old_id: int, new_id: int) -> bool:
-        """The files hold the new key now. True when nothing here uses the old one any more."""
-        old, new = self.key(old_id), self.key(new_id)
+        """The new key takes over. True when no file here uses the old one any more."""
+        old, new, now = self.key(old_id), self.key(new_id), utc_now()
+        values = {"replaced_at": now, "renew_at": None, "edited_at": now, "updated_at": now}
+        if old["next_check_at"]:
+            values["next_check_at"] = now
         with self.store.connection() as conn:
-            if conn.execute(
-                "SELECT 1 FROM sightings WHERE credential_id=? AND gone_at IS NULL AND commented=0",
-                (old_id,),
-            ).fetchone():
-                return False
-            now = utc_now()
-            values = {"replaced_at": now, "renew_at": None, "edited_at": now, "updated_at": now}
             if new["label"].startswith(old["label"] + " ("):
                 # "Stripe" stays the name of the key that is in use.
-                values["label"] = f"{old['label']} (old)"[:100]
+                values["label"] = f"{old['label'][:90]} (old)"
                 conn.execute(
                     "UPDATE credentials SET label=?,edited_at=? WHERE id=?",
                     (old["label"], now, new_id),
                 )
-            if old["next_check_at"]:
-                values["next_check_at"] = now
             conn.execute(
                 "UPDATE credentials SET " + ",".join(k + "=?" for k in values) + " WHERE id=?",
                 [*values.values(), old_id],
             )
-        return True
+            return not conn.execute(
+                "SELECT 1 FROM sightings WHERE credential_id=? AND gone_at IS NULL AND commented=0",
+                (old_id,),
+            ).fetchone()
 
     def key(self, identifier: int) -> dict[str, Any]:
         with self.store.connection() as conn:
