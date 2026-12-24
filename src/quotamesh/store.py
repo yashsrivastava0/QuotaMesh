@@ -31,7 +31,7 @@ from quotamesh.vault import (
 )
 
 LOG = logging.getLogger("quotamesh")
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 
 def utc_now() -> str:
@@ -378,6 +378,11 @@ class Store:
                     conn.execute("BEGIN IMMEDIATE")
                 self._migrate_accounts(conn)
                 conn.execute("PRAGMA user_version=7")
+            if version < 8:
+                if not conn.in_transaction:
+                    conn.execute("BEGIN IMMEDIATE")
+                self._migrate_care(conn)
+                conn.execute("PRAGMA user_version=8")
         if os.name != "nt":
             self.path.chmod(0o600)
 
@@ -538,6 +543,29 @@ class Store:
                 "UPDATE credentials SET " + ",".join(k + "=?" for k in values) + " WHERE id=?",
                 [*values.values(), row["id"]],
             )
+
+    @staticmethod
+    def _migrate_care(conn: sqlite3.Connection) -> None:
+        """Schema v8: the check-up of projects, replaced keys, reminders and what was waved off."""
+        for table, column in (
+            ("credentials", "replaced_at TEXT"),  # another key took over in the files
+            ("credentials", "renew_at TEXT"),  # when the person wants to change it
+            ("credentials", "credit_ends_at TEXT"),
+            ("credentials", "paid_at TEXT"),  # the person has just paid, so look again soon
+            ("credentials", "sign_in TEXT"),  # with Google, GitHub, an email address
+            ("project_profiles", "checkup TEXT"),  # see care.py; names only
+        ):
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
+        # Notices the person does not want to see again.
+        conn.execute("CREATE TABLE waved_off (subject TEXT PRIMARY KEY, created_at TEXT NOT NULL)")
+        # Whom a key was shared with, as typed when sharing.
+        conn.execute(
+            """CREATE TABLE given (
+                credential_id INTEGER NOT NULL REFERENCES credentials(id) ON DELETE CASCADE,
+                person TEXT NOT NULL, created_at TEXT NOT NULL,
+                PRIMARY KEY (credential_id, person)
+            )"""
+        )
 
     @staticmethod
     def _set(conn: sqlite3.Connection, key: str, value: str | None) -> None:

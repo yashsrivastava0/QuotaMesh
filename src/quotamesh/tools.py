@@ -122,6 +122,12 @@ def read(file: Path, how: str) -> FileScan:
     return replace(scan, found=[f for f in scan.found if not SIGN_IN.match(f.name)])
 
 
+def for_every_program(short: str) -> bool:
+    """Whether a file, named from the home folder, sets variables that every program sees."""
+    known = EVERYWHERE | BY_SYSTEM.get(sys.platform, {})
+    return known.get(short) == "shell" or short == "Windows user variables"
+
+
 def is_variables(file: str) -> bool:
     return file == VARIABLES
 

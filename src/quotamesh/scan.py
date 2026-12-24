@@ -15,7 +15,7 @@ import os
 import re
 import stat
 import tomllib
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -335,10 +335,13 @@ def likely_folders(home: Path) -> list[Path]:
     return sorted(found)
 
 
-def walk(root: Path, *, code_since: float | None = None) -> Iterator[Path]:
+def walk(
+    root: Path, *, code_since: float | None = None, also: Callable[[str, str], None] | None = None
+) -> Iterator[Path]:
     """Yield secret files under ``root``. Unreadable directories are skipped.
 
     With ``code_since``, code files that changed after that moment (seconds) are included too.
+    ``also`` hears of everything else that has no code ending: (name, path).
     """
     pending, seen, home = [(str(root), 0)], 0, str(Path.home())
     while pending and seen < MAX_DIRECTORIES:
@@ -356,6 +359,8 @@ def walk(root: Path, *, code_since: float | None = None) -> Iterator[Path]:
             try:
                 if is_link(entry):
                     continue
+                if also and not is_code(entry.name):
+                    also(entry.name, entry.path)
                 if entry.is_dir(follow_symlinks=False):
                     name = entry.name.lower()
                     skipped = name in SKIPPED or (directory == home and name in HOME_SKIPPED)

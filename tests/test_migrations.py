@@ -135,6 +135,12 @@ ADDED_IN_V7 = {
 }
 
 
+ADDED_IN_V8 = {
+    "credentials": "replaced_at renew_at credit_ends_at paid_at sign_in",
+    "project_profiles": "checkup",
+}
+
+
 def test_v6_database_learns_accounts_tags_and_end_dates(tmp_path):
     project = tmp_path / "code/shop"
     project.mkdir(parents=True)
@@ -153,11 +159,12 @@ def test_v6_database_learns_accounts_tags_and_end_dates(tmp_path):
             digest = library.store.vault.digest(library.reveal(row["id"]))
             conn.execute("UPDATE credentials SET digest=? WHERE id=?", (digest, row["id"]))
         conn.execute("UPDATE credentials SET status='INVALID',status_reason='auth',checked_at='x'")
-        for table in ("remote_places", "env_files", "devices"):
+        for table in ("remote_places", "env_files", "devices", "waved_off", "given"):
             conn.execute(f"DROP TABLE {table}")
-        for table, columns in ADDED_IN_V7.items():
-            for column in columns.split():
-                conn.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
+        for added in (ADDED_IN_V7, ADDED_IN_V8):
+            for table, columns in added.items():
+                for column in columns.split():
+                    conn.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
         conn.execute("PRAGMA user_version=6")
     library.store.close()
 

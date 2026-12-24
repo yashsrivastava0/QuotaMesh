@@ -5,6 +5,7 @@
 # needs_name  the pattern is shared by several services, so the variable name must agree too
 # names    words in a variable name that point at the service, in order (HUGGING_FACE)
 # hosts    API hosts; a neighbouring *_BASE_URL on one of these identifies an unclear key
+# manage_url  where the keys are, for services that pages.toml does not list
 # username the sibling variable that belongs to the secret (AWS access key ID, Twilio SID)
 # check    how to test a key. Only documented endpoints; `docs` and `verified` say where and when.
 #            kind = "read"     a free request that proves the key is accepted
@@ -35,7 +36,6 @@ category = "ai"
 value = ['sk-ant-api\d{2}-[\w-]{20,}']
 names = ["ANTHROPIC", "CLAUDE"]
 hosts = ["api.anthropic.com"]
-manage_url = "https://platform.claude.com/settings/billing"
 [services.anthropic.check]
 kind = "generate"
 url = "https://api.anthropic.com/v1/models"
@@ -63,7 +63,6 @@ value = ['sk-(?:proj|svcacct|None)-[\w-]{20,}', 'sk-[A-Za-z0-9]{20}T3BlbkFJ[A-Za
 public = ['org-[A-Za-z0-9]{24}', 'proj_[A-Za-z0-9]{24}']
 names = ["OPENAI"]
 hosts = ["api.openai.com"]
-manage_url = "https://platform.openai.com/settings/organization/billing"
 [services.openai.check]
 kind = "generate"
 url = "https://api.openai.com/v1/models"
@@ -90,7 +89,6 @@ category = "cloud"
 value = ['AIza[\w-]{35}']
 needs_name = true
 names = ["MAPS", "PLACES", "FIREBASE", "YOUTUBE", "CSE", "GOOGLE_SEARCH", "CUSTOM_SEARCH", "RECAPTCHA"]
-manage_url = "https://console.cloud.google.com/apis/credentials"
 
 [services.gemini]
 name = "Gemini"
@@ -98,7 +96,6 @@ category = "ai"
 value = ['AIza[\w-]{35}', 'AQ\.[\w-]{20,}']
 names = ["GEMINI", "GOOGLE_API", "GOOGLE_GENAI", "GOOGLE_AI", "GOOGLE_GENERATIVE_AI", "GENAI"]
 hosts = ["generativelanguage.googleapis.com"]
-manage_url = "https://aistudio.google.com/apikey"
 free_tier = true
 [services.gemini.check]
 kind = "read"
@@ -117,7 +114,6 @@ category = "ai"
 value = ['sk-or-v1-[a-f0-9]{40,}']
 names = ["OPENROUTER", "OPEN_ROUTER"]
 hosts = ["openrouter.ai"]
-manage_url = "https://openrouter.ai/settings/credits"
 [services.openrouter.check]
 kind = "read"
 url = "https://openrouter.ai/api/v1/key"
@@ -137,7 +133,6 @@ category = "ai"
 value = ['gsk_[A-Za-z0-9]{30,}']
 names = ["GROQ"]
 hosts = ["api.groq.com"]
-manage_url = "https://console.groq.com/keys"
 free_tier = true
 [services.groq.check]
 kind = "read"
@@ -153,7 +148,6 @@ name = "Mistral"
 category = "ai"
 names = ["MISTRAL"]
 hosts = ["api.mistral.ai"]
-manage_url = "https://console.mistral.ai/api-keys"
 [services.mistral.check]
 kind = "read"
 url = "https://api.mistral.ai/v1/models"
@@ -168,7 +162,6 @@ name = "DeepSeek"
 category = "ai"
 names = ["DEEPSEEK", "DEEP_SEEK"]
 hosts = ["api.deepseek.com"]
-manage_url = "https://platform.deepseek.com/top_up"
 [services.deepseek.check]
 kind = "read"
 url = "https://api.deepseek.com/user/balance"
@@ -186,7 +179,6 @@ name = "Moonshot (Kimi)"
 category = "ai"
 names = ["MOONSHOT", "KIMI"]
 hosts = ["api.moonshot.ai"]
-manage_url = "https://platform.moonshot.ai/console/account"
 [services.moonshot.check]
 kind = "read"
 url = "https://api.moonshot.ai/v1/users/me/balance"
@@ -214,7 +206,6 @@ category = "ai"
 value = ['xai-[A-Za-z0-9]{40,}']
 names = ["XAI", "GROK"]
 hosts = ["api.x.ai", "api.grok.com"]
-manage_url = "https://console.x.ai"
 [services.xai.check]
 kind = "read"
 url = "https://api.x.ai/v1/api-key"
@@ -248,7 +239,6 @@ category = "ai"
 value = ['hf_[A-Za-z0-9]{30,}']
 names = ["HUGGINGFACE", "HUGGING_FACE", "HUGGINGFACEHUB", "HF"]
 hosts = ["huggingface.co", "router.huggingface.co"]
-manage_url = "https://huggingface.co/settings/tokens"
 [services.huggingface.check]
 kind = "read"
 url = "https://huggingface.co/api/whoami-v2"
@@ -264,7 +254,6 @@ name = "Replicate"
 category = "ai"
 value = ['r8_[A-Za-z0-9]{30,}']
 names = ["REPLICATE"]
-manage_url = "https://replicate.com/account/api-tokens"
 [services.replicate.check]
 kind = "read"
 url = "https://api.replicate.com/v1/account"
@@ -278,7 +267,6 @@ name = "ElevenLabs"
 category = "ai"
 value = ['sk_[a-f0-9]{48}']
 names = ["ELEVENLABS", "ELEVEN_LABS", "ELEVEN", "XI"]
-manage_url = "https://elevenlabs.io/app/settings/api-keys"
 [services.elevenlabs.check]
 kind = "read"
 url = "https://api.elevenlabs.io/v1/user/subscription"
@@ -296,7 +284,6 @@ name = "LangSmith"
 category = "ai"
 value = ['lsv2_(?:pt|sk)_[a-f0-9]{32}_[a-f0-9]{10}']
 names = ["LANGSMITH", "LANGCHAIN"]
-manage_url = "https://smith.langchain.com/settings"
 
 # --- Search and scraping -------------------------------------------------------------------------
 
@@ -305,7 +292,6 @@ name = "Tavily"
 category = "search"
 value = ['tvly-[\w-]{20,}']
 names = ["TAVILY"]
-manage_url = "https://app.tavily.com"
 [services.tavily.check]
 kind = "read"
 url = "https://api.tavily.com/usage"
@@ -321,13 +307,11 @@ verified = "2026-12-23"
 name = "Serper"
 category = "search"
 names = ["SERPER"]
-manage_url = "https://serper.dev/dashboard"
 
 [services.serpapi]
 name = "SerpApi"
 category = "search"
 names = ["SERPAPI", "SERP_API"]
-manage_url = "https://serpapi.com/dashboard"
 [services.serpapi.check]
 kind = "read"
 url = "https://serpapi.com/account.json"
@@ -343,7 +327,6 @@ name = "Firecrawl"
 category = "search"
 value = ['fc-[a-f0-9]{32}']
 names = ["FIRECRAWL"]
-manage_url = "https://www.firecrawl.dev/app/billing"
 [services.firecrawl.check]
 kind = "read"
 url = "https://api.firecrawl.dev/v2/team/credit-usage"
@@ -372,7 +355,6 @@ verified = "2026-12-23"
 name = "Google Cloud"
 category = "cloud"
 names = ["GOOGLE_SERVICE_ACCOUNT", "GCP_SERVICE_ACCOUNT", "GOOGLE_PRIVATE", "FIREBASE_PRIVATE", "GCP", "GCLOUD", "GOOGLE_CLOUD", "GOOGLE_PROJECT", "VERTEX", "VERTEXAI"]
-manage_url = "https://console.cloud.google.com/iam-admin/serviceaccounts"
 
 [services.google_oauth]
 name = "Google sign-in"
@@ -381,7 +363,6 @@ value = ['GOCSPX-[\w-]{20,}']
 public = ['\d+-[a-z0-9]+\.apps\.googleusercontent\.com']
 names = ["GOOGLE_CLIENT", "GOOGLE_OAUTH", "AUTH_GOOGLE"]
 username = "GOOGLE_CLIENT_ID"
-manage_url = "https://console.cloud.google.com/apis/credentials"
 
 [services.azure]
 name = "Azure"
@@ -414,7 +395,6 @@ name = "SendGrid"
 category = "messaging"
 value = ['SG\.[\w-]{16,}\.[\w-]{30,}']
 names = ["SENDGRID"]
-manage_url = "https://app.sendgrid.com/settings/api_keys"
 [services.sendgrid.check]
 kind = "read"
 url = "https://api.sendgrid.com/v3/user/credits"
@@ -432,7 +412,6 @@ name = "Resend"
 category = "messaging"
 value = ['re_[A-Za-z0-9_]{20,}']
 names = ["RESEND"]
-manage_url = "https://resend.com/api-keys"
 [services.resend.check]
 kind = "read"
 url = "https://api.resend.com/domains?limit=1"
@@ -448,7 +427,6 @@ name = "GitHub"
 category = "developer"
 value = ['ghp_[A-Za-z0-9]{36,}', 'gho_[A-Za-z0-9]{36,}', 'ghu_[A-Za-z0-9]{36,}', 'ghs_[A-Za-z0-9]{36,}', 'ghr_[A-Za-z0-9]{36,}', 'github_pat_\w{60,}']
 names = ["GITHUB", "GH"]
-manage_url = "https://github.com/settings/tokens"
 [services.github.check]
 kind = "read"
 url = "https://api.github.com/user"
@@ -511,7 +489,6 @@ name = "Cohere"
 category = "ai"
 names = ["COHERE", "CO_API"]
 hosts = ["api.cohere.com", "api.cohere.ai"]
-manage_url = "https://dashboard.cohere.com/api-keys"
 [services.cohere.check]
 kind = "read"
 url = "https://api.cohere.com/v1/models?page_size=1"
@@ -526,7 +503,6 @@ category = "ai"
 value = ['pplx-[A-Za-z0-9]{40,}']
 names = ["PERPLEXITY", "PPLX"]
 hosts = ["api.perplexity.ai"]
-manage_url = "https://www.perplexity.ai/settings/api"
 [services.perplexity.check]
 kind = "read"
 url = "https://api.perplexity.ai/v1/models"
@@ -540,7 +516,6 @@ category = "ai"
 value = ['tgp_v1_[\w-]{40,}']
 names = ["TOGETHER", "TOGETHERAI", "TOGETHER_AI"]
 hosts = ["api.together.xyz", "api.together.ai"]
-manage_url = "https://api.together.ai/settings/api-keys"
 [services.together.check]
 kind = "read"
 url = "https://api.together.ai/v1/models"
@@ -554,7 +529,6 @@ category = "ai"
 value = ['fw_[A-Za-z0-9]{20,}']
 names = ["FIREWORKS", "FIREWORKSAI"]
 hosts = ["api.fireworks.ai"]
-manage_url = "https://app.fireworks.ai/settings/users/api-keys"
 [services.fireworks.check]
 kind = "read"
 url = "https://api.fireworks.ai/inference/v1/models"
@@ -567,7 +541,6 @@ name = "DeepInfra"
 category = "ai"
 names = ["DEEPINFRA", "DEEP_INFRA"]
 hosts = ["api.deepinfra.com"]
-manage_url = "https://deepinfra.com/dash/api_keys"
 [services.deepinfra.check]
 kind = "read"
 url = "https://api.deepinfra.com/v1/me"
@@ -610,7 +583,6 @@ name = "Deepgram"
 category = "ai"
 names = ["DEEPGRAM"]
 hosts = ["api.deepgram.com"]
-manage_url = "https://console.deepgram.com"
 [services.deepgram.check]
 kind = "read"
 url = "https://api.deepgram.com/v1/projects"
@@ -625,7 +597,6 @@ name = "Cartesia"
 category = "ai"
 value = ['sk_car_[\w-]{16,}']
 names = ["CARTESIA"]
-manage_url = "https://play.cartesia.ai/keys"
 [services.cartesia.check]
 kind = "read"
 url = "https://api.cartesia.ai/voices?limit=1"
@@ -670,7 +641,6 @@ name = "Luma AI"
 category = "ai"
 value = ['luma-[a-f0-9-]{36}\S*']
 names = ["LUMA", "LUMAAI"]
-manage_url = "https://lumalabs.ai/dream-machine/api/keys"
 [services.luma.check]
 kind = "read"
 url = "https://api.lumalabs.ai/dream-machine/v1/credits"
@@ -701,7 +671,6 @@ name = "E2B"
 category = "ai"
 value = ['e2b_[a-f0-9]{40}']
 names = ["E2B"]
-manage_url = "https://e2b.dev/dashboard"
 [services.e2b.check]
 kind = "read"
 url = "https://api.e2b.app/v2/sandboxes?limit=1"
@@ -749,7 +718,6 @@ manage_url = "https://wandb.ai/authorize"
 name = "Exa"
 category = "search"
 names = ["EXA"]
-manage_url = "https://dashboard.exa.ai"
 [services.exa.check]
 kind = "read"
 url = "https://api.exa.ai/websets/v0/teams/me"
@@ -764,7 +732,6 @@ name = "Brave Search"
 category = "search"
 value = ['BSA[\w-]{28}']
 names = ["BRAVE"]
-manage_url = "https://api-dashboard.search.brave.com"
 
 [services.apify]
 name = "Apify"
@@ -814,7 +781,6 @@ name = "Browserbase"
 category = "search"
 value = ['bb_(?:live|test)_[\w-]{20,}']
 names = ["BROWSERBASE"]
-manage_url = "https://www.browserbase.com/settings"
 [services.browserbase.check]
 kind = "read"
 url = "https://api.browserbase.com/v1/projects"
@@ -827,7 +793,6 @@ verified = "2026-12-24"
 name = "News API"
 category = "search"
 names = ["NEWSAPI", "NEWS_API", "NEWS"]
-manage_url = "https://newsapi.org/account"
 [services.newsapi.check]
 kind = "read"
 url = "https://newsapi.org/v2/top-headlines/sources"
@@ -839,7 +804,6 @@ verified = "2026-12-24"
 name = "OpenWeather"
 category = "search"
 names = ["OPENWEATHER", "OPENWEATHERMAP", "OPEN_WEATHER", "OWM"]
-manage_url = "https://home.openweathermap.org/api_keys"
 [services.openweather.check]
 kind = "read"
 url = "https://api.openweathermap.org/data/2.5/weather?lat=0&lon=0"
@@ -851,7 +815,6 @@ verified = "2026-12-24"
 name = "TMDB"
 category = "search"
 names = ["TMDB", "THEMOVIEDB"]
-manage_url = "https://www.themoviedb.org/settings/api"
 [services.tmdb.check]
 kind = "read"
 url = "https://api.themoviedb.org/3/authentication"
@@ -877,7 +840,6 @@ name = "DeepL"
 category = "search"
 value = ['[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}:fx']
 names = ["DEEPL"]
-manage_url = "https://www.deepl.com/your-account/keys"
 [services.deepl.check]
 kind = "read"
 url = "https://api-free.deepl.com/v2/usage"
@@ -897,7 +859,6 @@ category = "search"
 value = ['sk\.eyJ[\w-]{40,}\.[\w-]{20,}']
 public = ['pk\.eyJ[\w-]{40,}\.[\w-]{20,}']
 names = ["MAPBOX"]
-manage_url = "https://account.mapbox.com/access-tokens/"
 [services.mapbox.check]
 kind = "read"
 url = "https://api.mapbox.com/tokens/v2"
@@ -934,7 +895,6 @@ category = "cloud"
 value = ['vc[pia]_[\w-]{20,}']
 public = ['prj_[A-Za-z0-9]{20,}', 'team_[A-Za-z0-9]{20,}']
 names = ["VERCEL"]
-manage_url = "https://vercel.com/account/settings/tokens"
 [services.vercel.check]
 kind = "read"
 url = "https://api.vercel.com/v2/user"
@@ -954,7 +914,6 @@ name = "Render"
 category = "cloud"
 value = ['rnd_[A-Za-z0-9]{28,}']
 names = ["RENDER"]
-manage_url = "https://dashboard.render.com/settings#api-keys"
 [services.render.check]
 kind = "read"
 url = "https://api.render.com/v1/owners?limit=1"
@@ -969,7 +928,6 @@ name = "Netlify"
 category = "cloud"
 value = ['nf[pcu]_[A-Za-z0-9]{36,}']
 names = ["NETLIFY"]
-manage_url = "https://app.netlify.com/user/applications#personal-access-tokens"
 [services.netlify.check]
 kind = "read"
 url = "https://api.netlify.com/api/v1/user"
@@ -985,7 +943,6 @@ name = "Cloudflare"
 category = "cloud"
 value = ['cf[ua]t_[\w-]{40,}', 'cfk_[\w-]{37,}']
 names = ["CLOUDFLARE", "CF"]
-manage_url = "https://dash.cloudflare.com/profile/api-tokens"
 [services.cloudflare.check]
 kind = "read"
 url = "https://api.cloudflare.com/client/v4/user/tokens/verify"
@@ -1001,7 +958,6 @@ name = "DigitalOcean"
 category = "cloud"
 value = ['do[opr]_v1_[a-f0-9]{64}']
 names = ["DIGITALOCEAN", "DIGITAL_OCEAN"]
-manage_url = "https://cloud.digitalocean.com/account/api/tokens"
 [services.digitalocean.check]
 kind = "read"
 url = "https://api.digitalocean.com/v2/account"
@@ -1018,7 +974,6 @@ name = "Heroku"
 category = "cloud"
 value = ['HRKU-[\w-]{36,}']
 names = ["HEROKU"]
-manage_url = "https://dashboard.heroku.com/account"
 [services.heroku.check]
 kind = "read"
 url = "https://api.heroku.com/account"
@@ -1064,7 +1019,6 @@ verified = "2026-12-24"
 name = "Hetzner Cloud"
 category = "cloud"
 names = ["HETZNER", "HCLOUD"]
-manage_url = "https://console.hetzner.cloud"
 [services.hetzner.check]
 kind = "read"
 url = "https://api.hetzner.cloud/v1/locations?per_page=1"
@@ -1092,7 +1046,6 @@ verified = "2026-12-24"
 name = "Railway"
 category = "cloud"
 names = ["RAILWAY"]
-manage_url = "https://railway.com/account/tokens"
 [services.railway.check]
 kind = "read"
 method = "POST"
@@ -1158,7 +1111,6 @@ name = "Neon"
 category = "database"
 value = ['napi_[a-z0-9]{60,}']
 names = ["NEON"]
-manage_url = "https://console.neon.tech/app/settings/api-keys"
 [services.neon.check]
 kind = "read"
 url = "https://console.neon.tech/api/v2/users/me"
@@ -1176,7 +1128,6 @@ category = "database"
 value = ['sbp_[a-f0-9]{40,}', 'sb_secret_[\w-]{20,}']
 public = ['sb_publishable_[\w-]{20,}']
 names = ["SUPABASE"]
-manage_url = "https://supabase.com/dashboard"
 [services.supabase.check]
 kind = "read"
 url = "https://api.supabase.com/v1/organizations"
@@ -1192,7 +1143,6 @@ name = "Pinecone"
 category = "database"
 value = ['pcsk_[\w-]{30,}']
 names = ["PINECONE"]
-manage_url = "https://app.pinecone.io"
 [services.pinecone.check]
 kind = "read"
 url = "https://api.pinecone.io/indexes"
@@ -1209,7 +1159,6 @@ category = "payments"
 value = ['sk_live_[A-Za-z0-9]{16,}', 'sk_test_[A-Za-z0-9]{16,}', 'rk_live_[A-Za-z0-9]{16,}', 'rk_test_[A-Za-z0-9]{16,}', 'whsec_[A-Za-z0-9+/=]{20,}']
 public = ['pk_(?:live|test)_[A-Za-z0-9]{16,}', '(?:price|prod|acct)_[A-Za-z0-9]{14,}']
 names = ["STRIPE"]
-manage_url = "https://dashboard.stripe.com/apikeys"
 [services.stripe.check]
 kind = "read"
 url = "https://api.stripe.com/v1/account"
@@ -1227,7 +1176,6 @@ category = "payments"
 public = ['rzp_(?:live|test)_[A-Za-z0-9]{14}']
 names = ["RAZORPAY"]
 username = "RAZORPAY_KEY_ID"
-manage_url = "https://dashboard.razorpay.com/app/keys"
 [services.razorpay.check]
 kind = "read"
 url = "https://api.razorpay.com/v1/payments?count=1"
@@ -1239,7 +1187,6 @@ verified = "2026-12-24"
 name = "Lemon Squeezy"
 category = "payments"
 names = ["LEMONSQUEEZY", "LEMON_SQUEEZY", "LEMON"]
-manage_url = "https://app.lemonsqueezy.com/settings/api"
 [services.lemonsqueezy.check]
 kind = "read"
 url = "https://api.lemonsqueezy.com/v1/users/me"
@@ -1271,7 +1218,6 @@ verified = "2026-12-24"
 name = "Postmark"
 category = "messaging"
 names = ["POSTMARK"]
-manage_url = "https://account.postmarkapp.com/servers"
 [services.postmark.check]
 kind = "read"
 url = "https://api.postmarkapp.com/server"
@@ -1287,7 +1233,6 @@ name = "Mailgun"
 category = "messaging"
 value = ['key-[a-f0-9]{32}', '[a-f0-9]{32}-[a-f0-9]{8}-[a-f0-9]{8}']
 names = ["MAILGUN"]
-manage_url = "https://app.mailgun.com/settings/api_security"
 [services.mailgun.check]
 kind = "read"
 url = "https://api.mailgun.net/v3/domains?limit=1"
@@ -1319,7 +1264,6 @@ name = "Brevo"
 category = "messaging"
 value = ['xkeysib-[a-f0-9]{64}-[A-Za-z0-9]{16}', 'xsmtpsib-[a-f0-9]{64}-[A-Za-z0-9]{16}']
 names = ["BREVO", "SENDINBLUE"]
-manage_url = "https://app.brevo.com/settings/keys/api"
 [services.brevo.check]
 kind = "read"
 url = "https://api.brevo.com/v3/account"
@@ -1353,7 +1297,6 @@ category = "messaging"
 public = ['AC[a-f0-9]{32}']
 names = ["TWILIO"]
 username = "TWILIO_ACCOUNT_SID"
-manage_url = "https://console.twilio.com"
 [services.twilio.check]
 kind = "read"
 url = "https://api.twilio.com/2010-04-01/Accounts/{username}.json"
@@ -1400,7 +1343,6 @@ name = "Slack"
 category = "messaging"
 value = ['xox[abeoprs]-[\w-]{10,}', 'xapp-[\w-]{10,}', 'https://hooks\.slack\.com/services/\S+']
 names = ["SLACK"]
-manage_url = "https://api.slack.com/apps"
 [services.slack.check]
 kind = "read"
 method = "POST"
@@ -1418,7 +1360,6 @@ name = "Discord"
 category = "messaging"
 value = ['[MNO][A-Za-z\d_-]{23,27}\.[\w-]{6}\.[\w-]{27,40}']
 names = ["DISCORD"]
-manage_url = "https://discord.com/developers/applications"
 [services.discord.check]
 kind = "read"
 url = "https://discord.com/api/v10/users/@me"
@@ -1465,7 +1406,6 @@ name = "Meta (Facebook, WhatsApp)"
 category = "messaging"
 value = ['EAA[A-Za-z0-9]{80,}']
 names = ["META", "FACEBOOK", "FB", "INSTAGRAM", "WHATSAPP", "WABA"]
-manage_url = "https://developers.facebook.com/apps"
 [services.meta.check]
 kind = "read"
 url = "https://graph.facebook.com/me"
@@ -1480,7 +1420,6 @@ verified = "2026-12-24"
 name = "Intercom"
 category = "messaging"
 names = ["INTERCOM"]
-manage_url = "https://app.intercom.com/a/apps/_/developer-hub"
 [services.intercom.check]
 kind = "read"
 url = "https://api.intercom.io/me"
@@ -1542,7 +1481,6 @@ name = "Typeform"
 category = "messaging"
 value = ['tfp_[\w-]{40,}']
 names = ["TYPEFORM"]
-manage_url = "https://admin.typeform.com/user/tokens"
 [services.typeform.check]
 kind = "read"
 url = "https://api.typeform.com/me"
@@ -1562,7 +1500,6 @@ name = "GitLab"
 category = "developer"
 value = ['glpat-[\w.-]{20,}', 'gl(?:dt|rt|cbt|ptt|agent)-[\w.-]{20,}']
 names = ["GITLAB"]
-manage_url = "https://gitlab.com/-/user_settings/personal_access_tokens"
 [services.gitlab.check]
 kind = "read"
 url = "https://gitlab.com/api/v4/user"
@@ -1582,7 +1519,6 @@ name = "npm"
 category = "developer"
 value = ['npm_[A-Za-z0-9]{36}']
 names = ["NPM"]
-manage_url = "https://www.npmjs.com/settings/~/tokens"
 [services.npm.check]
 kind = "read"
 url = "https://registry.npmjs.org/-/whoami"
@@ -1598,7 +1534,6 @@ name = "Linear"
 category = "developer"
 value = ['lin_api_[A-Za-z0-9]{40}', 'lin_wh_[A-Za-z0-9]{40}']
 names = ["LINEAR"]
-manage_url = "https://linear.app/settings/account/security"
 [services.linear.check]
 kind = "read"
 method = "POST"
@@ -1617,7 +1552,6 @@ name = "Notion"
 category = "developer"
 value = ['ntn_[A-Za-z0-9]{40,}', 'secret_[A-Za-z0-9]{43}']
 names = ["NOTION"]
-manage_url = "https://www.notion.so/profile/integrations"
 [services.notion.check]
 kind = "read"
 url = "https://api.notion.com/v1/users/me"
@@ -1635,7 +1569,6 @@ name = "Asana"
 category = "developer"
 value = ['\d/\d{10,}(?:/\d{10,})?:[a-z0-9]{32}']
 names = ["ASANA"]
-manage_url = "https://app.asana.com/0/my-apps"
 [services.asana.check]
 kind = "read"
 url = "https://app.asana.com/api/1.0/users/me"
@@ -1651,7 +1584,6 @@ name = "ClickUp"
 category = "developer"
 value = ['pk_\d{5,}_[A-Z0-9]{32}']
 names = ["CLICKUP"]
-manage_url = "https://app.clickup.com/settings/apps"
 [services.clickup.check]
 kind = "read"
 url = "https://api.clickup.com/api/v2/user"
@@ -1685,7 +1617,6 @@ name = "Airtable"
 category = "developer"
 value = ['pat[A-Za-z0-9]{14}\.[a-f0-9]{64}']
 names = ["AIRTABLE"]
-manage_url = "https://airtable.com/create/tokens"
 [services.airtable.check]
 kind = "read"
 url = "https://api.airtable.com/v0/meta/whoami"
@@ -1700,7 +1631,6 @@ name = "Figma"
 category = "developer"
 value = ['figd_[\w-]{40,}']
 names = ["FIGMA"]
-manage_url = "https://www.figma.com/settings"
 [services.figma.check]
 kind = "read"
 url = "https://api.figma.com/v1/me"
@@ -1718,7 +1648,6 @@ name = "Postman"
 category = "developer"
 value = ['PMAK-[a-f0-9]{24}-[a-f0-9]{34}']
 names = ["POSTMAN"]
-manage_url = "https://web.postman.co/settings/me/api-keys"
 [services.postman.check]
 kind = "read"
 url = "https://api.getpostman.com/me"
@@ -1734,7 +1663,6 @@ category = "developer"
 value = ['sntry[us]_[\w+/=-]{40,}']
 public = ['https://[a-f0-9]{32}(?::[a-f0-9]{32})?@[\w.-]+/\d+']
 names = ["SENTRY"]
-manage_url = "https://sentry.io/settings/account/api/auth-tokens/"
 [services.sentry.check]
 kind = "read"
 url = "https://sentry.io/api/0/organizations/?per_page=1"
@@ -1752,7 +1680,6 @@ category = "developer"
 value = ['phx_[\w-]{40,}']
 public = ['phc_[\w-]{40,}']
 names = ["POSTHOG"]
-manage_url = "https://us.posthog.com/settings/user-api-keys"
 [services.posthog.check]
 kind = "read"
 url = "https://us.posthog.com/api/users/@me/"
@@ -1771,7 +1698,6 @@ name = "CircleCI"
 category = "developer"
 value = ['CCI(?:PAT|PRJ)_\w{20,}']
 names = ["CIRCLECI", "CIRCLE"]
-manage_url = "https://app.circleci.com/settings/user/tokens"
 [services.circleci.check]
 kind = "read"
 url = "https://circleci.com/api/v2/me"
@@ -1786,7 +1712,6 @@ name = "Buildkite"
 category = "developer"
 value = ['bkua_[a-f0-9]{40}']
 names = ["BUILDKITE"]
-manage_url = "https://buildkite.com/user/api-access-tokens"
 [services.buildkite.check]
 kind = "read"
 url = "https://api.buildkite.com/v2/user"
@@ -1802,7 +1727,6 @@ verified = "2026-12-24"
 name = "Snyk"
 category = "developer"
 names = ["SNYK"]
-manage_url = "https://app.snyk.io/account"
 [services.snyk.check]
 kind = "read"
 url = "https://api.snyk.io/rest/self?version=2024-10-15"
@@ -1835,7 +1759,6 @@ name = "LaunchDarkly"
 category = "developer"
 value = ['(?:api|sdk|mob)-[a-f0-9]{8}-[a-f0-9-]{27}']
 names = ["LAUNCHDARKLY", "LAUNCH_DARKLY", "LD"]
-manage_url = "https://app.launchdarkly.com/settings/authorization"
 [services.launchdarkly.check]
 kind = "read"
 url = "https://app.launchdarkly.com/api/v2/caller-identity"
@@ -1866,7 +1789,6 @@ value = ['sk_(?:live|test)_[A-Za-z0-9]{40,}']
 public = ['pk_(?:live|test)_[A-Za-z0-9+/=]{16,}\$?']
 needs_name = true
 names = ["CLERK"]
-manage_url = "https://dashboard.clerk.com"
 [services.clerk.check]
 kind = "read"
 url = "https://api.clerk.com/v1/users/count"
@@ -1903,9 +1825,9 @@ category = "other"
 
 # AI
 azure_openai = { name = "Azure OpenAI", category = "ai", names = ["AZURE_OPENAI", "AZURE_API", "AOAI"], manage_url = "https://ai.azure.com" }
-sambanova = { name = "SambaNova", category = "ai", names = ["SAMBANOVA"], hosts = ["api.sambanova.ai"], manage_url = "https://cloud.sambanova.ai/apis" }
+sambanova = { name = "SambaNova", category = "ai", names = ["SAMBANOVA"], hosts = ["api.sambanova.ai"] }
 siliconflow = { name = "SiliconFlow", category = "ai", names = ["SILICONFLOW"], hosts = ["api.siliconflow.com", "api.siliconflow.cn"], manage_url = "https://cloud.siliconflow.com/account/ak" }
-zai = { name = "Z.ai (GLM)", category = "ai", names = ["ZAI", "Z_AI", "ZHIPU", "ZHIPUAI", "BIGMODEL", "GLM"], value = ['[a-f0-9]{32}\.[A-Za-z0-9]{16}'], hosts = ["api.z.ai", "open.bigmodel.cn"], manage_url = "https://z.ai/manage-apikey/apikey-list" }
+zai = { name = "Z.ai (GLM)", category = "ai", names = ["ZAI", "Z_AI", "ZHIPU", "ZHIPUAI", "BIGMODEL", "GLM"], value = ['[a-f0-9]{32}\.[A-Za-z0-9]{16}'], hosts = ["api.z.ai", "open.bigmodel.cn"] }
 dashscope = { name = "Qwen (Alibaba)", category = "ai", names = ["DASHSCOPE", "QWEN", "ALIBABA"], hosts = ["dashscope.aliyuncs.com", "dashscope-intl.aliyuncs.com"], manage_url = "https://bailian.console.alibabacloud.com" }
 minimax = { name = "MiniMax", category = "ai", names = ["MINIMAX"], hosts = ["api.minimax.io"] }
 volcengine = { name = "Volcengine (Doubao)", category = "ai", names = ["VOLCENGINE", "VOLC", "DOUBAO", "ARK"], hosts = ["ark.cn-beijing.volces.com"] }
@@ -1914,15 +1836,15 @@ nebius = { name = "Nebius", category = "ai", names = ["NEBIUS"] }
 baseten = { name = "Baseten", category = "ai", names = ["BASETEN"] }
 anyscale = { name = "Anyscale", category = "ai", names = ["ANYSCALE"] }
 ai21 = { name = "AI21", category = "ai", names = ["AI21"], hosts = ["api.ai21.com"] }
-voyage = { name = "Voyage AI", category = "ai", names = ["VOYAGE", "VOYAGEAI"], value = ['pa-[\w-]{43}'], hosts = ["api.voyageai.com"], manage_url = "https://dashboard.voyageai.com" }
+voyage = { name = "Voyage AI", category = "ai", names = ["VOYAGE", "VOYAGEAI"], value = ['pa-[\w-]{43}'], hosts = ["api.voyageai.com"] }
 jina = { name = "Jina AI", category = "ai", names = ["JINA"], value = ['jina_[a-f0-9]{32}[\w-]{20,}'], hosts = ["api.jina.ai"], manage_url = "https://jina.ai/api-dashboard" }
 nomic = { name = "Nomic", category = "ai", names = ["NOMIC"], value = ['nk-[\w-]{40,}'] }
 mem0 = { name = "Mem0", category = "ai", names = ["MEM0"], value = ['m0-[A-Za-z0-9]{36,}'], manage_url = "https://app.mem0.ai/dashboard/api-keys" }
 llamacloud = { name = "LlamaCloud", category = "ai", names = ["LLAMA_CLOUD", "LLAMAINDEX", "LLAMA_PARSE", "LLAMAPARSE"], value = ['llx-[A-Za-z0-9]{40,}'], manage_url = "https://cloud.llamaindex.ai" }
 unstructured = { name = "Unstructured", category = "ai", names = ["UNSTRUCTURED"] }
 composio = { name = "Composio", category = "ai", names = ["COMPOSIO"] }
-modal = { name = "Modal", category = "ai", names = ["MODAL"], value = ['as-[A-Za-z0-9]{22}'], public = ['ak-[A-Za-z0-9]{22}'], username = "MODAL_TOKEN_ID", manage_url = "https://modal.com/settings/tokens" }
-fal = { name = "fal", category = "ai", names = ["FAL"], value = ['[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}:[a-f0-9]{32}'], manage_url = "https://fal.ai/dashboard/keys" }
+modal = { name = "Modal", category = "ai", names = ["MODAL"], value = ['as-[A-Za-z0-9]{22}'], public = ['ak-[A-Za-z0-9]{22}'], username = "MODAL_TOKEN_ID" }
+fal = { name = "fal", category = "ai", names = ["FAL"], value = ['[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}:[a-f0-9]{32}'] }
 ideogram = { name = "Ideogram", category = "ai", names = ["IDEOGRAM"] }
 bfl = { name = "Black Forest Labs (FLUX)", category = "ai", names = ["BFL", "FLUX"] }
 kling = { name = "Kling", category = "ai", names = ["KLING"] }
@@ -1933,16 +1855,16 @@ bland = { name = "Bland AI", category = "ai", names = ["BLAND"] }
 livekit = { name = "LiveKit", category = "ai", names = ["LIVEKIT"], username = "LIVEKIT_API_KEY", manage_url = "https://cloud.livekit.io" }
 sarvam = { name = "Sarvam AI", category = "ai", names = ["SARVAM"] }
 langfuse = { name = "Langfuse", category = "ai", names = ["LANGFUSE"], value = ['sk-lf-[a-f0-9-]{36}'], public = ['pk-lf-[a-f0-9-]{36}'], username = "LANGFUSE_PUBLIC_KEY", manage_url = "https://cloud.langfuse.com" }
-helicone = { name = "Helicone", category = "ai", names = ["HELICONE"], value = ['sk-helicone-[\w-]{20,}'], manage_url = "https://us.helicone.ai/settings/api-keys" }
+helicone = { name = "Helicone", category = "ai", names = ["HELICONE"], value = ['sk-helicone-[\w-]{20,}'] }
 portkey = { name = "Portkey", category = "ai", names = ["PORTKEY"] }
 litellm = { name = "LiteLLM", category = "ai", names = ["LITELLM"] }
 braintrust = { name = "Braintrust", category = "ai", names = ["BRAINTRUST"] }
 arize = { name = "Arize", category = "ai", names = ["ARIZE", "PHOENIX"] }
 comet = { name = "Comet", category = "ai", names = ["COMET", "OPIK"] }
-kaggle = { name = "Kaggle", category = "ai", names = ["KAGGLE"], value = ['KGAT_[a-f0-9]{32}'], username = "KAGGLE_USERNAME", manage_url = "https://www.kaggle.com/settings" }
+kaggle = { name = "Kaggle", category = "ai", names = ["KAGGLE"], value = ['KGAT_[a-f0-9]{32}'], username = "KAGGLE_USERNAME" }
 roboflow = { name = "Roboflow", category = "ai", names = ["ROBOFLOW"], value = ['rf_[A-Za-z0-9]{20,}'] }
-ollama = { name = "Ollama", category = "ai", names = ["OLLAMA"], hosts = ["ollama.com"], manage_url = "https://ollama.com/settings/keys" }
-runpod = { name = "RunPod", category = "ai", names = ["RUNPOD"], value = ['rpa_[A-Za-z0-9]{40,}'], manage_url = "https://console.runpod.io/user/settings" }
+ollama = { name = "Ollama", category = "ai", names = ["OLLAMA"], hosts = ["ollama.com"] }
+runpod = { name = "RunPod", category = "ai", names = ["RUNPOD"], value = ['rpa_[A-Za-z0-9]{40,}'] }
 lambda_labs = { name = "Lambda", category = "ai", names = ["LAMBDA_LABS", "LAMBDA_CLOUD", "LAMBDALABS"], value = ['secret_[\w]+_[a-f0-9]{32}\.[A-Za-z0-9]{32}'] }
 
 # Search and data
@@ -1965,7 +1887,7 @@ coinmarketcap = { name = "CoinMarketCap", category = "search", names = ["COINMAR
 exchangerate = { name = "ExchangeRate-API", category = "search", names = ["EXCHANGERATE", "EXCHANGE_RATE"] }
 ipinfo = { name = "IPinfo", category = "search", names = ["IPINFO"] }
 weatherapi = { name = "WeatherAPI", category = "search", names = ["WEATHERAPI", "WEATHER"] }
-unsplash = { name = "Unsplash", category = "search", names = ["UNSPLASH"], manage_url = "https://unsplash.com/oauth/applications" }
+unsplash = { name = "Unsplash", category = "search", names = ["UNSPLASH"] }
 pixabay = { name = "Pixabay", category = "search", names = ["PIXABAY"] }
 giphy = { name = "Giphy", category = "search", names = ["GIPHY"] }
 apollo = { name = "Apollo.io", category = "search", names = ["APOLLO"] }
@@ -1974,10 +1896,10 @@ proxycurl = { name = "Proxycurl", category = "search", names = ["PROXYCURL"] }
 
 # Cloud and hosting
 oracle_cloud = { name = "Oracle Cloud", category = "cloud", names = ["OCI", "ORACLE"], public = ['ocid1\.[a-z]+\.oc1\.[\w.-]*'] }
-ibm_cloud = { name = "IBM Cloud", category = "cloud", names = ["IBM", "WATSON", "WATSONX"], manage_url = "https://cloud.ibm.com/iam/apikeys" }
+ibm_cloud = { name = "IBM Cloud", category = "cloud", names = ["IBM", "WATSON", "WATSONX"] }
 alibaba_cloud = { name = "Alibaba Cloud", category = "cloud", names = ["ALIYUN", "ALICLOUD", "ALIBABA_CLOUD"], public = ['LTAI[A-Za-z0-9]{12,24}'], username = "ALIBABA_CLOUD_ACCESS_KEY_ID" }
-fly = { name = "Fly.io", category = "cloud", names = ["FLY"], value = ['(?:FlyV1 )?fm[12][ar]?_[\w+/=,-]{40,}', 'fo1_[\w-]{40,}'], manage_url = "https://fly.io/user/personal_access_tokens" }
-firebase = { name = "Firebase", category = "cloud", names = ["FIREBASE_PROJECT", "FIREBASE_APP", "FIREBASE_AUTH", "FIREBASE_STORAGE", "FIREBASE_MESSAGING", "FIREBASE_MEASUREMENT", "FIREBASE_DATABASE", "FIREBASE_TOKEN"], public = ['1:\d+:(?:web|ios|android):[a-f0-9]+'], manage_url = "https://console.firebase.google.com" }
+fly = { name = "Fly.io", category = "cloud", names = ["FLY"], value = ['(?:FlyV1 )?fm[12][ar]?_[\w+/=,-]{40,}', 'fo1_[\w-]{40,}'] }
+firebase = { name = "Firebase", category = "cloud", names = ["FIREBASE_PROJECT", "FIREBASE_APP", "FIREBASE_AUTH", "FIREBASE_STORAGE", "FIREBASE_MESSAGING", "FIREBASE_MEASUREMENT", "FIREBASE_DATABASE", "FIREBASE_TOKEN"], public = ['1:\d+:(?:web|ios|android):[a-f0-9]+'] }
 google_analytics = { name = "Google Analytics", category = "developer", names = ["GA", "GTM", "GA4", "GOOGLE_ANALYTICS", "GOOGLE_TAG"], public = ['G-[A-Z0-9]{8,12}', 'GTM-[A-Z0-9]{5,8}', 'UA-\d{4,}-\d+'], manage_url = "https://analytics.google.com" }
 scaleway = { name = "Scaleway", category = "cloud", names = ["SCALEWAY", "SCW"], username = "SCW_ACCESS_KEY", manage_url = "https://console.scaleway.com/iam/api-keys" }
 ovh = { name = "OVHcloud", category = "cloud", names = ["OVH"] }
@@ -1987,7 +1909,7 @@ northflank = { name = "Northflank", category = "cloud", names = ["NORTHFLANK"] }
 coolify = { name = "Coolify", category = "cloud", names = ["COOLIFY"] }
 dokploy = { name = "Dokploy", category = "cloud", names = ["DOKPLOY"] }
 deno_deploy = { name = "Deno Deploy", category = "cloud", names = ["DENO"], value = ['dd[pow]_[A-Za-z0-9]{36,}'] }
-expo = { name = "Expo", category = "cloud", names = ["EXPO", "EAS"], manage_url = "https://expo.dev/settings/access-tokens" }
+expo = { name = "Expo", category = "cloud", names = ["EXPO", "EAS"] }
 backblaze = { name = "Backblaze B2", category = "cloud", names = ["B2", "BACKBLAZE"], username = "B2_APPLICATION_KEY_ID", manage_url = "https://secure.backblaze.com/app_keys.htm" }
 cloudflare_r2 = { name = "Cloudflare R2", category = "cloud", names = ["R2"], username = "R2_ACCESS_KEY_ID", manage_url = "https://dash.cloudflare.com" }
 wasabi = { name = "Wasabi", category = "cloud", names = ["WASABI"] }
@@ -2001,8 +1923,8 @@ imgbb = { name = "ImgBB", category = "cloud", names = ["IMGBB"] }
 mux = { name = "Mux", category = "cloud", names = ["MUX"], username = "MUX_TOKEN_ID" }
 godaddy = { name = "GoDaddy", category = "cloud", names = ["GODADDY"], username = "GODADDY_API_KEY", manage_url = "https://developer.godaddy.com/keys" }
 namecheap = { name = "Namecheap", category = "cloud", names = ["NAMECHEAP"] }
-porkbun = { name = "Porkbun", category = "cloud", names = ["PORKBUN"], value = ['sk1_[a-f0-9]{64}', 'pk1_[a-f0-9]{64}'], manage_url = "https://porkbun.com/account/api" }
-ngrok = { name = "ngrok", category = "cloud", names = ["NGROK"], manage_url = "https://dashboard.ngrok.com/get-started/your-authtoken" }
+porkbun = { name = "Porkbun", category = "cloud", names = ["PORKBUN"], value = ['sk1_[a-f0-9]{64}', 'pk1_[a-f0-9]{64}'] }
+ngrok = { name = "ngrok", category = "cloud", names = ["NGROK"] }
 tailscale = { name = "Tailscale", category = "cloud", names = ["TAILSCALE", "TS"], value = ['tskey-[a-z]+-[\w-]{20,}'], manage_url = "https://login.tailscale.com/admin/settings/keys" }
 vault_hashicorp = { name = "HashiCorp Vault", category = "cloud", names = ["VAULT"], value = ['hvs\.[\w-]{24,}', 'hvb\.[\w-]{24,}'] }
 infisical = { name = "Infisical", category = "cloud", names = ["INFISICAL"], manage_url = "https://app.infisical.com" }
@@ -2010,23 +1932,23 @@ onepassword = { name = "1Password", category = "cloud", names = ["OP_SERVICE_ACC
 
 # Databases
 mongodb_atlas = { name = "MongoDB Atlas", category = "database", names = ["ATLAS", "MONGODB_ATLAS"], manage_url = "https://cloud.mongodb.com" }
-planetscale = { name = "PlanetScale", category = "database", names = ["PLANETSCALE", "PSCALE"], value = ['pscale_(?:tkn|pw|oauth)_[\w.-]{32,}'], manage_url = "https://app.planetscale.com" }
+planetscale = { name = "PlanetScale", category = "database", names = ["PLANETSCALE", "PSCALE"], value = ['pscale_(?:tkn|pw|oauth)_[\w.-]{32,}'] }
 turso = { name = "Turso", category = "database", names = ["TURSO", "LIBSQL"], manage_url = "https://app.turso.tech" }
-upstash = { name = "Upstash", category = "database", names = ["UPSTASH", "QSTASH", "KV_REST"], manage_url = "https://console.upstash.com" }
-convex = { name = "Convex", category = "database", names = ["CONVEX"], manage_url = "https://dashboard.convex.dev" }
+upstash = { name = "Upstash", category = "database", names = ["UPSTASH", "QSTASH", "KV_REST"] }
+convex = { name = "Convex", category = "database", names = ["CONVEX"] }
 appwrite = { name = "Appwrite", category = "database", names = ["APPWRITE"], value = ['standard_[a-f0-9]{100,}'], manage_url = "https://cloud.appwrite.io" }
 nhost = { name = "Nhost", category = "database", names = ["NHOST"] }
 hasura = { name = "Hasura", category = "database", names = ["HASURA"] }
 xata = { name = "Xata", category = "database", names = ["XATA"], value = ['xau_[A-Za-z0-9]{30,}'] }
 prisma = { name = "Prisma", category = "database", names = ["PRISMA"] }
-sanity = { name = "Sanity", category = "database", names = ["SANITY"], manage_url = "https://www.sanity.io/manage" }
+sanity = { name = "Sanity", category = "database", names = ["SANITY"] }
 strapi = { name = "Strapi", category = "database", names = ["STRAPI"] }
 storyblok = { name = "Storyblok", category = "database", names = ["STORYBLOK"] }
 weaviate = { name = "Weaviate", category = "database", names = ["WEAVIATE", "WCD"] }
 milvus = { name = "Milvus / Zilliz", category = "database", names = ["MILVUS", "ZILLIZ"] }
 chroma = { name = "Chroma", category = "database", names = ["CHROMA"], value = ['ck-[A-Za-z0-9]{40,}'] }
 elastic = { name = "Elastic", category = "database", names = ["ELASTIC", "ELASTICSEARCH"] }
-algolia = { name = "Algolia", category = "database", names = ["ALGOLIA"], manage_url = "https://dashboard.algolia.com/account/api-keys" }
+algolia = { name = "Algolia", category = "database", names = ["ALGOLIA"] }
 meilisearch = { name = "Meilisearch", category = "database", names = ["MEILI", "MEILISEARCH"] }
 typesense = { name = "Typesense", category = "database", names = ["TYPESENSE"] }
 snowflake = { name = "Snowflake", category = "database", names = ["SNOWFLAKE"] }
@@ -2036,10 +1958,10 @@ neo4j = { name = "Neo4j", category = "database", names = ["NEO4J"] }
 redis = { name = "Redis", category = "database", names = ["REDIS"] }
 
 # Payments
-paypal = { name = "PayPal", category = "payments", names = ["PAYPAL"], username = "PAYPAL_CLIENT_ID", manage_url = "https://developer.paypal.com/dashboard" }
+paypal = { name = "PayPal", category = "payments", names = ["PAYPAL"], username = "PAYPAL_CLIENT_ID" }
 square = { name = "Square", category = "payments", names = ["SQUARE"], value = ['EAAA[\w-]{60}', 'sq0csp-[\w-]{43}'], public = ['sq0idp-[\w-]{22}'], manage_url = "https://developer.squareup.com/apps" }
 paddle = { name = "Paddle", category = "payments", names = ["PADDLE"], value = ['pdl_(?:live|sdbx)_apikey_[a-z0-9]{26}_[A-Za-z0-9]{22}_[A-Za-z0-9]{3}', 'pdl_ntfset_[a-z0-9]+_\S+'], manage_url = "https://vendors.paddle.com" }
-polar = { name = "Polar", category = "payments", names = ["POLAR"], value = ['polar_(?:oat|pat|whs)_[\w-]{30,}'], manage_url = "https://polar.sh" }
+polar = { name = "Polar", category = "payments", names = ["POLAR"], value = ['polar_(?:oat|pat|whs)_[\w-]{30,}'] }
 dodo = { name = "Dodo Payments", category = "payments", names = ["DODO"] }
 creem = { name = "Creem", category = "payments", names = ["CREEM"], value = ['creem_(?:test_)?[A-Za-z0-9]{20,}'] }
 gumroad = { name = "Gumroad", category = "payments", names = ["GUMROAD"] }
@@ -2052,21 +1974,21 @@ payu = { name = "PayU", category = "payments", names = ["PAYU"] }
 instamojo = { name = "Instamojo", category = "payments", names = ["INSTAMOJO"] }
 adyen = { name = "Adyen", category = "payments", names = ["ADYEN"], value = ['AQE[\w+/=*-]{60,}'] }
 braintree = { name = "Braintree", category = "payments", names = ["BRAINTREE"], username = "BRAINTREE_PUBLIC_KEY" }
-plaid = { name = "Plaid", category = "payments", names = ["PLAID"], username = "PLAID_CLIENT_ID", manage_url = "https://dashboard.plaid.com" }
+plaid = { name = "Plaid", category = "payments", names = ["PLAID"], username = "PLAID_CLIENT_ID" }
 wise = { name = "Wise", category = "payments", names = ["WISE"] }
 mollie = { name = "Mollie", category = "payments", names = ["MOLLIE"], value = ['(?:live|test)_[A-Za-z0-9]{30}'] }
 chargebee = { name = "Chargebee", category = "payments", names = ["CHARGEBEE"] }
 coinbase = { name = "Coinbase", category = "payments", names = ["COINBASE"], manage_url = "https://portal.cdp.coinbase.com" }
 binance = { name = "Binance", category = "payments", names = ["BINANCE"], username = "BINANCE_API_KEY" }
-shopify = { name = "Shopify", category = "payments", names = ["SHOPIFY"], value = ['shp(?:at|ca|pa|ss)_[a-fA-F0-9]{32}'], manage_url = "https://admin.shopify.com" }
+shopify = { name = "Shopify", category = "payments", names = ["SHOPIFY"], value = ['shp(?:at|ca|pa|ss)_[a-fA-F0-9]{32}'] }
 woocommerce = { name = "WooCommerce", category = "payments", names = ["WOOCOMMERCE", "WC", "WOO"], value = ['c[ks]_[a-f0-9]{40}'] }
 
 # Messaging
-mailjet = { name = "Mailjet", category = "messaging", names = ["MAILJET", "MJ"], username = "MAILJET_API_KEY", manage_url = "https://app.mailjet.com/account/apikeys" }
+mailjet = { name = "Mailjet", category = "messaging", names = ["MAILJET", "MJ"], username = "MAILJET_API_KEY" }
 mandrill = { name = "Mandrill", category = "messaging", names = ["MANDRILL"], value = ['md-[\w-]{22}'] }
 loops = { name = "Loops", category = "messaging", names = ["LOOPS"] }
 plunk = { name = "Plunk", category = "messaging", names = ["PLUNK"] }
-klaviyo = { name = "Klaviyo", category = "messaging", names = ["KLAVIYO"], value = ['pk_[a-f0-9]{34}'], manage_url = "https://www.klaviyo.com/settings/account/api-keys" }
+klaviyo = { name = "Klaviyo", category = "messaging", names = ["KLAVIYO"], value = ['pk_[a-f0-9]{34}'] }
 customerio = { name = "Customer.io", category = "messaging", names = ["CUSTOMERIO", "CUSTOMER_IO"] }
 convertkit = { name = "Kit (ConvertKit)", category = "messaging", names = ["CONVERTKIT"] }
 smtp = { name = "Email server", category = "messaging", names = ["SMTP", "EMAIL_SERVER", "IMAP"] }
@@ -2094,19 +2016,19 @@ reddit = { name = "Reddit", category = "messaging", names = ["REDDIT"], username
 linkedin = { name = "LinkedIn", category = "messaging", names = ["LINKEDIN"], value = ['WPL_AP1\.[\w.+/=-]{16,}'], username = "LINKEDIN_CLIENT_ID", manage_url = "https://www.linkedin.com/developers/apps" }
 tiktok = { name = "TikTok", category = "messaging", names = ["TIKTOK"], username = "TIKTOK_CLIENT_KEY" }
 twitch = { name = "Twitch", category = "messaging", names = ["TWITCH"], username = "TWITCH_CLIENT_ID" }
-spotify = { name = "Spotify", category = "messaging", names = ["SPOTIFY"], username = "SPOTIFY_CLIENT_ID", manage_url = "https://developer.spotify.com/dashboard" }
+spotify = { name = "Spotify", category = "messaging", names = ["SPOTIFY"], username = "SPOTIFY_CLIENT_ID" }
 
 # Developer
 bitbucket = { name = "Bitbucket", category = "developer", names = ["BITBUCKET"], value = ['ATBB[A-Za-z0-9]{32}', 'ATCTT3[\w=-]{100,}'] }
-atlassian = { name = "Atlassian (Jira)", category = "developer", names = ["ATLASSIAN", "JIRA", "CONFLUENCE"], value = ['ATATT3[\w=-]{100,}'], username = "JIRA_EMAIL", manage_url = "https://id.atlassian.com/manage-profile/security/api-tokens" }
-pypi = { name = "PyPI", category = "developer", names = ["PYPI", "TWINE", "UV_PUBLISH"], value = ['pypi-AgE[\w-]{50,}'], manage_url = "https://pypi.org/manage/account/token/" }
-docker = { name = "Docker Hub", category = "developer", names = ["DOCKER", "DOCKERHUB"], value = ['dckr_(?:pat|oat)_[\w-]{27,}'], username = "DOCKER_USERNAME", manage_url = "https://app.docker.com/settings" }
+atlassian = { name = "Atlassian (Jira)", category = "developer", names = ["ATLASSIAN", "JIRA", "CONFLUENCE"], value = ['ATATT3[\w=-]{100,}'], username = "JIRA_EMAIL" }
+pypi = { name = "PyPI", category = "developer", names = ["PYPI", "TWINE", "UV_PUBLISH"], value = ['pypi-AgE[\w-]{50,}'] }
+docker = { name = "Docker Hub", category = "developer", names = ["DOCKER", "DOCKERHUB"], value = ['dckr_(?:pat|oat)_[\w-]{27,}'], username = "DOCKER_USERNAME" }
 crates = { name = "crates.io", category = "developer", names = ["CARGO", "CRATES"], value = ['cio[A-Za-z0-9]{32}'] }
 rubygems = { name = "RubyGems", category = "developer", names = ["RUBYGEMS", "GEM"], value = ['rubygems_[a-f0-9]{48}'] }
 nuget = { name = "NuGet", category = "developer", names = ["NUGET"], value = ['oy2[a-z0-9]{43}'] }
 trello = { name = "Trello", category = "developer", names = ["TRELLO"], value = ['ATTA[a-f0-9]{64}\w{8}'], username = "TRELLO_API_KEY" }
-datadog = { name = "Datadog", category = "developer", names = ["DATADOG", "DD"], manage_url = "https://app.datadoghq.com/organization-settings/api-keys" }
-newrelic = { name = "New Relic", category = "developer", names = ["NEW_RELIC", "NEWRELIC"], value = ['NRAK-[A-Z0-9]{27}', 'NRII-[\w-]{32}'], public = ['NRJS-[a-f0-9]{19}'], manage_url = "https://one.newrelic.com/api-keys" }
+datadog = { name = "Datadog", category = "developer", names = ["DATADOG", "DD"] }
+newrelic = { name = "New Relic", category = "developer", names = ["NEW_RELIC", "NEWRELIC"], value = ['NRAK-[A-Z0-9]{27}', 'NRII-[\w-]{32}'], public = ['NRJS-[a-f0-9]{19}'] }
 grafana = { name = "Grafana", category = "developer", names = ["GRAFANA"], value = ['glsa_[A-Za-z0-9]{32}_[a-f0-9]{8}', 'glc_eyJ[\w+/=-]{30,}'] }
 honeycomb = { name = "Honeycomb", category = "developer", names = ["HONEYCOMB"] }
 betterstack = { name = "Better Stack", category = "developer", names = ["LOGTAIL", "BETTERSTACK", "BETTER_STACK"] }
@@ -2116,7 +2038,7 @@ travis = { name = "Travis CI", category = "developer", names = ["TRAVIS"] }
 codecov = { name = "Codecov", category = "developer", names = ["CODECOV"] }
 sonar = { name = "SonarQube", category = "developer", names = ["SONAR", "SONARQUBE", "SONARCLOUD"], value = ['sq[upa]_[a-f0-9]{40}'] }
 chromatic = { name = "Chromatic", category = "developer", names = ["CHROMATIC"], value = ['chpt_[a-f0-9]{10,}'] }
-auth0 = { name = "Auth0", category = "developer", names = ["AUTH0"], username = "AUTH0_CLIENT_ID", manage_url = "https://manage.auth0.com" }
+auth0 = { name = "Auth0", category = "developer", names = ["AUTH0"], username = "AUTH0_CLIENT_ID" }
 okta = { name = "Okta", category = "developer", names = ["OKTA"], username = "OKTA_CLIENT_ID" }
 workos = { name = "WorkOS", category = "developer", names = ["WORKOS"], value = ['sk_(?:test|live)_[A-Za-z0-9]{30,}'], needs_name = true, manage_url = "https://dashboard.workos.com" }
 stytch = { name = "Stytch", category = "developer", names = ["STYTCH"], username = "STYTCH_PROJECT_ID" }

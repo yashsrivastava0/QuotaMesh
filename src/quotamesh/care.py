@@ -1,0 +1,251 @@
+"""Look after the ``.env`` files of a project between scans: what is missing, odd, gone or shared.
+
+The result is saved with the project, so the dashboard shows it without reading files again. It
+holds names of files and variables, never a value.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from collections.abc import Iterable
+from dataclasses import asdict
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from cryptography import x509
+
+from quotamesh import checkup, gitinfo
+from quotamesh.envfile import MAX_BYTES
+from quotamesh.scan import file_kind
+
+# Folders whose files show how something works rather than what the project needs.
+ASIDE = frozenset(
+    ["example", "examples", "docs", "doc", "test", "tests", "fixtures", "templates", "template"]
+)
+CERTIFICATES = (".crt", ".cer", ".pem")
+MAX_FOLDERS = 60
+
+
+def noticed(name: str) -> bool:
+    """Whether a file matters here although it holds no secret."""
+    return checkup.is_template(name) or name.lower().endswith(CERTIFICATES)
+
+
+def _aside(root: Path, file: Path) -> bool:
+    return bool({part.lower() for part in file.parent.relative_to(root).parts} & ASIDE)
+
+
+def folders_of(root: Path, files: Iterable[Path]) -> list[str]:
+    """The folders of ``files`` inside a project, with ``/``; the project itself is ``""``."""
+    found = {""}
+    for file in files:
+        if file.is_relative_to(root) and not _aside(root, file):
+            inside = file.parent.relative_to(root).as_posix()
+            found.add("" if inside == "." else inside)
+    return sorted(found, key=lambda name: (name.count("/"), name))[:MAX_FOLDERS]
+
+
+def read(root: Path, folders: Iterable[str]) -> tuple[dict[str, str], list[Path]]:
+    """The ``.env`` files in these folders with their text, and the example files."""
+    files, templates = {}, []
+    for folder in folders:
+        try:
+            entries = sorted(os.scandir(root / folder), key=lambda entry: entry.name)
+        except OSError:
+            continue
+        for entry in entries:
+            try:
+                if not entry.is_file(follow_symlinks=False):
+                    continue
+                if checkup.is_template(entry.name):
+                    templates.append(Path(entry.path))
+                elif (
+                    file_kind(entry.name, os.path.basename(folder)) == "env"
+                    and entry.stat().st_size <= MAX_BYTES
+                ):
+                    text = Path(entry.path).read_bytes().decode("utf-8-sig")
+                    files[f"{folder}/{entry.name}".lstrip("/")] = text
+            except (OSError, UnicodeDecodeError):
+                continue
+    return files, templates
+
+
+def certificate(file: Path) -> str | None:
+    """When a certificate ends. None for keys, for authorities and for bundles of them."""
+    try:
+        if file.stat().st_size > MAX_BYTES:
+            return None
+        found = x509.load_pem_x509_certificates(file.read_bytes())
+    except (OSError, ValueError):
+        return None
+    try:
+        rules = found[0].extensions.get_extension_for_class(x509.BasicConstraints)
+        if rules.value.ca:
+            return None
+    except (x509.ExtensionNotFound, ValueError):
+        pass
+    return found[0].not_valid_after_utc.isoformat()
+
+
+def _lost(library, project: dict[str, Any], files: dict[str, str]) -> list[dict[str, Any]]:
+    """Variables that earlier versions of a file had, each with the version that has them."""
+    vault, result = library.store.vault, []
+    with library.store.connection() as conn:
+        rows = conn.execute(
+            "SELECT id,file,content,digest FROM env_files WHERE project_id=? AND device_id IS NULL "
+            "ORDER BY id DESC",
+            (project["id"],),
+        ).fetchall()
+    for file, text in files.items():
+        names, versions, accident = set(), [], False
+        siblings = [other for name, other in files.items() if name != file]
+        for row in rows:
+            if row["file"] != file:
+                continue
+            earlier = vault.open(row["content"], f"envfile:{row['digest']}")
+            gone = checkup.lost(text, earlier, siblings)
+            accident = accident or checkup.is_accident(gone, earlier)
+            if fresh := [name for name in gone if name not in names]:
+                names.update(fresh)
+                versions.append({"id": row["id"], "names": fresh})
+        if versions:
+            changed = os.stat(Path(project["path"]) / file).st_mtime
+            at = datetime.fromtimestamp(changed, UTC).isoformat()
+            result.append({"file": file, "versions": versions, "accident": accident, "at": at})
+    return result
+
+
+def _newer(root: Path, template: str, target: str) -> bool:
+    """Whether the example changed after the file, as it does when somebody adds a variable."""
+    try:
+        return os.stat(root / template).st_mtime > os.stat(root / target).st_mtime
+    except OSError:
+        return False
+
+
+def _source(library, project: dict[str, Any]) -> dict[str, Any] | None:
+    """Another copy of the same repository that has ``.env`` files, here or on another device."""
+    if not project["remote"]:
+        return None
+    with library.store.connection() as conn:
+        rows = conn.execute(
+            "SELECT e.id,e.file,e.device_id,d.name AS device,p.path FROM env_files e "
+            "LEFT JOIN project_profiles p ON p.id=e.project_id "
+            "LEFT JOIN devices d ON d.id=e.device_id "
+            "WHERE e.current=1 AND coalesce(p.remote,e.remote)=? AND e.project_id IS NOT ? "
+            "ORDER BY e.device_id IS NOT NULL,e.saved_at DESC",
+            (project["remote"], project["id"]),
+        ).fetchall()
+    if not rows:
+        return None
+    first = rows[0]
+    same = [r for r in rows if (r["device_id"], r["path"]) == (first["device_id"], first["path"])]
+    return {
+        "device": first["device"],
+        "path": first["path"],
+        "files": sorted(
+            ({"id": r["id"], "file": r["file"]} for r in same), key=lambda f: f["file"]
+        ),
+    }
+
+
+def _repository(library, root: Path) -> Path | None:
+    """The repository a project is part of, without looking outside the added folders."""
+    added = [Path(folder["path"]) for folder in library.folders()]
+    for place in (root, *root.parents):
+        if not any(place.is_relative_to(folder) for folder in added):
+            return None
+        if (place / ".git").exists():
+            return place
+    return None
+
+
+def exposed(library, root: Path, files: Iterable[str]) -> list[str]:
+    """Files that the next ``git add`` would take along. Those in Git already are no news here."""
+    repository = _repository(library, root)
+    if repository is None:
+        return []
+    tracked = gitinfo.tracked(repository)
+    inside = {file: (root / file).relative_to(repository).as_posix() for file in files}
+    return [
+        file
+        for file, path in sorted(inside.items())
+        if path not in tracked and not checkup.ignored(repository, path)
+    ]
+
+
+def _elsewhere(files: dict[str, str]) -> list[str]:
+    """Secrets that this computer's own environment sets to something else, and which so win."""
+    return sorted(
+        {
+            name
+            for text in files.values()
+            for name, value in checkup.values(text).items()
+            if checkup.is_secret_name(name)
+            and value
+            and os.environ.get(name, value) not in {"", value}
+        }
+    )
+
+
+def overview(library, project: dict[str, Any], found: Iterable[Path]) -> dict[str, Any]:
+    root, found = Path(project["path"]), list(found)
+    folders = folders_of(root, (file for file in found if not file.name.endswith(CERTIFICATES)))
+    files, templates = read(root, folders)
+    ends = {
+        file.relative_to(root).as_posix(): certificate(file)
+        for file in found
+        if file.name.lower().endswith(CERTIFICATES) and not _aside(root, file)
+    }
+    return {
+        "folders": folders,
+        "files": sorted(files),
+        "examples": sorted(path.relative_to(root).as_posix() for path in templates),
+        "missing": [
+            asdict(gap) | {"newer": gap.exists and _newer(root, gap.template, gap.target)}
+            for gap in checkup.missing(root, files, templates)
+        ],
+        "odd": [
+            {"file": file, "line": odd.line, "name": odd.name, "kind": odd.kind, "text": odd.text}
+            for file, text in sorted(files.items())
+            for odd in checkup.odd_values(text)
+        ],
+        "lost": _lost(library, project, files),
+        "overridden": _elsewhere(files),
+        "open": exposed(library, root, files),
+        "certificates": [
+            {"file": file, "ends": end} for file, end in sorted(ends.items()) if end is not None
+        ],
+        "source": None if files else _source(library, project),
+    }
+
+
+def look(library, project: dict[str, Any], found: Iterable[Path] = ()) -> dict[str, Any] | None:
+    """Look at one project again and save the result. ``found`` are files a walk has met."""
+    root = Path(project["path"])
+    if os.path.normcase(root) == os.path.normcase(Path.home()) or not root.is_dir():
+        return None  # the tools of this computer are no project
+    with library.store.connection() as conn:
+        rows = conn.execute(
+            "SELECT DISTINCT file FROM env_files WHERE project_id=? AND device_id IS NULL",
+            (project["id"],),
+        ).fetchall()
+    before = json.loads(project["checkup"]) if project["checkup"] else None
+    known = {root / row["file"] for row in rows} | set(found)
+    if before:
+        known |= {root / name / ".env" for name in before["folders"]}
+        known |= {root / row["file"] for row in before["certificates"]}
+    result = overview(library, project, known)
+    if result != before:
+        told = {(row["file"], row["at"]) for row in before["lost"]} if before else set()
+        for row in result["lost"]:
+            if row["accident"] and (row["file"], row["at"]) not in told:
+                library.event("lost", project_id=project["id"], detail=row["file"])
+        with library.store.connection() as conn:
+            conn.execute(
+                "UPDATE project_profiles SET checkup=? WHERE id=?",
+                (json.dumps(result, ensure_ascii=False), project["id"]),
+            )
+    return result

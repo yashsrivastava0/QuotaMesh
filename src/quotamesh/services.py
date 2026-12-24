@@ -94,10 +94,25 @@ class Service:
     names: tuple[tuple[str, ...], ...] = ()
     hosts: tuple[str, ...] = ()
     username: str = ""
-    manage_url: str = ""
+    manage_url: str = ""  # see registry/pages.toml for this and the next ones
+    billing_url: str = ""
+    credit_days: int = 0  # how long bought credit lasts
     free_tier: bool = False
     check: Check | None = None
     proxy: Proxy | None = None
+
+
+@dataclass(frozen=True)
+class Notice:
+    """Something a service is about to switch off: a kind of key, or models."""
+
+    service: str
+    source: str
+    checked: str
+    text: str = ""
+    starts: str = ""  # how the keys start that this is about
+    models: tuple[str, ...] = ()
+    ends: str = ""
 
 
 def fixed_start(pattern: str) -> str:
@@ -154,13 +169,37 @@ def _service(key: str, row: dict[str, Any]) -> Service:
     )
 
 
+def _registry(name: str) -> dict[str, Any]:
+    path = Path(__file__).parent / "registry" / name
+    return tomllib.loads(path.read_text(encoding="utf-8"))
+
+
+@functools.cache
+def notices() -> tuple[Notice, ...]:
+    rows = _registry("pages.toml")["notices"]
+    return tuple(Notice(**row | {"models": tuple(row.get("models", ()))}) for row in rows)
+
+
+def notice_for(service: str, hint: str) -> dict[str, str] | None:
+    """What is about to change for a key that starts like ``hint``."""
+    for notice in notices():
+        if notice.service == service and notice.starts and hint.startswith(notice.starts):
+            return {"text": notice.text, "source": notice.source}
+    return None
+
+
 @functools.cache
 def services() -> Mapping[str, Service]:
-    path = Path(__file__).parent / "registry" / "services.toml"
-    data = tomllib.loads(path.read_text(encoding="utf-8"))
+    data = _registry("services.toml")
     if twice := data["services"].keys() & data["recognised"].keys():
         raise ValueError(f"Listed twice: {', '.join(sorted(twice))}")
     rows = data["services"] | data["recognised"]
+    for key, page in _registry("pages.toml")["pages"].items():
+        rows[key] |= {
+            "manage_url": page["keys"],
+            "billing_url": page.get("billing", ""),
+            "credit_days": page.get("credit_days", 0),
+        }
     return MappingProxyType({key: _service(key, row) for key, row in rows.items()})
 
 

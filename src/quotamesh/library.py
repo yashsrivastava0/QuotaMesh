@@ -22,7 +22,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from quotamesh import envwrite, gitinfo, tools
+from quotamesh import care, envwrite, gitinfo, tools
+from quotamesh.checkup import mode
 from quotamesh.config import registry
 from quotamesh.engine.select import quota_key
 from quotamesh.envfile import MAX_VALUE, Secret, suggested_plan
@@ -48,13 +49,14 @@ from quotamesh.scan import (
     walk,
     website,
 )
-from quotamesh.services import CATEGORIES, service, services
+from quotamesh.services import CATEGORIES, notice_for, notices, service, services
 from quotamesh.store import Store, identity, utc_now
 from quotamesh.vault import mask
 
 EVENT_LIMIT = 500
 KEPT_VERSIONS = 10  # of one .env file
 MAX_TAGS = 12
+PAID_AGAIN, PAID_FOR = timedelta(minutes=2), timedelta(hours=1)
 COMPUTER = "This computer"  # the project that holds the tools' own settings
 NOT_ALLOWED = "QuotaMesh may not open this folder." + (
     " Allow it in System Settings, Privacy & Security, Files and Folders."
@@ -91,7 +93,9 @@ NEWS = {
     "blocked": "is blocked",
     "ending": "expires within a week",
     "expired": "has expired",
+    "lost": "lost lines of its .env file",
 }
+GOOD_NEWS = {"paid": "has credit again"}
 
 
 class LibraryError(ValueError):
@@ -135,6 +139,11 @@ def end_date(text: str | None) -> str | None:
     if len(text) == 10:
         found += timedelta(days=1)
     return (found if found.tzinfo else found.replace(tzinfo=UTC)).isoformat()
+
+
+def last_day(ends: str) -> str:
+    """The last day on which something that ends at a moment still works."""
+    return (datetime.fromisoformat(ends) - timedelta(seconds=1)).date().isoformat()
 
 
 def facts_of(name: str, value: str, row) -> dict[str, Any]:
@@ -271,7 +280,15 @@ class Library:
         mine = tools.kinds(Path.home()) if self.store.setting("tool_files") == "1" else {}
         files, keys, new, plain = 0, set(), [], []
         present, code = set(), self._code_files()
-        for file in walk(folder, code_since=since):
+        examples: dict[Path, list[Path]] = defaultdict(list)  # and certificates, by project
+
+        def also(name: str, path: str) -> None:
+            if name == ".git":
+                examples[Path(path).parent] += []
+            elif care.noticed(name):
+                examples[project_root(Path(path), folder, cache)].append(Path(path))
+
+        for file in walk(folder, code_since=since, also=also):
             path = os.path.normcase(file)
             if path in mine:
                 continue
@@ -307,12 +324,39 @@ class Library:
             if first and new:
                 count = "1 key" if len(new) == 1 else f"{len(new)} keys"
                 self._event(conn, "scanned", detail=f"{count} in {folder.name}")
+        self._look_after(folder, examples)
         return {
             "files": files,
             "keys": len(keys),
             "new": len(new),
             "ms": int((time.monotonic() - started) * 1000),
         }
+
+    def _look_after(self, folder: Path, examples: dict[Path, list[Path]]) -> None:
+        """Look at the ``.env`` files of every project in a folder, also of one without any yet."""
+        with self.store.connection() as conn:
+            rows = conn.execute("SELECT * FROM project_profiles WHERE path IS NOT NULL").fetchall()
+            addresses = {row["remote"] for row in rows if row["remote"] and not row["deleted_at"]}
+            addresses |= {r[0] for r in conn.execute("SELECT DISTINCT remote FROM env_files")}
+            known = {row["path"]: row for row in rows if not row["deleted_at"]}
+            for root, found in examples.items():
+                # A fresh clone or worktree: it needs a file that this copy does not have yet.
+                if str(root) in known or root == Path.home():
+                    continue
+                remote = gitinfo.remote(root)
+                near = any(file.parent == root for file in found)
+                if (near and (root / ".git").exists()) or (remote and remote in addresses):
+                    project = self._project(conn, root) | {"remote": remote}
+                    conn.execute(
+                        "UPDATE project_profiles SET remote=? WHERE id=?", (remote, project["id"])
+                    )
+                    known[str(root)] = project
+        for path, project in known.items():
+            if self._within(path, str(folder)):
+                care.look(self, dict(project), examples.get(Path(path), ()))
+
+    def look_again(self, project: int) -> dict[str, Any] | None:
+        return care.look(self, self.project(project))
 
     def scan_file(self, path: str) -> tuple[set[int], list[int]]:
         """Re-read one known file after it changed or disappeared."""
@@ -327,8 +371,14 @@ class Library:
                 return set(), []
             if not file.is_file():
                 self._mark_gone(conn, path)
-                return set(), []
-        return self.record_file(file, Path(row["path"]), self.read(file))
+        root, result = Path(row["path"]), (set(), [])
+        if file.is_file():
+            result = self.record_file(file, root, self.read(file))
+        if file_kind(file.name, file.parent.name) == "env":
+            with self.store.connection() as conn:
+                project = self._project(conn, root)
+            care.look(self, project)
+        return result
 
     @staticmethod
     def read(file: Path) -> FileScan:
@@ -961,6 +1011,14 @@ class Library:
         if "expires" in changes:
             ends = end_date(changes["expires"])
             values |= {"expires_at": ends, "expires_source": ends and "entered"}
+        if "sign_in" in changes:
+            values["sign_in"] = clean(changes["sign_in"], 60)
+        if "renew" in changes:
+            values["renew_at"] = end_date(changes["renew"])
+        if "credit_ends" in changes:
+            values["credit_ends_at"] = end_date(changes["credit_ends"])
+        if "replaced" in changes:
+            values["replaced_at"] = utc_now() if changes["replaced"] else None
         if "enabled" in changes:
             values["enabled"] = int(bool(changes["enabled"]))
         if "free" in changes:
@@ -1183,12 +1241,28 @@ class Library:
         )
         return known, secret, key["username"], generate, key["digest"]
 
+    def just_paid(self, identifier: int) -> None:
+        """The person added credit. Services need a while to notice, so look often for an hour."""
+        self.key(identifier)
+        with self.store.connection() as conn:
+            conn.execute(
+                "UPDATE credentials SET paid_at=?,next_check_at=? WHERE id=?",
+                (utc_now(), utc_now(), identifier),
+            )
+
     def record_check(self, identifier: int, revision: str, result) -> None:
         now = datetime.now(UTC)
         with self.store.connection() as conn:
+            row = conn.execute(
+                "SELECT paid_at FROM credentials WHERE id=? AND digest=?", (identifier, revision)
+            ).fetchone()
+            again = result.next_check(now)
+            paid = row and row["paid_at"] and datetime.fromisoformat(row["paid_at"])
+            if paid and now - paid < PAID_FOR and result.state != "working":
+                again = (now + PAID_AGAIN).isoformat()
             conn.execute(
                 "UPDATE credentials SET next_check_at=? WHERE id=? AND digest=?",
-                (result.next_check(now), identifier, revision),
+                (again, identifier, revision),
             )
             if result.state == "unknown":
                 return
@@ -1216,8 +1290,8 @@ class Library:
         with self.store.connection() as conn:
             self.store._begin_immediate(conn)
             row = conn.execute(
-                "SELECT status,status_reason,checked_at,last_used_at FROM credentials "
-                "WHERE id=? AND digest=? AND deleted_at IS NULL",
+                "SELECT status,status_reason,checked_at,last_used_at,paid_at,replaced_at "
+                "FROM credentials WHERE id=? AND digest=? AND deleted_at IS NULL",
                 (identifier, revision),
             ).fetchone()
             if not row or (row["status"] == status and row["status_reason"] == reason):
@@ -1229,6 +1303,11 @@ class Library:
             event = {"no_credit": "empty", "rejected": "rejected", "blocked": "blocked"}.get(state)
             if state == "working":
                 event = "recharged" if row["status"] == "UNUSABLE" else "working"
+                if row["paid_at"]:
+                    event = "paid"
+                    conn.execute("UPDATE credentials SET paid_at=NULL WHERE id=?", (identifier,))
+            elif state == "rejected" and row["replaced_at"]:
+                event = "retired"  # just what the person wanted
             self._event(conn, event, identifier)
         return True
 
@@ -1358,20 +1437,55 @@ class Library:
 
     def news(self, after: int | None) -> tuple[int, str | None]:
         """What a person should hear about since event ``after``, as one short text."""
+        kinds = NEWS | GOOD_NEWS
         with self.store.connection() as conn:
             last = conn.execute("SELECT coalesce(max(id),0) FROM events").fetchone()[0]
             rows = conn.execute(
-                "SELECT e.kind,c.label FROM events e JOIN credentials c ON c.id=e.credential_id "
-                f"WHERE e.id>? AND e.id<=? AND e.kind IN ({','.join('?' * len(NEWS))}) "
-                "AND c.deleted_at IS NULL ORDER BY e.id",
-                (last if after is None else after, last, *NEWS),
+                "SELECT e.kind,coalesce(c.label,p.name) AS label,c.id AS key FROM events e "
+                "LEFT JOIN credentials c ON c.id=e.credential_id "
+                "LEFT JOIN project_profiles p ON p.id=e.project_id "
+                f"WHERE e.id>? AND e.id<=? AND e.kind IN ({','.join('?' * len(kinds))}) "
+                "AND c.deleted_at IS NULL AND p.deleted_at IS NULL ORDER BY e.id",
+                (last if after is None else after, last, *kinds),
             ).fetchall()
-        kinds = {row["label"]: row["kind"] for row in rows}
-        if len(kinds) == 1:
-            label, kind = next(iter(kinds.items()))
-            return last, f"{label} {NEWS[kind]}."
-        names = ", ".join(list(kinds)[:3]) + (" and more" if len(kinds) > 3 else "")
-        return last, f"{len(kinds)} keys need attention: {names}." if kinds else None
+        found = {row["label"]: row["kind"] for row in rows}
+        if len(found) == 1:
+            label, kind = next(iter(found.items()))
+            return last, f"{label} {kinds[kind]}."
+        bad = [label for label, kind in found.items() if kind in NEWS]
+        names = ", ".join(bad[:3] or list(found)[:3]) + (" and more" if len(bad) > 3 else "")
+        if not bad:
+            return last, f"{names}: credit again." if found else None
+        what = "keys need" if all(row["key"] for row in rows) else "things need"
+        return last, f"{len(bad)} {what} attention: {names}." if len(bad) > 1 else (
+            f"{names} {kinds[found[names]]}."
+        )
+
+    # --- What the person said about a notice or a key ---------------------------------------------
+
+    def wave_off(self, subject: str, off: bool = True) -> None:
+        """Do not show a notice again. A subject names its cause, so a new cause shows again."""
+        with self.store.connection() as conn:
+            conn.execute("DELETE FROM waved_off WHERE subject=?", (subject,))
+            if off:
+                conn.execute("INSERT INTO waved_off VALUES(?,?)", (subject, utc_now()))
+
+    def waved_off(self) -> list[str]:
+        with self.store.connection() as conn:
+            return [r[0] for r in conn.execute("SELECT subject FROM waved_off ORDER BY subject")]
+
+    def show_all_again(self) -> None:
+        with self.store.connection() as conn:
+            conn.execute("DELETE FROM waved_off")
+
+    def remember_given(self, identifiers: list[int], person: str | None) -> None:
+        """Whom keys were shared with, so they can be changed when that person leaves."""
+        if person := clean(person):
+            with self.store.connection() as conn:
+                conn.executemany(
+                    "INSERT OR REPLACE INTO given VALUES(?,?,?)",
+                    [(identifier, person, utc_now()) for identifier in identifiers],
+                )
 
     # --- Views --------------------------------------------------------------------------------
 
@@ -1435,6 +1549,9 @@ class Library:
                     (month,),
                 )
             }
+            given = defaultdict(list)
+            for r in conn.execute("SELECT * FROM given ORDER BY created_at"):
+                given[r["credential_id"]].append({"person": r["person"], "at": r["created_at"]})
         labels = {row["id"]: row["label"] for row in rows}
         shared = Counter(row["fingerprint"] for row in rows if row["kind"] == "password")
         return [
@@ -1447,6 +1564,7 @@ class Library:
                 and {"id": row["login_id"], "label": labels[row["login_id"]]}
                 or None,
                 "reused": shared[row["fingerprint"]] - 1 if row["kind"] == "password" else 0,
+                "given": given[row["id"]],
             }
             for row in rows
         ]
@@ -1522,6 +1640,11 @@ class Library:
             "checkable": known.check is not None and bool(row["testable"]),
             "expires_at": ends,
             "expires_source": row["expires_source"],
+            "credit_ends_at": row["credit_ends_at"],
+            "renew_at": row["renew_at"],
+            "replaced_at": row["replaced_at"],
+            "paid_at": row["paid_at"],
+            "sign_in": row["sign_in"],
             "checked_at": row["checked_at"],
             "next_check_at": row["next_check_at"],
             "last_used_at": row["last_used_at"],
@@ -1529,6 +1652,9 @@ class Library:
             "credit": credit,
             "usage": usage and {k: v for k, v in usage.items() if k != "credential_id"},
             "manage_url": known.manage_url,
+            "billing_url": known.billing_url,
+            "credit_days": known.credit_days,
+            "notice": notice_for(known.id, row["hint"]),
             "places": places,
         }
 
@@ -1583,7 +1709,26 @@ class Library:
                         ids[place["project_id"]].append(key["id"])
                 else:
                     by_project[place["project_id"]].setdefault(key["id"], []).append(place)
+            ending = defaultdict(list)
+            for notice in (n for n in notices() if n.models and n.ends):
+                for r in conn.execute(
+                    "SELECT DISTINCT profile_id,model FROM usage_rollups WHERE day>? "
+                    f"AND provider_id=? AND model IN ({','.join('?' * len(notice.models))})",
+                    (month, notice.service, *notice.models),
+                ):
+                    ending[r["profile_id"]].append(
+                        {"model": r["model"], "ends": notice.ends, "source": notice.source}
+                    )
         home = os.path.normcase(Path.home())
+        # What the shell or Windows sets for every program: name -> (key, file).
+        shell = {
+            place["name"]: (key["id"], place["file"])
+            for key in keys
+            for place in key["places"]
+            if place["project"] == COMPUTER
+            and tools.for_every_program(place["file"])
+            and not (place["gone"] or place["commented"])
+        }
         return [
             {
                 "id": row["id"],
@@ -1625,11 +1770,63 @@ class Library:
                 ],
                 "usage": usage.get(row["id"])
                 and {k: v for k, v in usage[row["id"]].items() if k != "profile_id"},
+                "checkup": self._checkup(row, by_project[row["id"]], keys, shell),
+                "ending_models": ending[row["id"]],
             }
             for row in rows
             # A deleted project stays for as long as its .env files can be put back.
             if by_project[row["id"]] or ids[row["id"]] or row["connected_at"] or files[row["id"]]
         ]
+
+    @staticmethod
+    def _checkup(row, own: dict[int, list], keys, shell) -> dict[str, Any] | None:
+        """What was noticed about a project's files, with what only its keys can tell."""
+        if not row["checkup"]:
+            return None
+        found = json.loads(row["checkup"])
+        by_id = {key["id"]: key for key in keys}
+        found["overridden"] = [
+            {"name": name, "file": None} for name in found["overridden"] if name not in shell
+        ]
+        modes = {mode(file) for file in found["files"]}
+        found["mixed"] = []
+        for identifier, places in own.items():
+            for place in places:
+                if place["commented"] or not place["env"]:
+                    continue
+                other = shell.get(place["name"])
+                if other and other[0] != identifier:
+                    found["overridden"].append({"name": place["name"], "file": other[1]})
+                tags, when = by_id[identifier]["tags"], mode(place["file"])
+                # `.env` alone may well be the file that runs in production.
+                wrong = "Test" in tags and when == "production"
+                wrong = wrong or "Live" in tags and when == "local" and "production" in modes
+                if wrong:
+                    found["mixed"].append(
+                        {"key": identifier, "name": place["name"], "file": place["file"]}
+                    )
+        return {name: value for name, value in found.items() if name != "folders"}
+
+    def waiting(self) -> list[dict[str, Any]]:
+        """Project folders without a ``.env`` file yet, such as a fresh clone or a worktree."""
+        with self.store.connection() as conn:
+            rows = conn.execute(
+                "SELECT * FROM project_profiles p WHERE deleted_at IS NULL AND checkup IS NOT NULL "
+                "AND connected_at IS NULL AND NOT EXISTS(SELECT 1 FROM sightings s "
+                "WHERE s.project_id=p.id) AND NOT EXISTS(SELECT 1 FROM env_files e "
+                "WHERE e.project_id=p.id) ORDER BY name COLLATE NOCASE"
+            ).fetchall()
+        result = []
+        for row in rows:
+            found = json.loads(row["checkup"])
+            if found["files"] or not (found["source"] or found["missing"]):
+                continue
+            if os.path.isdir(row["path"]):
+                result.append(
+                    {"id": row["id"], "name": row["name"], "path": row["path"]}
+                    | {"source": found["source"], "missing": found["missing"]}
+                )
+        return result
 
     def elsewhere(self) -> list[dict[str, Any]]:
         """Projects on the person's other devices, with the files that can be created here."""
