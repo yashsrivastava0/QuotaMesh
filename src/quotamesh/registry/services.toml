@@ -16,6 +16,7 @@
 #            regions  more addresses for the same key
 #            remaining / used+limit = where the balance is in the reply; unit says what it counts
 #            email, account, expires = whose key it is and until when; expires_url asks separately
+#            organization  the reply header with the ID of the organisation, where no name is told
 #            ok, refused, accepted, blocked = for services that do not simply answer 401 or 200
 #            self_hosted  a refusal may only mean "not a key of the public site"
 #
@@ -43,6 +44,7 @@ auth = "bearer"
 headers = { anthropic-version = "2023-06-01" }
 generate_url = "https://api.anthropic.com/v1/messages"
 models = ["haiku", "sonnet"]
+organization = "anthropic-organization-id"  # https://platform.claude.com/docs/en/api/overview
 docs = "https://platform.claude.com/docs/en/api/models/list"
 verified = "2026-12-23"
 [services.anthropic.proxy]
@@ -69,6 +71,7 @@ url = "https://api.openai.com/v1/models"
 auth = "bearer"
 generate_url = "https://api.openai.com/v1/chat/completions"
 models = ["luna", "nano", "mini"]
+organization = "openai-organization"  # https://developers.openai.com/api/reference/overview
 docs = "https://developers.openai.com/api/docs/api-reference/models/list"
 verified = "2026-10-16"
 [services.openai.proxy]

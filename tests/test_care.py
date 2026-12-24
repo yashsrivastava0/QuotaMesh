@@ -18,6 +18,7 @@ from test_library import write
 from test_recognize import CLAUDE, OPENAI, fake
 
 from quotamesh import care, fill, wiring
+from quotamesh.check import Result
 from quotamesh.library import Library, LibraryError
 from quotamesh.scan import read_pasted
 from quotamesh.store import Store
@@ -25,6 +26,7 @@ from quotamesh.store import Store
 STRIPE = fake("sk" + "_live_", 30)
 STRIPE_TEST = fake("sk" + "_test_", 30)
 NEW_CLAUDE = fake("sk-ant-api03-", 95) + "AA"
+OTHER_CLAUDE = fake("sk-ant-api03-", 97) + "AA"
 GIT = shutil.which("git")
 
 
@@ -472,9 +474,24 @@ def test_a_swap_does_not_retire_and_a_wrong_key_is_not_taken(library, code):
     assert library.key(old)["replaced_at"] is None
 
 
-def test_after_paying_the_key_is_looked_at_often(library):
-    from quotamesh.check import Result
+def test_an_account_named_at_one_key_holds_for_its_organization(library):
+    first, second, other = (
+        library.add_secret(name=name, value=value, username=None, note=None, owner=None)
+        for name, value in {"One": CLAUDE, "Two": NEW_CLAUDE, "Other": OTHER_CLAUDE}.items()
+    )
+    for key, org in ((first, "org-a"), (second, "org-a"), (other, "org-b")):
+        account = {"id": org, "name": f"Organisation {org}"}
+        library.record_check(key, library.key(key)["digest"], Result("working", account=account))
+    library.update_key(first, {"email": "work@example.com"})
+    told = {key["label"]: (key["email"], key["account"].get("email")) for key in library.all_keys()}
+    assert told == {
+        "One": ("work@example.com", None),
+        "Two": (None, "work@example.com"),
+        "Other": (None, None),
+    }
 
+
+def test_after_paying_the_key_is_looked_at_often(library):
     library.add_pasted(read_pasted(OPENAI))
     key = library.key(1)
     empty = Result("no_credit", "funds_or_account")

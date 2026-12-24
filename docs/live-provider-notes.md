@@ -1,5 +1,23 @@
 # Live provider notes
 
+## 2026-12-24: who a Claude or OpenAI key belongs to, and pages for limits
+
+Read in the documentation, not tried with a real key:
+
+- Every reply of the Claude API has the header `anthropic-organization-id`: "The ID of the organization
+  that the request's credential belongs to."
+  <https://platform.claude.com/docs/en/api/overview>
+- OpenAI lists `openai-organization` under its common response headers: "The organization associated
+  with the request". <https://developers.openai.com/api/reference/overview>
+
+Neither names an email address. QuotaMesh saves the ID when it checks a key, so keys of the same
+organisation are seen as one account, and an email typed at one of them holds for the others.
+
+`registry/pages.toml` has the page for a spending limit of six services, as their documentation gives
+it. At OpenAI a limit stops calls only after "Enforce a hard limit" is on. Google calls its project cap
+experimental and warns that it can be exceeded. Vercel's budget does not stop anything by itself, and
+no address could be confirmed for OpenRouter and xAI, so these three have no link.
+
 ## 2026-12-24: 101 services asked with made-up keys
 
 Every check in `registry/services.toml` was sent through `check_key` with a random key of the

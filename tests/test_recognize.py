@@ -176,9 +176,10 @@ def test_pages_for_keys_and_credit_are_dated_and_complete():
     assert len(rows["pages"]) >= 110
     for name, page in rows["pages"].items():
         assert name in services() and page["checked"] >= "2026-12-24", name
-        for field in ("keys", "billing", "source", "credit_source"):
+        for field in ("keys", "billing", "limits", "source", "credit_source", "limits_source"):
             assert page.get(field, "https://").startswith("https://"), name
         assert ("credit_days" in page) == ("credit_source" in page), name
+        assert ("limits" in page) == ("limits_source" in page), name
         assert services()[name].manage_url == page["keys"]
     claude = services()["anthropic"]
     assert "billing" in claude.billing_url and claude.credit_days == 365

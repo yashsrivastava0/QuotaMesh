@@ -14,7 +14,7 @@ import json
 import math
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit
@@ -139,6 +139,14 @@ def account(check: Check, data: Any) -> dict[str, str] | None:
     if name := " · ".join(dict.fromkeys(n for n in names if n and n != email)):
         found["name"] = name[:200]
     return found or None
+
+
+def organization(check: Check, headers: Mapping[str, str]) -> dict[str, str] | None:
+    """The organisation's ID, where a service tells no name. The same ID is the same account."""
+    found = _text(headers.get(check.organization)) if check.organization else ""
+    # An ID made of random letters is long; its end is enough to tell two apart.
+    short = found[-8:] if re.fullmatch(r"[0-9a-f-]{36}", found) else found
+    return {"id": found, "name": f"Organisation {short}"} if found else None
 
 
 def moment(value: Any) -> str | None:
@@ -370,15 +378,17 @@ async def check_key(
         if result.state != "working" or status >= 400:
             return result
         data = json.loads(body)
+        known = account(check, data) or organization(check, reply_headers)
         if check.kind == "generate" and generate:
-            return await _generate(client, service, headers, cheapest(check, data), now)
+            said = await _generate(client, service, headers, cheapest(check, data), now)
+            return replace(said, account=known)
         ends = moment(dig(data, check.expires)) if check.expires else None
         if check.expires_header:
             ends = moment(reply_headers.get(check.expires_header))
         if not ends and check.expires_url:
             ends = await _end_date(client, check, headers, now)
         report = balance(check, data, now) if check.reports_balance else None
-        facts = {"balance": report, "account": account(check, data), "expires": ends}
+        facts = {"balance": report, "account": known, "expires": ends}
         if report and report["remaining"] <= 0:
             return Result("no_credit", "balance", **facts)
         return Result("working", **facts)

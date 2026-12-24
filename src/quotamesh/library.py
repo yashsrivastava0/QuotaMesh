@@ -1616,7 +1616,7 @@ class Library:
                 given[r["credential_id"]].append({"person": r["person"], "at": r["created_at"]})
         labels = {row["id"]: row["label"] for row in rows}
         shared = Counter(row["fingerprint"] for row in rows if row["kind"] == "password")
-        return [
+        views = [
             self._key_view(
                 row, places[row["id"]], limits[quota_key(row)], usage.get(row["id"]), now
             )
@@ -1630,6 +1630,24 @@ class Library:
             }
             for row in rows
         ]
+        self._name_organizations(views)
+        return views
+
+    @staticmethod
+    def _name_organizations(keys: list[dict[str, Any]]) -> None:
+        """An email typed at one key holds for every key of the same organisation."""
+
+        def organization(key):
+            return (
+                key["account"]
+                and key["account"].get("id")
+                and (key["service"], key["account"]["id"])
+            )
+
+        emails = {organization(key): key["email"] for key in keys if key["email"]}
+        for key in keys:
+            if (known := organization(key)) and not key["email"] and known in emails:
+                key["account"]["email"] = emails[known]
 
     @staticmethod
     def _key_view(row, places, limits, usage, now) -> dict[str, Any]:
@@ -1716,6 +1734,7 @@ class Library:
             "usage": usage and {k: v for k, v in usage.items() if k != "credential_id"},
             "manage_url": known.manage_url,
             "billing_url": known.billing_url,
+            "limits_url": known.limits_url,
             "credit_days": known.credit_days,
             "notice": notice_for(known.id, row["hint"]),
             "places": places,

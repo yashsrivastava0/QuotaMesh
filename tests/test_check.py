@@ -178,6 +178,25 @@ async def test_claude_credit_is_proven_with_one_token(status, body, expected):
     assert not sent  # Without permission only the free listing is used.
 
 
+async def test_claude_and_openai_name_the_organization():
+    """Neither tells an email address, but keys with the same ID belong to the same account."""
+    uuid = "0f0e0d0c-1111-2222-3333-44445555abcd"
+
+    def handler(request):
+        if request.method == "GET":
+            return reply(body=MODELS, **{"anthropic-organization-id": uuid})
+        return reply(body={"error": None})
+
+    for generate in (False, True):
+        found = await check("anthropic", CLAUDE, handler, generate=generate)
+        assert found.account == {"id": uuid, "name": "Organisation 5555abcd"}
+    named = await check(
+        "openai", OPENAI, lambda r: reply(body=MODELS, **{"openai-organization": "acme"})
+    )
+    assert named.account == {"id": "acme", "name": "Organisation acme"}
+    assert (await check("openai", OPENAI, lambda r: reply(body=MODELS))).account is None
+
+
 async def test_an_unusable_model_falls_through_to_the_next():
     tried = []
 

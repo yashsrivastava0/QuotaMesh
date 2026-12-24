@@ -3,6 +3,7 @@
 #
 # keys      the page of the keys. It replaces `manage_url` in services.toml
 # billing   the page of the credit or bill; left out where none could be confirmed
+# limits    the page where a person sets a spending limit, with `limits_source`
 # source    where the address was read. When it is the page itself, the service answered with it or
 #           with its sign-in, while a made-up address beside it did not exist.
 # checked   the day it was read. No page was opened while signed in.
@@ -17,6 +18,8 @@ source = "https://developers.openai.com/api/docs/quickstart"
 checked = "2026-12-24"
 credit_days = 365
 credit_source = "https://help.openai.com/en/articles/8264644"
+limits = "https://platform.openai.com/settings/organization/limits"
+limits_source = "https://developers.openai.com/api/docs/guides/spend-limits"
 
 [pages.anthropic]
 keys = "https://platform.claude.com/keys/api-keys"
@@ -25,6 +28,8 @@ source = "https://platform.claude.com/docs/en/home.md"
 checked = "2026-12-24"
 credit_days = 365
 credit_source = "https://support.claude.com/en/articles/8977456"
+limits = "https://platform.claude.com/spending/spend-limits"
+limits_source = "https://platform.claude.com/docs/en/api/rate-limits"
 
 [pages.gemini]
 keys = "https://aistudio.google.com/api-keys"
@@ -33,6 +38,8 @@ source = "https://aistudio.google.com/docs/billing"
 checked = "2026-12-24"
 credit_days = 365
 credit_source = "https://aistudio.google.com/docs/billing"
+limits = "https://aistudio.google.com/spend"
+limits_source = "https://aistudio.google.com/docs/billing"
 
 [pages.google_api]
 keys = "https://console.cloud.google.com/apis/credentials"
@@ -64,12 +71,16 @@ keys = "https://console.groq.com/keys"
 billing = "https://console.groq.com/settings/billing"
 source = "https://console.groq.com/docs/quickstart"
 checked = "2026-12-24"
+limits = "https://console.groq.com/settings/billing/limits"
+limits_source = "https://console.groq.com/docs/spend-limits"
 
 [pages.mistral]
 keys = "https://admin.mistral.ai/organization/api-keys"
 billing = "https://admin.mistral.ai/organization/billing"
 source = "https://docs.mistral.ai/admin/identity-access/api-keys"
 checked = "2026-12-24"
+limits = "https://admin.mistral.ai/organization/spending-limits"
+limits_source = "https://docs.mistral.ai/admin/billing-usage/limits"
 
 [pages.xai]
 keys = "https://console.x.ai/team/default/api-keys"
@@ -278,6 +289,8 @@ keys = "https://railway.com/account/tokens"
 billing = "https://railway.com/workspace/billing"
 source = "https://docs.railway.com/integrations/api"
 checked = "2026-12-24"
+limits = "https://railway.com/workspace/usage"
+limits_source = "https://docs.railway.com/pricing/cost-control"
 
 [pages.fly]
 keys = "https://fly.io/user/personal_access_tokens"

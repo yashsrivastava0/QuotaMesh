@@ -54,6 +54,7 @@ class Check:
     divide: float = 1
     email: str = ""
     account: tuple[str, ...] = ()
+    organization: str = ""  # the reply header that names the organisation by its ID
     expires: str = ""
     expires_header: str = ""
     expires_url: str = ""  # a second free request, when the first reply has no end date
@@ -96,6 +97,7 @@ class Service:
     username: str = ""
     manage_url: str = ""  # see registry/pages.toml for this and the next ones
     billing_url: str = ""
+    limits_url: str = ""  # where a person sets a spending limit
     credit_days: int = 0  # how long bought credit lasts
     free_tier: bool = False
     check: Check | None = None
@@ -199,6 +201,7 @@ def services() -> Mapping[str, Service]:
         rows[key] |= {
             "manage_url": page["keys"],
             "billing_url": page.get("billing", ""),
+            "limits_url": page.get("limits", ""),
             "credit_days": page.get("credit_days", 0),
         }
     return MappingProxyType({key: _service(key, row) for key, row in rows.items()})
