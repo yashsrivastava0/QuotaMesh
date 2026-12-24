@@ -22,7 +22,17 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from quotamesh import formats
-from quotamesh.envfile import MAX_BYTES, MAX_VALUE, EnvFileError, Secret, assignments
+from quotamesh.envfile import (
+    MAX_BYTES,
+    MAX_VALUE,
+    NOT_A_FILE,
+    WINDOWS,
+    EnvFileError,
+    Secret,
+    assignments,
+    contents,
+    decoded,
+)
 from quotamesh.recognize import (
     EMAIL,
     TOKEN_PREFIX,
@@ -40,6 +50,11 @@ from quotamesh.recognize import (
 )
 
 MAX_DEPTH = 10
+UNREADABLE = "Could not be read"
+NOT_UTF8 = (
+    "Saved in {}. Its keys were read, but QuotaMesh keeps no copy and does not change it. "
+    "Save it as UTF-8 in your editor"
+)
 MAX_DIRECTORIES = 200_000
 
 SKIPPED = frozenset(
@@ -65,7 +80,6 @@ SKIPPED = frozenset(
         ".parcel-cache",
         ".gradle",
         ".idea",
-        ".vscode",
         ".tox",
         ".nox",
         ".mypy_cache",
@@ -87,7 +101,9 @@ SKIPPED = frozenset(
         "$recycle.bin",
     ]
 )
-HOME_SKIPPED = frozenset({"appdata", "library", "application data"})  # only directly in the home
+HOME_SKIPPED = frozenset(  # only directly in the home
+    {"appdata", "library", "application data", ".vscode", ".vscode-server"}
+)
 # Folders in the home that hold media, downloads or installed tools rather than your projects.
 NOT_PROJECTS = frozenset(
     [
@@ -220,6 +236,7 @@ SETTINGS = {
         "launchsettings.json",
         "google-services.json",
         "auth.json",
+        "eas.json",
         "*.tfvars.json",
     ),
     "plist": ("googleservice-info.plist", "secrets.plist", "config.plist", "keys.plist"),
@@ -259,6 +276,7 @@ class FileScan:
     tokens: list[tuple[str, str]] = field(default_factory=list)  # (variable, QuotaMesh token)
     problem: str | None = None
     text: Secret | None = None  # a whole .env file, which is kept encrypted
+    warning: str | None = None  # it was read, but it cannot be kept or changed
 
 
 def is_link(entry: os.DirEntry) -> bool:
@@ -336,9 +354,13 @@ def likely_folders(home: Path) -> list[Path]:
 
 
 def walk(
-    root: Path, *, code_since: float | None = None, also: Callable[[str, str], None] | None = None
+    root: Path,
+    *,
+    code_since: float | None = None,
+    also: Callable[[str, str], None] | None = None,
+    closed: Callable[[str, str], None] = lambda path, why: None,
 ) -> Iterator[Path]:
-    """Yield secret files under ``root``. Unreadable directories are skipped.
+    """Yield secret files under ``root``. ``closed`` hears what could not be read: (path, why).
 
     With ``code_since``, code files that changed after that moment (seconds) are included too.
     ``also`` hears of everything else that has no code ending: (name, path).
@@ -351,6 +373,7 @@ def walk(
             with os.scandir(directory) as entries:
                 listed = list(entries)
         except OSError:
+            closed(directory, "This folder could not be opened")
             continue
         if any(entry.name == "pyvenv.cfg" for entry in listed):
             continue  # a virtual environment under any name
@@ -367,14 +390,17 @@ def walk(
                     if depth < MAX_DEPTH and not skipped:
                         children.append((entry.path, depth + 1))
                 elif file_kind(entry.name, os.path.basename(directory)):
-                    yield Path(entry.path)
+                    if entry.is_file(follow_symlinks=False):
+                        yield Path(entry.path)
+                    else:
+                        closed(entry.path, NOT_A_FILE)
                 elif code_since is not None and is_code(entry.name):
                     info = entry.stat(follow_symlinks=False)
                     # Windows keeps the old change time on a copy, but not the creation time.
                     if max(info.st_mtime, info.st_ctime) > code_since and info.st_size <= MAX_CODE:
                         yield Path(entry.path)
             except OSError:
-                continue
+                closed(entry.path, UNREADABLE)
         pending.extend(sorted(children, reverse=True))
 
 
@@ -443,7 +469,7 @@ def _flatten(table: dict, prefix: str = "") -> Iterator[tuple[str, str]]:
 def _service_account(content: str) -> FileScan:
     try:
         data = json.loads(content)
-    except ValueError:
+    except (ValueError, RecursionError):
         return FileScan()
     if (
         not isinstance(data, dict)
@@ -477,31 +503,37 @@ def read_file(path: Path, kind: str | None = None, prefix: str = "") -> FileScan
     """
     kind = kind or file_kind(path.name, path.parent.name) or ("code" if is_code(path.name) else "")
     try:
-        if path.stat().st_size > (MAX_BYTES if kind in {"env", ""} else MAX_CODE):
-            return FileScan(problem="Too large, so it was skipped")
-        content = path.read_bytes()
+        content = contents(path, MAX_BYTES if kind in {"env", ""} else MAX_CODE)
+    except EnvFileError as exc:
+        return FileScan(problem=str(exc))
     except OSError:
-        return FileScan(problem="Could not be read")
+        return FileScan(problem=UNREADABLE)
     if kind == "code":
         return recognise_rows(list(formats.code(content)), certain=True)
+    if path.name.lower() in {"google-services.json", "googleservice-info.plist"}:
+        prefix = "firebase"
     try:
+        original, encoding = decoded(content)
+        text = original.lstrip("\ufeff")
         if kind in {"env", ""}:
             rows = [
                 (item.name, item.value.reveal(), item.line, item.commented)
-                for item in assignments(content)
+                for item in assignments(text)
                 if item.value is not None
             ]
-            text = content.decode("utf-8")
-            scan = recognise_rows(rows, text.lstrip("\ufeff").splitlines())
-            return replace(scan, text=Secret(text)) if kind and rows else scan
-        text = content.decode("utf-8-sig")
-        if kind == "json":
+        elif kind == "json":
             account = _service_account(text)
-            return account if account.found else recognise_rows(list(formats.tree(text)))
-        if kind == "toml":
+            if account.found:
+                return account
+            rows = list(formats.tree(text))
+        elif kind == "toml":
             pairs = list(_flatten(tomllib.loads(text)))
-            rows = [(name, value, _line_of(content, value), False) for name, value in pairs]
+            rows = [(name, value, _line_of(text, value), False) for name, value in pairs]
         elif kind == "pem":
+            if re.fullmatch(r"[0-9a-f]{32}", text.strip()) and (
+                path.name == "master.key" or path.parent.name == "credentials"
+            ):
+                return recognise_rows([("RAILS_MASTER_KEY", text.strip(), 1, False)])
             return _private_key(path.name, text.strip())
         elif kind == "plain":  # a file that is nothing but one token
             rows = [("token", text.strip(), 1, False)]
@@ -511,11 +543,18 @@ def read_file(path: Path, kind: str | None = None, prefix: str = "") -> FileScan
             rows = [*formats.link(text, fields), *_other_rows(path.name, text)]
         else:
             rows = list(READERS[kind](text))
-    except (EnvFileError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+    except (EnvFileError, tomllib.TOMLDecodeError, RecursionError) as exc:
         return FileScan(problem=str(exc) if isinstance(exc, EnvFileError) else "Not readable text")
     if prefix:
         rows = [(f"{prefix}_{name}", *rest) for name, *rest in rows]
-    return recognise_rows(rows, text.splitlines())
+    if encoding == WINDOWS:
+        # Which letters such bytes stand for is a guess, so a value with them is left out.
+        rows = [row for row in rows if row[1].isascii()]
+    settings = kind in {"lines", "tree", "plist"}
+    scan = recognise_rows(rows, text.splitlines(), settings=settings)
+    if kind == "env" and encoding:
+        return replace(scan, warning=NOT_UTF8.format(encoding))
+    return replace(scan, text=Secret(original)) if kind == "env" and rows else scan
 
 
 def _other_rows(name: str, text: str) -> list[formats.Row]:
@@ -531,14 +570,27 @@ def _private_key(name: str, text: str) -> FileScan:
     return FileScan([Found(name, Secret(text), match, 1, False, name[:100], testable=False)])
 
 
-def _line_of(content: bytes, value: str) -> int:
-    position = content.find(value.encode("utf-8"))
-    return content.count(b"\n", 0, max(position, 0)) + 1
+def _line_of(text: str, value: str) -> int:
+    return text.count("\n", 0, max(text.find(value), 0)) + 1
 
 
 PASSWORD_IN_COMMENT = re.compile(
-    r"\b(?:password|passwd|pass|pwd|pw)\b\s*(?:is\b|[:=-])?\s*(\S{4,200})", re.IGNORECASE
+    r"\b(?:password|passwd|pass|pwd|pw)\b(?:\s*(is\b|[:=-])\s*|\s+)(\S{4,200})", re.IGNORECASE
 )
+# "Questions? dev-team@example.com" names whom to ask, not whose account it is.
+CONTACT = re.compile(r"\b(?:ask|questions?|contact|maintain\w*)\b", re.IGNORECASE)
+
+
+def _password_in(comment: str) -> str | None:
+    """The password a comment names. "password stored in 1Password" is only a sentence."""
+    for found in PASSWORD_IN_COMMENT.finditer(comment):
+        value = found[2].rstrip(",;.")
+        if "://" in value or EMAIL.search(value):
+            continue
+        word = re.fullmatch(r"[(\"']*[A-Z]?[^\W\d_A-Z]*[:!?)\"']*", value)
+        if not word or found[1] in {":", "="} and found.end() == len(comment):
+            return value
+    return None
 
 
 def _beside(lines: list[str], line: int) -> tuple[str | None, str | None, str | None]:
@@ -558,8 +610,8 @@ def _beside(lines: list[str], line: int) -> tuple[str | None, str | None, str | 
             texts.insert(0, text.lstrip("#/ "))
             above -= 1
     comment = " ".join(texts).strip(" -=#*")
-    email = EMAIL.search(comment)
-    password = PASSWORD_IN_COMMENT.search(comment)
+    email = None if CONTACT.search(comment) else EMAIL.search(comment)
+    password = _password_in(comment)
     # A note is stored as readable text, so a comment that may hold a password never becomes one.
     plain = (
         len(re.findall(r"[^\W\d_]{2,}", comment)) >= 2
@@ -569,7 +621,7 @@ def _beside(lines: list[str], line: int) -> tuple[str | None, str | None, str | 
     )
     return (
         email.group() if email else None,
-        password[1].rstrip(",;.") if password and email else None,
+        password if email else None,
         comment[:200] if plain else None,
     )
 
@@ -578,9 +630,16 @@ BEARER = re.compile(r"\s*Bearer\s+", re.IGNORECASE)
 
 
 def recognise_rows(
-    rows: list[formats.Row], lines: list[str] | None = None, *, certain: bool = False
+    rows: list[formats.Row],
+    lines: list[str] | None = None,
+    *,
+    certain: bool = False,
+    settings: bool = False,
 ) -> FileScan:
-    """``certain`` accepts only values that prove their own service, for text such as code."""
+    """``certain`` accepts only values that prove their own service, for text such as code.
+
+    ``settings`` leaves out sentences and names of secrets, which YAML and JSON are full of.
+    """
     # A header holds the key behind a word: "Authorization": "Bearer …".
     rows = [(name, BEARER.sub("", value), line, commented) for name, value, line, commented in rows]
     active = {name: value for name, value, _, commented in rows if not commented}
@@ -594,10 +653,16 @@ def recognise_rows(
             continue
         if (name, value) in seen:
             continue
-        match = recognize(name, value, nearby)
+        # The last assignment wins in every loader, so earlier repeats are spare keys.
+        spare = commented or (not certain and active.get(name, "").strip() != value)
+        if value[:1] == "{" and (account := _service_account(value).found):
+            seen.add((name, value))
+            scan.found.append(replace(account[0], name=name, line=line, commented=spare))
+            continue
+        match = recognize(name, value, nearby, settings=settings)
         if match is None:
-            named = None if commented or certain else identify(name, value)
-            if named:
+            named = None if commented else identify(name, value)
+            if named and (named.certain or not certain):
                 seen.add((name, value))
                 tags = tuple(tags_for(name, value, named))
                 label = label_for(name, named)
@@ -605,8 +670,6 @@ def recognise_rows(
             continue
         if (commented or certain) and not match.certain:
             continue  # a comment counts only when the value itself is unmistakable
-        # The last assignment wins in every loader, so earlier repeats are spare keys.
-        spare = commented or (not certain and active.get(name, "").strip() != value)
         seen.add((name, value))
         email, password, note = _beside(lines or [], line)
         username = username_for(name, match, active)

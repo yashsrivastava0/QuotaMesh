@@ -17,8 +17,8 @@ from typing import Any
 from cryptography import x509
 
 from quotamesh import checkup, gitinfo
-from quotamesh.envfile import MAX_BYTES
-from quotamesh.scan import file_kind
+from quotamesh.envfile import NOT_A_FILE, EnvFileError, contents, decode, decoded
+from quotamesh.scan import NOT_UTF8, UNREADABLE, file_kind, is_link
 
 # Folders whose files show how something works rather than what the project needs.
 ASIDE = frozenset(
@@ -31,6 +31,10 @@ MAX_FOLDERS = 60
 def noticed(name: str) -> bool:
     """Whether a file matters here although it holds no secret."""
     return checkup.is_template(name) or name.lower().endswith(CERTIFICATES)
+
+
+def _inside(file: str, folder: str) -> bool:
+    return not folder or file.startswith(folder + "/")
 
 
 def _aside(root: Path, file: Path) -> bool:
@@ -47,37 +51,43 @@ def folders_of(root: Path, files: Iterable[Path]) -> list[str]:
     return sorted(found, key=lambda name: (name.count("/"), name))[:MAX_FOLDERS]
 
 
-def read(root: Path, folders: Iterable[str]) -> tuple[dict[str, str], list[Path]]:
-    """The ``.env`` files in these folders with their text, and the example files."""
-    files, templates = {}, []
+def read(
+    root: Path, folders: Iterable[str], unread: dict[str, str] | None = None
+) -> tuple[dict[str, str], list[Path]]:
+    """The ``.env`` files in these folders with their text, and the example files.
+
+    ``unread`` gets the files that could not be read or are not UTF-8, each with the reason.
+    """
+    files, templates, unread = {}, [], {} if unread is None else unread
     for folder in folders:
         try:
             entries = sorted(os.scandir(root / folder), key=lambda entry: entry.name)
         except OSError:
             continue
         for entry in entries:
+            name = f"{folder}/{entry.name}".lstrip("/")
             try:
-                if not entry.is_file(follow_symlinks=False):
-                    continue
-                if checkup.is_template(entry.name):
+                if checkup.is_template(entry.name) and entry.is_file(follow_symlinks=False):
                     templates.append(Path(entry.path))
-                elif (
-                    file_kind(entry.name, os.path.basename(folder)) == "env"
-                    and entry.stat().st_size <= MAX_BYTES
-                ):
-                    text = Path(entry.path).read_bytes().decode("utf-8-sig")
-                    files[f"{folder}/{entry.name}".lstrip("/")] = text
-            except (OSError, UnicodeDecodeError):
-                continue
+                if file_kind(entry.name, os.path.basename(folder)) != "env" or is_link(entry):
+                    continue
+                if not entry.is_file(follow_symlinks=False):
+                    if not entry.is_dir(follow_symlinks=False):
+                        unread[name] = NOT_A_FILE
+                    continue
+                text, encoding = decoded(contents(Path(entry.path)))
+                files[name] = decode(text)
+                if encoding:
+                    unread[name] = NOT_UTF8.format(encoding)
+            except (OSError, EnvFileError) as exc:
+                unread[name] = str(exc) if isinstance(exc, EnvFileError) else UNREADABLE
     return files, templates
 
 
 def certificate(file: Path) -> str | None:
     """When a certificate ends. None for keys, for authorities and for bundles of them."""
     try:
-        if file.stat().st_size > MAX_BYTES:
-            return None
-        found = x509.load_pem_x509_certificates(file.read_bytes())
+        found = x509.load_pem_x509_certificates(contents(file))
     except (OSError, ValueError):
         return None
     try:
@@ -189,7 +199,10 @@ def _elsewhere(files: dict[str, str], environment: Mapping[str, str]) -> list[st
 def overview(library, project: dict[str, Any], found: Iterable[Path]) -> dict[str, Any]:
     root, found = Path(project["path"]), list(found)
     folders = folders_of(root, (file for file in found if not file.name.endswith(CERTIFICATES)))
-    files, templates = read(root, folders)
+    unread: dict[str, str] = {}
+    files, templates = read(root, folders, unread)
+    # What a file says that could not be read is unknown, so nothing is missing for sure there.
+    unknown = {file.rpartition("/")[0] for file in unread if file not in files}
     ends = {
         file.relative_to(root).as_posix(): certificate(file)
         for file in found
@@ -202,7 +215,9 @@ def overview(library, project: dict[str, Any], found: Iterable[Path]) -> dict[st
         "missing": [
             asdict(gap) | {"newer": gap.exists and _newer(root, gap.template, gap.target)}
             for gap in checkup.missing(root, files, templates)
+            if not any(_inside(gap.target, folder) for folder in unknown)
         ],
+        "unread": [{"file": file, "why": why} for file, why in sorted(unread.items())],
         "odd": [
             {"file": file, "line": odd.line, "name": odd.name, "kind": odd.kind, "text": odd.text}
             for file, text in sorted(files.items())
@@ -217,14 +232,14 @@ def overview(library, project: dict[str, Any], found: Iterable[Path]) -> dict[st
             {"file": file, "ends": end} for file, end in sorted(ends.items()) if end is not None
         ],
         "touched": _touched(root, files),
-        "source": None if files else _source(library, project),
+        "source": None if files or unread else _source(library, project),
     }
 
 
 def look(library, project: dict[str, Any], found: Iterable[Path] = ()) -> dict[str, Any] | None:
     """Look at one project again and save the result. ``found`` are files a walk has met."""
     root = Path(project["path"])
-    if os.path.normcase(root) == os.path.normcase(Path.home()) or not root.is_dir():
+    if os.path.normcase(root) == os.path.normcase(Path.home()) or not os.path.isdir(root):
         return None  # the tools of this computer are no project
     with library.store.connection() as conn:
         rows = conn.execute(

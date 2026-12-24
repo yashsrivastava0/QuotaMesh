@@ -8,9 +8,12 @@ anything. Quoted values and PEM blocks may span lines.
 from __future__ import annotations
 
 import hashlib
+import os
 import re
+import stat
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from pathlib import Path
 
 MAX_BYTES = 64 * 1024
 MAX_LINES = 1000
@@ -51,6 +54,39 @@ SUGGESTED_PLANS = {
 
 class EnvFileError(ValueError):
     """Unreadable input. Messages never include file content."""
+
+
+NOT_A_FILE = (
+    "Not an ordinary file, so it was not opened. Password managers such as 1Password make these."
+)
+
+
+def contents(path: Path, limit: int = MAX_BYTES) -> bytes:
+    """The bytes of an ordinary file. Opening a named pipe would wait until somebody writes."""
+    info = os.stat(path)
+    if not stat.S_ISREG(info.st_mode):
+        raise EnvFileError(NOT_A_FILE)
+    if info.st_size > limit:
+        raise EnvFileError(f"Larger than {limit // 1024} KiB, so it was skipped")
+    return path.read_bytes()
+
+
+WINDOWS = "an old Windows encoding"
+
+
+def decoded(content: bytes) -> tuple[str, str | None]:
+    """The text of a file, and its encoding when that is not UTF-8.
+
+    ``>`` in Windows PowerShell writes UTF-16, and old editors write accents as single bytes.
+    """
+    wide = content[:2] in {b"\xff\xfe", b"\xfe\xff"}
+    try:
+        text, encoding = content.decode("utf-16" if wide else "utf-8"), "UTF-16" if wide else None
+    except UnicodeDecodeError:
+        text, encoding = "\0" if wide else content.decode("cp1252", "replace"), WINDOWS
+    if encoding and re.search(r"[\0-\x08\x0e-\x1f\x7f]", text):
+        raise EnvFileError("Not readable text")
+    return text, encoding
 
 
 class Secret:
@@ -119,6 +155,8 @@ def is_placeholder(value: str) -> bool:
 
 def _value(raw: str) -> tuple[str | None, str | None]:
     """Parse the text after ``=``. Returns (value, problem)."""
+    if quoted := re.fullmatch(r"`([^`]*)`\s*(?:#.*)?", raw):
+        return quoted[1], None
     if raw[:1] == '"':
         chars, escaped = [], False
         for index, char in enumerate(raw[1:], start=1):
@@ -143,7 +181,7 @@ def _value(raw: str) -> tuple[str | None, str | None]:
     else:
         match = re.search(r"\s#", raw)
         return (raw[: match.start()] if match else raw).rstrip(), None
-    if rest.strip() and not rest.lstrip().startswith("#"):
+    if rest.strip() and not re.match(r"\s*(?:;\s*)?(?:#|$)|;\s+export\s", rest):
         return None, "Unexpected text after a quoted value"
     return value, None
 
@@ -198,6 +236,8 @@ def assignments(content: str | bytes) -> Iterator[Assignment]:
             text = text.lstrip("#").lstrip()
         if text.startswith(("export ", "export\t")):
             text = text[7:].lstrip()
+            if "'" not in text and '"' not in text:  # a shell reads this, so ``;`` ends the value
+                text = re.split(r";\s*(?:$|#|export\s)", text)[0]
         name, separator, raw = text.partition("=")
         name, raw = name.strip(), raw.strip()
         if commented:

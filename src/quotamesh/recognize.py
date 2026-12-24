@@ -140,6 +140,21 @@ PLAIN_WORDS = frozenset(
         "FORMAT",
     ]
 )
+# Last words of names about a secret: PASSWORD_HASHER, TOKEN_ADDRESS, SECRET_MANAGER.
+ABOUT_WORDS = frozenset(
+    ["ADDRESS", "ALIAS", "BROKER", "DRIVER", "ENCRYPTION", "EVENTS", "HASHER", "HASHING"]
+    + ["HEADERS", "MANAGER", "MODE", "POLICY", "REQUIRED", "RULES", "STORAGE", "STORE", "STRATEGY"]
+    + ["TABLE"]
+)
+# Words before KEY that make it the name of a thing: CACHE_KEY, S3_OBJECT_KEY, SORT_KEY.
+KEYS_OF_THINGS = frozenset(
+    ["CACHE", "FOREIGN", "OBJECT", "PARTITION", "PRIMARY", "ROUTING", "SORT", "STORAGE"]
+)
+# Ordinary words with separators, as in ``my-release-postgresql`` or ``scram-sha-256``.
+_WORD = r"(?:[a-z]{1,15}(?:\d{1,3}(?:id|d|i)?)?|\d{1,4})"  # also argon2id
+WORDY = re.compile(rf"{_WORD}(?:[-_./:, ]+{_WORD})*", re.IGNORECASE)
+APP_PASSWORD = re.compile(r"[a-z]{4}(?: [a-z]{4}){3}")  # as Google shows them
+FIREBASE_WEB = re.compile(r"AIza[\w-]{35}")
 DATABASES = [
     "postgres",
     "postgresql",
@@ -190,6 +205,16 @@ TRIVIAL = frozenset(
         "password123",
         "admin123",
         "root123",
+        # The word itself, as it stands in translations.
+        "passwort",
+        "contraseña",
+        "senha",
+        "wachtwoord",
+        "motdepasse",
+        "hasło",
+        "lösenord",
+        "пароль",
+        "parola",
         "true",
         "false",
         "yes",
@@ -201,12 +226,16 @@ TRIVIAL = frozenset(
     ]
 )
 FAKE = re.compile(
-    r"(?i)(?:^|[^a-z])(?:your|my|the|insert|enter|add|paste|put|replace)[\w\- ]*"
+    r"(?i)(?:^|[^a-z])(?:your|insert|enter|add|paste|put|replace)[\w\- ]*"
     r"(?:key|token|secret|password|here|value)(?:$|[^a-z])|xxxx|placeholder|change[_-]?(?:me|this|it)"
+    r"|(?:^|[-_ ])(?:my|the)[-_ ][a-z\-_ ]*(?:key|token|secret|password|value)$"  # my-secret-key
     r"|dummy|<[^>]+>|\*{4,}|\.\.\.|_here$|-here$"
+    r"|(?-i:^my[a-z]*(?:key|token|secret|password)$)"
 )
+# Not the value but where it is, or a value that SOPS, dotenvx or Jasypt has encrypted.
 REFERENCE = re.compile(
-    r"^\$\{?[A-Za-z_]|\$\{[A-Za-z_]|^\{\{.*\}\}$|^op://|^\$\(|^vault:|^encrypted:"
+    r"^\$[A-Z_][A-Z0-9_]+(?:\W|$)|^\$[a-z_]+$|\$\{[A-Za-z_]|^\{\{.*\}\}$|^op://|^\$\(|^vault:"
+    r"|^encrypted:|^ENC[\[(]"
 )
 
 
@@ -264,11 +293,16 @@ def service_for_name(name: str) -> Service | None:
     return best
 
 
-def service_for_url(url: str) -> Service | None:
+def host_of(url: str) -> str:
+    """Empty when it is no address, as in ``https://[your-project].supabase.co``."""
     try:
-        host = (urlsplit(url).hostname or "").lower()
+        return (urlsplit(url).hostname or "").lower()
     except ValueError:
-        return None
+        return ""
+
+
+def service_for_url(url: str) -> Service | None:
+    host = host_of(url)
     if not host:
         return None
     return next((s for s in services().values() if host in s.hosts), None)
@@ -387,8 +421,42 @@ def _by_claims(name: str, value: str) -> Match | None:
     return Match(named.id, named.category, False) if named else Match("unknown", "other", False)
 
 
+def _firebase_web(name: str, value: str) -> bool:
+    """The key in a Firebase web app only names the project, and every visitor sees it.
+
+    https://firebase.google.com/docs/projects/api-keys
+    """
+    return bool(FIREBASE_WEB.fullmatch(value)) and "FIREBASE" in words(name)
+
+
+def _is_setting(parts: tuple[str, ...], value: str, settings: bool) -> bool:
+    """Whether a value only describes a secret. It must read like words, as no real key does.
+
+    ``settings`` is for files full of text and references: YAML, JSON and ``.properties``.
+    """
+    last = parts[-1]
+    if settings and not APP_PASSWORD.fullmatch(value):
+        # "Forgot password?" and "password.hide = Hide" in a translation
+        title = value.isalpha() and len(value) <= 15 and last not in PASSWORD_WORDS
+        if title or any(char.isspace() for char in value):
+            return True
+        if WORDY.fullmatch(value) and (last in {"KEY", "KEYS", "REF"} or "EXISTING" in parts):
+            return True
+    if not WORDY.fullmatch(value):
+        return "KEY" not in parts and bool(re.fullmatch(r"0x[a-fA-F0-9]{40}", value))
+    return (
+        last in ABOUT_WORDS
+        or (last == "KEY" and len(parts) > 1 and parts[-2] in KEYS_OF_THINGS)
+        or parts[0] in {"REQUIRE", "ALLOW", "ENABLE", "DISABLE"}
+    )
+
+
 def recognize(
-    name: str, value: str, nearby: Mapping[tuple[str, ...], str] | None = None
+    name: str,
+    value: str,
+    nearby: Mapping[tuple[str, ...], str] | None = None,
+    *,
+    settings: bool = False,
 ) -> Match | None:
     """Classify one variable. ``nearby`` is the result of :func:`addresses` for the same file."""
     value = value.strip()
@@ -398,6 +466,7 @@ def recognize(
         or SUBSCRIPTION.fullmatch(value)
         or AWS_ID.fullmatch(value)  # an identifier; it is saved with its secret
         or looks_fake(value)
+        or _firebase_web(name, value)
     ):
         return None
     if shaped := _shaped(name, value):
@@ -420,6 +489,8 @@ def recognize(
     ):
         return None
     if wordset & PLAIN_WORDS and not (parts[-1:] == ("PASSWORD",) and len(value) >= 4):
+        return None
+    if parts and _is_setting(parts, value, settings):
         return None
     if wordset & PASSWORD_WORDS:
         return Match("password", "password", False) if len(value) >= 4 else None
@@ -466,6 +537,8 @@ def identify(name: str, value: str) -> Match | None:
     value, parts = value.strip(), words(name)
     if not 2 <= len(value) <= 300 or looks_fake(value) or any(c.isspace() for c in value):
         return None
+    if _firebase_web(name, value):
+        return Match("firebase", "id", True)
     if shaped := _shaped(name, value, public=True):
         return Match(shaped.id, "id", True)
     if (found := _by_claims(name, value)) and found.kind == "id":
@@ -474,7 +547,7 @@ def identify(name: str, value: str) -> Match | None:
         return None
     named = service_for_name(name)
     if value.startswith(("http://", "https://")):
-        host = urlsplit(value).hostname or ""
+        host = host_of(value)
         own = named and "." in host and not host.startswith("127.") and host not in named.hosts
         if own and parts[-1] in ADDRESS_WORDS and not set(parts) & OWN_ADDRESS:
             return Match(named.id, "id", False)

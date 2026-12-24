@@ -554,6 +554,7 @@ class Store:
             ("credentials", "paid_at TEXT"),  # the person has just paid, so look again soon
             ("credentials", "sign_in TEXT"),  # with Google, GitHub, an email address
             ("project_profiles", "checkup TEXT"),  # see care.py; names only
+            ("folders", "unread TEXT"),  # files the last scan could not read: [{file, why}]
         ):
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
         # Notices the person does not want to see again.

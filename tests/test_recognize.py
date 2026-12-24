@@ -51,7 +51,6 @@ GOOGLE = fake("AI" + "za", 35)
         ("A", fake("xox" + "b-", 40), "slack"),
         # One Google format, told apart by the name.
         ("GOOGLE_MAPS_API_KEY", GOOGLE, "google_api"),
-        ("NEXT_PUBLIC_FIREBASE_API_KEY", GOOGLE, "google_api"),
         # Unmarked values need the name.
         ("SERPER_API_KEY", fake("", 40, HEX), "serper"),
         ("COMPANY_DEEPSEEK_KEY", fake("sk-", 32, HEX), "deepseek"),

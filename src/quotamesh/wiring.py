@@ -143,7 +143,12 @@ def plan_connect(library: Library, identifier: int, site: str) -> Plan:
         scan = library.read(path)
         if scan.problem or not scan.found:
             continue
-        lines = envwrite.read(path) if file_kind(path.name, path.parent.name) == "env" else []
+        lines, unfit = [], "Only .env files can be connected."
+        if file_kind(path.name, path.parent.name) == "env":
+            try:
+                lines = envwrite.read(path)
+            except EnvFileError as exc:
+                unfit = str(exc)
         active = _active(lines)
         changes: dict[str, Change] = {}
         for found in scan.found:
@@ -163,7 +168,7 @@ def plan_connect(library: Library, identifier: int, site: str) -> Plan:
                     keep(f"QuotaMesh cannot switch {known.name} keys automatically.")
                 continue
             if not lines:
-                keep("Only .env files can be connected.")
+                keep(unfit)
                 continue
             if found.browser:
                 keep("Runs in the visitor's browser, which cannot reach this computer.")
@@ -371,7 +376,11 @@ def plan_replace(library: Library, old_id: int, new_id: int) -> Plan:
         if file_kind(path.name, path.parent.name) not in LINE_BY_LINE or "\n" in old_value:
             plan.kept.append(row)
             continue
-        lines, change = envwrite.read(path), Change(file, old_key["provider_id"])
+        try:
+            lines, change = envwrite.read(path), Change(file, old_key["provider_id"])
+        except EnvFileError as exc:
+            plan.kept.append(row | {"reason": str(exc)})
+            continue
         for number, line in enumerate(lines, start=1):
             if line.lstrip(envwrite.BOM).lstrip().startswith("#"):
                 continue

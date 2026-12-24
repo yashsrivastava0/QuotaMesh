@@ -14,7 +14,7 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from quotamesh.envfile import Assignment, EnvFileError, assignments, is_placeholder
+from quotamesh.envfile import Assignment, EnvFileError, assignments, contents, is_placeholder
 from quotamesh.recognize import FAKE, PASSWORD_WORDS, SECRET_WORDS, service_for_name, words
 from quotamesh.scan import MAX_CODE, SKIPPED, TEMPLATE_WORDS, file_kind, is_code
 
@@ -178,10 +178,8 @@ def missing(root: Path, files: dict[str, str], templates: Iterable[Path]) -> lis
     result = []
     for template in sorted(templates):
         try:
-            if template.stat().st_size > 64 * 1024:
-                continue
-            wanted = values(template.read_text(encoding="utf-8-sig"))
-        except (OSError, UnicodeDecodeError):
+            wanted = values(contents(template).decode("utf-8-sig"))
+        except (OSError, ValueError):
             continue
         folder = os.path.relpath(template.parent, root).replace("\\", "/")
         above = {""} | {
@@ -323,8 +321,8 @@ def ignored(root: Path, file: str) -> bool:
             places.insert(0, root / ".git" / "info" / "exclude")
         for place in places:
             try:
-                text = place.read_text(encoding="utf-8-sig", errors="replace")[:200_000]
-            except OSError:
+                text = contents(place).decode("utf-8-sig", "replace")
+            except (OSError, ValueError):
                 continue
             rules += [(base, rule) for line in text.splitlines() if (rule := _pattern(line))]
     # A file inside an ignored folder cannot be brought back, so look from the outside in.
@@ -476,6 +474,7 @@ def _texts(root: Path) -> Iterator[Path]:
                     (is_code(name) or OTHER_TEXT.fullmatch(name))
                     and not MANIFESTS.fullmatch(name)
                     and file_kind(entry.name, os.path.basename(directory)) != "env"
+                    and entry.is_file(follow_symlinks=False)
                     and entry.stat(follow_symlinks=False).st_size <= MAX_CODE
                 ):
                     yield Path(entry.path)
@@ -517,8 +516,8 @@ def undefined(code: Code, files: dict[str, str], templates: Iterable[Path] = ())
     known = {name for text in files.values() for item in parse(text) if (name := item.name)}
     for template in templates:
         try:
-            known |= {item.name for item in parse(template.read_text(encoding="utf-8-sig"))}
-        except (OSError, UnicodeDecodeError):
+            known |= {item.name for item in parse(contents(template).decode("utf-8-sig"))}
+        except (OSError, ValueError):
             continue
     return [
         {"name": name, "file": file, "line": line}
