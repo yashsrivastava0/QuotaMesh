@@ -520,7 +520,7 @@ LOGIN_WORDS = ("EMAIL", "USER_EMAIL", "USERNAME", "USER", "USER_NAME", "LOGIN", 
 
 SECRET_TEXT = re.compile(
     r"\b(?:pass(?:word|wd|phrase|code)?|pwd|pw|pin|cvv|cvc|t?otp|[2m]fa|seed)s?\b|otpauth:|-----BEGIN"
-    r"|\b(?:secret|token|key|code)s?\b\s*(?:[:=]|is\b)\s*\S",
+    r"|\b(?:secret|token|key|code)s?\b\s*(?:[:=]\s*\S|is\b|(?=\S*\d)\S{3})",
     re.IGNORECASE,
 )
 

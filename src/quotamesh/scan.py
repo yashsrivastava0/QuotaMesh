@@ -694,16 +694,16 @@ def read_logins(text: str) -> FileScan | None:
 
 def _read_row(scan: FileScan, line: int, cell: dict[str, str]) -> None:
     """One row of an export: its login, and the keys that somebody wrote into its note."""
-    value, note = cell.pop("password"), cell.pop("note").strip()
+    value, note = cell.pop("password"), cell.pop("note")
     cell = {name: text.strip() for name, text in cell.items()}
     told = dict(row.rsplit(": ", 1) for row in cell["fields"].splitlines() if ": " in row)
+    told = {name: text.replace(":\u00a0", ": ") for name, text in told.items()}
     own = _own(told)
     if own and not value:
         value, note = note, told.get("Note", "")
-    elif not own:
-        note = f"{note}\n{cell['fields']}".strip()
-    user = (cell["username"] or cell["email"])[:200]
-    site = website(re.split(r"[\s,]+", cell["site"])[0])
+    note = (note if own else f"{note}\n{cell['fields']}").strip()
+    user = (cell["username"] or told.get("User name") or cell["email"])[:200]
+    site = website(re.split(r"[\s,]+", cell["site"] or told.get("Address", ""))[0])
     host = urlsplit(site).hostname.removeprefix("www.") if site else ""
     name = cell["name"] if "://" not in cell["name"] else ""
     label = (name or host or user or "Login")[:100]
@@ -716,10 +716,10 @@ def _read_row(scan: FileScan, line: int, cell: dict[str, str]) -> None:
         match = own or _match_login(label, value, user)
         key = match.kind != "password"
         variable = told.get("Variable") or "API_KEY"
-        if not key:
+        if not own and not key:
             variable = re.sub(r"\W+", "_", label).strip("_").upper() + "_PASSWORD"
-        elif user == email and not service(match.service).username:
-            user = ""
+        elif key and user == email and not service(match.service).username:
+            user = told.get("User name", "")
         found.append(
             Found(
                 variable,
@@ -737,7 +737,7 @@ def _read_row(scan: FileScan, line: int, cell: dict[str, str]) -> None:
         )
     typed = re.match(r"NoteType:\s*(.+)", note)
     personal = PERSONAL.search(cell["type"] or (typed[1] if typed else ""))
-    inside = [] if personal else _keys_in(label, note)
+    inside = [] if own or personal else _keys_in(label, note)
     rest = note
     for key in inside:
         rest = rest.replace(key.value.reveal(), "\0")
@@ -752,7 +752,7 @@ def _read_row(scan: FileScan, line: int, cell: dict[str, str]) -> None:
     left = scan.left_out
     left["codes"] += bool(cell["code"])
     left["rows"] += not found
-    keep = rest[:MAX_NOTE] if rest and not holds_secret(rest) else None
+    keep = rest[:MAX_NOTE] if rest and (own or not holds_secret(rest)) else None
     left["notes"] += bool(found and rest and keep != rest)
     for entry in found:
         (scan.ids if entry.match.kind == "id" else scan.found).append(replace(entry, note=keep))

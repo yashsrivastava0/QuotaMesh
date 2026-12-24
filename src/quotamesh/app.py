@@ -24,6 +24,7 @@ from quotamesh.routes.dashboard import router as dashboard_router
 from quotamesh.routes.desktop import router as desktop_router
 from quotamesh.routes.gateway import router as gateway_router
 from quotamesh.routes.library import router as library_router
+from quotamesh.routes.lists import router as lists_router
 from quotamesh.routes.proxy import router as proxy_router
 from quotamesh.routes.session import router as session_router
 from quotamesh.security import api_error, local_host_guard
@@ -132,6 +133,7 @@ def create_app(
     app.include_router(gateway_router)
     app.include_router(session_router)
     app.include_router(library_router)
+    app.include_router(lists_router)
     app.include_router(proxy_router)
     app.include_router(desktop_router)
 
