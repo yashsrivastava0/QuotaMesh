@@ -915,9 +915,12 @@ class Library:
             return row["id"], False
         known, now = service(match.service), utc_now()
         label, number = found.label, 1
-        while conn.execute(
-            "SELECT 1 FROM credentials WHERE label=? AND deleted_at IS NULL", (label,)
-        ).fetchone():
+        rows = conn.execute(
+            "SELECT label FROM credentials WHERE substr(label,1,?)=? AND deleted_at IS NULL",
+            (len(label), label),
+        )
+        taken = {row["label"] for row in rows}
+        while label in taken:
             number += 1
             label = f"{found.label} ({number})"
         legacy = registry().get(known.id)
