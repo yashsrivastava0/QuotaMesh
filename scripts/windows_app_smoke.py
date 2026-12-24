@@ -108,6 +108,12 @@ def dialog(what):
     )
 
 
+def in_front(handle):
+    """True for a dialog that stays above other programs, by itself or through its owner."""
+    owner = user32.GetWindow(wintypes.HWND(handle), 4)
+    return any(user32.GetWindowLongW(wintypes.HWND(one), -20) & 8 for one in (handle, owner) if one)
+
+
 def texts(handle):
     """Everything written in a window, such as the details of an error."""
     found = []
@@ -368,17 +374,21 @@ def main():
             question = dialog("question about the locked keys")
             time.sleep(1)
             shot("locked")
+            assert in_front(question)
             press(question, YES)
             title = "Choose your QuotaMesh recovery file"
             files = wait(lambda: window(title), "no file dialog", 20)
+            assert in_front(files)
             time.sleep(2)
             choose(files, recovery)
             form = wait(lambda: window("Open recovery file"), "no passphrase question", 20)
+            assert in_front(form)
             time.sleep(1)
             shot("passphrase")
             user32.PostMessageW(fill(form, PASSPHRASE), WM_KEYDOWN, ENTER, 0)
             restored = "Your keys are restored"
             message = wait(lambda: window(restored), "the keys were not restored", 30)
+            assert in_front(message)
             shot("restored")
             user32.PostMessageW(message, WM_CLOSE, 0, 0)
             wait(web_view_connected, "the window did not open after restoring")

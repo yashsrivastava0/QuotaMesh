@@ -13,6 +13,7 @@ import sys
 import threading
 import webbrowser
 from collections.abc import Callable
+from contextlib import contextmanager
 from ctypes import wintypes
 from pathlib import Path
 
@@ -134,8 +135,12 @@ class WindowsShell:
     app: WindowsApp
 
     def choose_folder(self) -> str | None:
-        title = "Choose a folder that holds your projects"
-        return self.app.on_main(lambda: folder_dialog(self.app.handle(), title))
+        def ask():
+            with self.app.front() as owner:
+                title = "Choose a folder that holds your projects"
+                return folder_dialog(owner.Handle.ToInt64(), title)
+
+        return self.app.on_main(ask)
 
     def choose_save_file(self, name: str) -> Path | None:
         def ask():
@@ -143,7 +148,8 @@ class WindowsShell:
             dialog.Title = "Keep this file somewhere other than this computer"
             dialog.FileName = name
             dialog.Filter = "QuotaMesh recovery file (*.qmr)|*.qmr"
-            chosen = dialog.ShowDialog(self.app.owner()) == Forms.DialogResult.OK
+            with self.app.front() as owner:
+                chosen = dialog.ShowDialog(owner) == Forms.DialogResult.OK
             return Path(str(dialog.FileName)) if chosen else None
 
         return self.app.on_main(ask)
@@ -204,10 +210,8 @@ class WindowsApp(DesktopApp):
         self.message(text, title, Forms.MessageBoxButtons.OK, Forms.MessageBoxIcon.Information)
 
     def message(self, text: str, title: str, buttons, icon):
-        owner = self.owner()
-        if owner is not None:
+        with self.front() as owner:
             return Forms.MessageBox.Show(owner, text, title, buttons, icon)
-        return Forms.MessageBox.Show(text, title, buttons, icon)
 
     def ask(self, title: str, text: str) -> bool:
         buttons, icon = Forms.MessageBoxButtons.YesNo, Forms.MessageBoxIcon.Warning
@@ -243,13 +247,30 @@ class WindowsApp(DesktopApp):
 
     # --- Window ----------------------------------------------------------------------------
 
-    def owner(self):
-        """The window dialogs belong to, when there is one to see."""
-        return self.window if self.window is not None and self.window.Visible else None
+    def visible(self) -> bool:
+        return self.window is not None and self.window.Visible
+
+    @contextmanager
+    def front(self):
+        """What a dialog belongs to, so that it cannot open behind another program's window."""
+        if self.visible():
+            yield self.window
+            return
+        stand_in = Forms.Form()
+        stand_in.Text, stand_in.Icon = NAME, Drawing.Icon(str(PARTS / "QuotaMesh.ico"))
+        stand_in.FormBorderStyle = getattr(Forms.FormBorderStyle, "None")
+        stand_in.StartPosition = Forms.FormStartPosition.CenterScreen
+        stand_in.Size, stand_in.Opacity = Drawing.Size(1, 1), 0
+        stand_in.TopMost = True
+        stand_in.Show()
+        stand_in.Activate()
+        try:
+            yield stand_in
+        finally:
+            stand_in.Dispose()
 
     def handle(self) -> int:
-        owner = self.owner()
-        return owner.Handle.ToInt64() if owner is not None else 0
+        return self.window.Handle.ToInt64() if self.visible() else 0
 
     def show(self) -> None:
         self.background = False
@@ -384,7 +405,7 @@ class WindowsApp(DesktopApp):
     def view_failed(self, sender, event) -> None:
         kinds = WebCore.CoreWebView2ProcessFailedKind
         if event.ProcessFailedKind == kinds.BrowserProcessExited:
-            visible = self.owner() is not None
+            visible = self.visible()
             self.later(self.drop_window)
             if visible:
                 self.later(self.show)
@@ -455,12 +476,13 @@ class WindowsApp(DesktopApp):
         dialog = Forms.OpenFileDialog()
         dialog.Title = "Choose your QuotaMesh recovery file"
         dialog.Filter = "QuotaMesh recovery file (*.qmr)|*.qmr|All files (*.*)|*.*"
-        if dialog.ShowDialog(self.owner()) != Forms.DialogResult.OK:
-            return None
-        passphrase = self.ask_passphrase()
+        with self.front() as owner:
+            if dialog.ShowDialog(owner) != Forms.DialogResult.OK:
+                return None
+            passphrase = self.ask_passphrase(owner)
         return None if passphrase is None else (Path(str(dialog.FileName)), passphrase)
 
-    def ask_passphrase(self) -> str | None:
+    def ask_passphrase(self, owner) -> str | None:
         form = Forms.Form()
         form.Text = "Open recovery file"
         form.Font = Drawing.SystemFonts.MessageBoxFont
@@ -489,7 +511,7 @@ class WindowsApp(DesktopApp):
         for part in (label, box, buttons):
             column.Controls.Add(part)
         form.Controls.Add(column)
-        accepted = form.ShowDialog(self.owner()) == Forms.DialogResult.OK
+        accepted = form.ShowDialog(owner) == Forms.DialogResult.OK
         passphrase = str(box.Text)
         form.Dispose()
         return passphrase if accepted else None
