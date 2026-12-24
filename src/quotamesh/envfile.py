@@ -155,6 +155,8 @@ def is_placeholder(value: str) -> bool:
 
 def _value(raw: str) -> tuple[str | None, str | None]:
     """Parse the text after ``=``. Returns (value, problem)."""
+    if quoted := re.fullmatch(r"`([^`]*)`\s*(?:#.*)?", raw):
+        return quoted[1], None
     if raw[:1] == '"':
         chars, escaped = [], False
         for index, char in enumerate(raw[1:], start=1):
@@ -179,7 +181,7 @@ def _value(raw: str) -> tuple[str | None, str | None]:
     else:
         match = re.search(r"\s#", raw)
         return (raw[: match.start()] if match else raw).rstrip(), None
-    if rest.strip() and not rest.lstrip().startswith("#"):
+    if rest.strip() and not re.match(r"\s*(?:;\s*)?(?:#|$)|;\s+export\s", rest):
         return None, "Unexpected text after a quoted value"
     return value, None
 
@@ -234,6 +236,8 @@ def assignments(content: str | bytes) -> Iterator[Assignment]:
             text = text.lstrip("#").lstrip()
         if text.startswith(("export ", "export\t")):
             text = text[7:].lstrip()
+            if "'" not in text and '"' not in text:  # a shell reads this, so ``;`` ends the value
+                text = re.split(r";\s*(?:$|#|export\s)", text)[0]
         name, separator, raw = text.partition("=")
         name, raw = name.strip(), raw.strip()
         if commented:

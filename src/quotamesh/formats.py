@@ -229,6 +229,9 @@ ASSIGNED = re.compile(
 )
 
 
+FIREBASE = re.compile(r"authDomain|messagingSenderId|firebaseapp\.com")
+
+
 def code(content: bytes) -> Iterator[Row]:
     """Only values whose format proves what they are; a name alone is not enough here."""
     if not SEARCHES:
@@ -245,6 +248,9 @@ def code(content: bytes) -> Iterator[Row]:
             start = text.rfind("\n", 0, found.start()) + 1
             before = text[start : found.start()].rstrip("\"'`\\ b")
             named = ASSIGNED.search(before[-200:])
+            around = text[max(0, found.start() - 400) : found.end() + 400]
+            if prefix == b"AIza" and FIREBASE.search(around):
+                named = {1: "firebase_apiKey"}  # the web app's own settings, which are public
             comment = before.lstrip().startswith(("#", "//", "*"))
             number = text.count("\n", 0, found.start()) + 1
             yield (named[1] if named else "in code"), found.group(), number, comment

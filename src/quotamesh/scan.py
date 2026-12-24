@@ -80,7 +80,6 @@ SKIPPED = frozenset(
         ".parcel-cache",
         ".gradle",
         ".idea",
-        ".vscode",
         ".tox",
         ".nox",
         ".mypy_cache",
@@ -102,7 +101,9 @@ SKIPPED = frozenset(
         "$recycle.bin",
     ]
 )
-HOME_SKIPPED = frozenset({"appdata", "library", "application data"})  # only directly in the home
+HOME_SKIPPED = frozenset(  # only directly in the home
+    {"appdata", "library", "application data", ".vscode", ".vscode-server"}
+)
 # Folders in the home that hold media, downloads or installed tools rather than your projects.
 NOT_PROJECTS = frozenset(
     [
@@ -235,6 +236,7 @@ SETTINGS = {
         "launchsettings.json",
         "google-services.json",
         "auth.json",
+        "eas.json",
         "*.tfvars.json",
     ),
     "plist": ("googleservice-info.plist", "secrets.plist", "config.plist", "keys.plist"),
@@ -508,6 +510,8 @@ def read_file(path: Path, kind: str | None = None, prefix: str = "") -> FileScan
         return FileScan(problem=UNREADABLE)
     if kind == "code":
         return recognise_rows(list(formats.code(content)), certain=True)
+    if path.name.lower() in {"google-services.json", "googleservice-info.plist"}:
+        prefix = "firebase"
     try:
         original, encoding = decoded(content)
         text = original.lstrip("\ufeff")
@@ -526,6 +530,10 @@ def read_file(path: Path, kind: str | None = None, prefix: str = "") -> FileScan
             pairs = list(_flatten(tomllib.loads(text)))
             rows = [(name, value, _line_of(text, value), False) for name, value in pairs]
         elif kind == "pem":
+            if re.fullmatch(r"[0-9a-f]{32}", text.strip()) and (
+                path.name == "master.key" or path.parent.name == "credentials"
+            ):
+                return recognise_rows([("RAILS_MASTER_KEY", text.strip(), 1, False)])
             return _private_key(path.name, text.strip())
         elif kind == "plain":  # a file that is nothing but one token
             rows = [("token", text.strip(), 1, False)]
@@ -542,7 +550,8 @@ def read_file(path: Path, kind: str | None = None, prefix: str = "") -> FileScan
     if encoding == WINDOWS:
         # Which letters such bytes stand for is a guess, so a value with them is left out.
         rows = [row for row in rows if row[1].isascii()]
-    scan = recognise_rows(rows, text.splitlines())
+    settings = kind in {"lines", "tree", "plist"}
+    scan = recognise_rows(rows, text.splitlines(), settings=settings)
     if kind == "env" and encoding:
         return replace(scan, warning=NOT_UTF8.format(encoding))
     return replace(scan, text=Secret(original)) if kind == "env" and rows else scan
@@ -566,8 +575,22 @@ def _line_of(text: str, value: str) -> int:
 
 
 PASSWORD_IN_COMMENT = re.compile(
-    r"\b(?:password|passwd|pass|pwd|pw)\b\s*(?:is\b|[:=-])?\s*(\S{4,200})", re.IGNORECASE
+    r"\b(?:password|passwd|pass|pwd|pw)\b(?:\s*(is\b|[:=-])\s*|\s+)(\S{4,200})", re.IGNORECASE
 )
+# "Questions? dev-team@example.com" names whom to ask, not whose account it is.
+CONTACT = re.compile(r"\b(?:ask|questions?|contact|maintain\w*)\b", re.IGNORECASE)
+
+
+def _password_in(comment: str) -> str | None:
+    """The password a comment names. "password stored in 1Password" is only a sentence."""
+    for found in PASSWORD_IN_COMMENT.finditer(comment):
+        value = found[2].rstrip(",;.")
+        if "://" in value or EMAIL.search(value):
+            continue
+        word = re.fullmatch(r"[(\"']*[A-Z]?[^\W\d_A-Z]*[:!?)\"']*", value)
+        if not word or found[1] in {":", "="} and found.end() == len(comment):
+            return value
+    return None
 
 
 def _beside(lines: list[str], line: int) -> tuple[str | None, str | None, str | None]:
@@ -587,8 +610,8 @@ def _beside(lines: list[str], line: int) -> tuple[str | None, str | None, str | 
             texts.insert(0, text.lstrip("#/ "))
             above -= 1
     comment = " ".join(texts).strip(" -=#*")
-    email = EMAIL.search(comment)
-    password = PASSWORD_IN_COMMENT.search(comment)
+    email = None if CONTACT.search(comment) else EMAIL.search(comment)
+    password = _password_in(comment)
     # A note is stored as readable text, so a comment that may hold a password never becomes one.
     plain = (
         len(re.findall(r"[^\W\d_]{2,}", comment)) >= 2
@@ -598,7 +621,7 @@ def _beside(lines: list[str], line: int) -> tuple[str | None, str | None, str | 
     )
     return (
         email.group() if email else None,
-        password[1].rstrip(",;.") if password and email else None,
+        password if email else None,
         comment[:200] if plain else None,
     )
 
@@ -607,9 +630,16 @@ BEARER = re.compile(r"\s*Bearer\s+", re.IGNORECASE)
 
 
 def recognise_rows(
-    rows: list[formats.Row], lines: list[str] | None = None, *, certain: bool = False
+    rows: list[formats.Row],
+    lines: list[str] | None = None,
+    *,
+    certain: bool = False,
+    settings: bool = False,
 ) -> FileScan:
-    """``certain`` accepts only values that prove their own service, for text such as code."""
+    """``certain`` accepts only values that prove their own service, for text such as code.
+
+    ``settings`` leaves out sentences and names of secrets, which YAML and JSON are full of.
+    """
     # A header holds the key behind a word: "Authorization": "Bearer …".
     rows = [(name, BEARER.sub("", value), line, commented) for name, value, line, commented in rows]
     active = {name: value for name, value, _, commented in rows if not commented}
@@ -623,10 +653,16 @@ def recognise_rows(
             continue
         if (name, value) in seen:
             continue
-        match = recognize(name, value, nearby)
+        # The last assignment wins in every loader, so earlier repeats are spare keys.
+        spare = commented or (not certain and active.get(name, "").strip() != value)
+        if value[:1] == "{" and (account := _service_account(value).found):
+            seen.add((name, value))
+            scan.found.append(replace(account[0], name=name, line=line, commented=spare))
+            continue
+        match = recognize(name, value, nearby, settings=settings)
         if match is None:
-            named = None if commented or certain else identify(name, value)
-            if named:
+            named = None if commented else identify(name, value)
+            if named and (named.certain or not certain):
                 seen.add((name, value))
                 tags = tuple(tags_for(name, value, named))
                 label = label_for(name, named)
@@ -634,8 +670,6 @@ def recognise_rows(
             continue
         if (commented or certain) and not match.certain:
             continue  # a comment counts only when the value itself is unmistakable
-        # The last assignment wins in every loader, so earlier repeats are spare keys.
-        spare = commented or (not certain and active.get(name, "").strip() != value)
         seen.add((name, value))
         email, password, note = _beside(lines or [], line)
         username = username_for(name, match, active)

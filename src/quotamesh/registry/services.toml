@@ -88,7 +88,7 @@ name = "Google API"
 category = "cloud"
 value = ['AIza[\w-]{35}']
 needs_name = true
-names = ["MAPS", "PLACES", "FIREBASE", "YOUTUBE", "CSE", "GOOGLE_SEARCH", "CUSTOM_SEARCH", "RECAPTCHA"]
+names = ["MAPS", "PLACES", "YOUTUBE", "CSE", "GOOGLE_SEARCH", "CUSTOM_SEARCH", "RECAPTCHA"]
 
 [services.gemini]
 name = "Gemini"
