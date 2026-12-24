@@ -38,10 +38,6 @@ jobs:
       - run: python -m pip install '.[mac,dev]'
       - run: pytest -q
       - run: packaging/macos/build.sh
-      - name: Oldest macOS every bundled library accepts
-        run: |
-          find dist/QuotaMesh.app -type f \( -name '*.so' -o -name '*.dylib' -o -perm +111 \) -print0 |
-            xargs -0 -n1 vtool -show-build 2>/dev/null | awk '/minos/ {print $2}' | sort -V | uniq -c
       - run: python scripts/mac_app_smoke.py dist/QuotaMesh.app --screenshots output/mac
       - uses: actions/upload-artifact@v4
         if: always()

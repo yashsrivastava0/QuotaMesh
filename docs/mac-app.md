@@ -54,6 +54,11 @@ PYTHON=.venv/bin/python packaging/macos/build.sh
 The result is for the kind of Mac it was built on. The **Mac app** workflow on GitHub builds and
 tests both kinds and keeps the disk images for 30 days.
 
+The build stops if any bundled file needs a newer macOS than the app says it supports. On Intel it
+uses `cryptography` 48, the last version published for those Macs (checked December 2026). The
+security problems reported in it since are in certificate checking and PKCS#7, which QuotaMesh does
+not use, but it gets no more fixes; keep that in mind before promising Intel support for long.
+
 `desktop.py` runs the local server on a thread, `macos.py` is the Cocoa window, menus and icon,
 and `routes/desktop.py` gives the window native dialogs and the clipboard. The page itself is the
 same as in the browser. It still talks to `127.0.0.1:8787`, which connected projects use too.
