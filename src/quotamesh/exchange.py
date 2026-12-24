@@ -19,7 +19,7 @@ from quotamesh.library import Library, clean, clean_tags, end_date
 from quotamesh.recognize import Match
 from quotamesh.scan import Found, website
 from quotamesh.services import service
-from quotamesh.store import identity, utc_now
+from quotamesh.store import SCHEMA_VERSION, identity, utc_now
 
 # What a person decides about a key. The latest change wins on every device.
 CHOSEN = (
@@ -38,6 +38,8 @@ CHOSEN = (
     "replaced_at",
     "sign_in",
 )
+# Versions before 0.5 do not know these, so what comes from there says nothing about them.
+RECENT = frozenset(["credit_ends_at", "renew_at", "replaced_at", "sign_in"])
 DATES = ("expires_at", "credit_ends_at", "renew_at", "replaced_at")
 # Files from a recovery file are shown like those of another device.
 RECOVERED = {"id": "recovery", "name": "Recovery file", "system": ""}
@@ -87,7 +89,7 @@ def collect(library: Library, identifiers: list[int] | None = None) -> dict[str,
             if row["login_id"] in uids:
                 key["login"] = uids[row["login_id"]]
             keys.append(key)
-    return {"keys": keys}
+    return {"keys": keys, "schema": SCHEMA_VERSION}
 
 
 def collect_device(library: Library) -> dict[str, Any]:
@@ -207,7 +209,7 @@ def _plain(key: dict[str, Any]) -> dict[str, Any] | None:
     tags = key.get("tags")
     row["tags"] = clean_tags([t for t in tags if isinstance(t, str)]) if tags else []
     held = bool(_rows(key.get("places")))  # a project on that device still uses this value
-    return row | {"value": value, "login": _text(key.get("login")), "held": held}
+    return row | {"value": value, "chosen": CHOSEN, "login": _text(key.get("login")), "held": held}
 
 
 PLANS = frozenset(["FREE", "PAID", "UNKNOWN", "TRIAL_CREDIT"])
@@ -272,7 +274,7 @@ def _join_key(library: Library, conn: sqlite3.Connection, key: dict, source: str
     newer = (key["edited_at"] or "") > (row["edited_at"] or "")
     values = {}
     if new or newer:
-        values = {name: key[name] for name in CHOSEN if name != "label" or newer or not new}
+        values = {n: key[n] for n in key["chosen"] if n != "label" or newer or not new}
         values |= {"tags": json.dumps(key["tags"]), "edited_at": key["edited_at"]}
         if key["provider_id"] != row["provider_id"]:
             known = service(key["provider_id"])
@@ -308,6 +310,8 @@ def join(library: Library, package: dict[str, Any], source: str) -> tuple[Merged
         for raw in _rows(package.get("keys")):
             if (key := _plain(raw)) is None:
                 continue
+            if not package.get("schema"):
+                key["chosen"] = [name for name in CHOSEN if name not in RECENT]
             merged.total += 1
             identifier = _join_key(library, conn, key, source, merged)
             if identifier is not None and key["uid"]:
