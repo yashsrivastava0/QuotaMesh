@@ -18,7 +18,7 @@ from quotamesh.demo import made_up
 from quotamesh.desktop import DesktopError, Service, VaultLocked
 from quotamesh.library import Library
 from quotamesh.lifecycle import process_lock
-from quotamesh.recovery import restore
+from quotamesh.recovery import export, restore
 from quotamesh.scan import likely_folders
 from quotamesh.store import Store
 
@@ -200,3 +200,25 @@ def test_open_at_login_in_the_mac_app(tmp_path, monkeypatch):
     autostart.switch(False)
     autostart.switch(False)
     assert not autostart.enabled()
+
+
+def test_a_recovery_file_brings_a_locked_app_back(tmp_path):
+    store = Store(tmp_path / "data")
+    typed = {"username": None, "note": None, "owner": None}
+    Library(store).add_secret(name="Mail", value=made_up("", 24), **typed)
+    content = export(store, "correct horse")
+    store.close()
+    (tmp_path / "data" / "vault.key").unlink()
+    service = Service(FakeShell(), free_port(), tmp_path / "data")
+    with pytest.raises(VaultLocked):
+        service.start()
+    service.stop()  # as the app does before it restores
+    assert restore(service.data_dir, content, "correct horse")["unlocked"]
+    service.start()
+    try:
+        assert len(service.app.state.library.all_keys()) == 1
+        service.stop()
+        service.start()  # the same service can start again
+        assert service.running
+    finally:
+        service.stop()

@@ -11,6 +11,7 @@ import os
 import plistlib
 import secrets
 import subprocess
+import threading
 import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -41,6 +42,23 @@ def run(*command, check=True):
     if check and done.returncode:
         raise SystemExit(f"FAILED: {' '.join(command)}\n{done.stdout}{done.stderr}")
     return done.stdout
+
+
+def ui(script):
+    """Use the app's menus and keyboard. False when this terminal may not control the Mac."""
+    tell = f'tell application "System Events" to tell process "QuotaMesh"\n{script}\nend tell'
+    done = subprocess.run(
+        ["osascript", "-e", tell], capture_output=True, text=True, timeout=60, check=False
+    )
+    if "not allowed" in done.stderr or "(-1719)" in done.stderr or "(-25211)" in done.stderr:
+        return False
+    if done.returncode:
+        raise SystemExit("FAILED: " + done.stderr)
+    return True
+
+
+def menu(bar, item):
+    return ui(f'click menu item "{item}" of menu 1 of menu bar item "{bar}" of menu bar 1')
 
 
 def web_view_connected():
@@ -153,6 +171,39 @@ def main():
             )
             assert "shop" in listed.stdout and value not in listed.stdout
             passed("the same program answers commands in a terminal")
+
+            if menu("QuotaMesh", "Settings…"):
+                time.sleep(2)
+                shot("settings")
+                answers = []
+                for name, body in (
+                    ("folder", None),
+                    ("recovery", {"passphrase": "correct horse battery"}),
+                ):
+                    asking = threading.Thread(
+                        target=lambda name=name, body=body: answers.append(
+                            client.post(f"/api/desktop/{name}", json=body, timeout=60).json()
+                        )
+                    )
+                    asking.start()
+                    time.sleep(3)
+                    shot(f"dialog-{name}")
+                    assert asking.is_alive(), f"no {name} dialog: {answers}"
+                    ui("key code 53")
+                    asking.join(30)
+                assert answers == [{"path": None}, {"saved": False}], answers
+                passed("the menu, the folder dialog and the save dialog work and can be cancelled")
+                menu("File", "Close Window")
+                time.sleep(1)
+                ui('if (count of windows) is not 0 then error "the window is still open"')
+                assert healthy()
+                passed("closing the window leaves QuotaMesh running")
+                run("open", str(app))
+                time.sleep(2)
+                ui('if (count of windows) is 0 then error "the window did not come back"')
+                passed("the Dock brings the window back")
+            else:
+                print("--  menus and dialogs not tried: this terminal may not control the Mac")
 
             quit_app()
             passed("quit stops everything")
