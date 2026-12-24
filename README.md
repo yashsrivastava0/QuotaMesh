@@ -87,6 +87,34 @@ More than a hundred situations it was built for, with the state of each, are in
 QuotaMesh keeps the last ten versions of every `.env` file, encrypted. When one is deleted, its
 project shows **Put it back**. An existing file is never overwritten.
 
+## Check-up of a project
+
+**Projects** shows when something in a project's files will not work. **Check-up** opens the details
+and fixes them, after showing the exact lines:
+
+- variables that `.env.example` or the code asks for and no file sets, filled from your saved keys;
+- a fresh clone or worktree without `.env`: take the files of the other copy, or start from the example;
+- lines that vanished when a program or an AI agent overwrote the file: bring them back;
+- curly quotes, hidden characters and unclosed quotes that make a good key fail;
+- a variable of your shell or of Windows that wins over the file;
+- a `.env` file that Git or Docker would take along: one line keeps it out;
+- live and test keys in the wrong file, and what differs between local and production;
+- certificates that end soon.
+
+It can also make a `.env.example` with names only, safe to share.
+
+## Change a key
+
+Open a key and choose **Change this key**, for example because it leaked or somebody left:
+
+1. QuotaMesh opens the service's page of keys. Make a new one there.
+2. Paste it. It is checked first, so a wrong copy never reaches your files.
+3. See the lines and change every file at once.
+4. A short list says what is left: other computers, Vercel or GitHub Actions, and deleting the old
+   key. QuotaMesh keeps testing the old key and tells you when it is really off.
+
+QuotaMesh never deletes a key at its service by itself.
+
 ## Your other computers
 
 In **Settings**, choose **Share with my devices** and pick a folder that reaches them: OneDrive,
@@ -159,6 +187,9 @@ with them needs no code change. The [examples](examples/README.md) show this.
 - Some services report a balance. QuotaMesh shows that number.
 - For the others you can type in what you loaded, for example $20. It counts down from the calls
   of connected projects.
+- Bought credit often ends by date: after a year at Claude and OpenAI. Type the date in, and Home
+  warns a month before. It also warns when less than a tenth is left.
+- After paying, press **I have just paid**. QuotaMesh then looks every two minutes for an hour.
 - A connected project can have a daily and a monthly dollar limit (UTC). When it is reached, paid
   keys stop answering that project. These are local limits, not your provider's billing limits.
 
@@ -255,6 +286,11 @@ Anyone who can use your user account on this computer can read your keys.
 11. Sign-in tokens of a Claude or ChatGPT subscription are ignored on purpose. Use an API key.
 12. Whoever has the shared folder **and** the code of your devices has your keys. If the code got
     out, stop sharing on every device, delete the `QuotaMesh Sync` folder and start again.
+
+## Upgrading from 0.4
+
+The database upgrades itself on the first start. The first scan then also looks at example files,
+`.gitignore` and certificates of the projects. Older versions cannot open the new database.
 
 ## Upgrading from 0.3
 

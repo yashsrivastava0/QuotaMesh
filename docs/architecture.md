@@ -10,15 +10,16 @@ When this document and the code differ, the code is right.
 
 | File in `src/quotamesh/` | Job |
 | --- | --- |
-| `scan.py`, `formats.py`, `recognize.py`, `envfile.py`, `services.py`, `registry/services.toml` | Find files, read each format, recognise 355 services, IDs, accounts and end dates from data |
+| `scan.py`, `formats.py`, `recognize.py`, `envfile.py`, `services.py`, `registry/services.toml`, `registry/pages.toml` | Find files, read each format, recognise 355 services, IDs, accounts and end dates from data |
 | `tools.py`, `gitinfo.py` | Settings of this computer's tools; a repository's address and tracked files |
 | `vault.py` | Encryption, the master key, codes |
 | `exchange.py`, `sync.py`, `recovery.py` | Saved keys as one package; the shared folder and one-time shares; the recovery file |
-| `store.py` | SQLite schema (version 7), migrations, attempts and usage totals |
+| `checkup.py`, `care.py`, `fill.py`, `routes/care.py` | The check-up of a project's files, and the changes it offers |
+| `store.py` | SQLite schema (version 8), migrations, attempts and usage totals |
 | `library.py` | Keys, projects, owners, folders, credit, events: what the dashboard shows |
 | `check.py`, `monitor.py` | One check per service, balances, and when to repeat them |
 | `routes/proxy.py`, `metering.py`, `registry/prices.toml` | Connected projects: choose, switch, forward, count tokens and dollars |
-| `wiring.py`, `envwrite.py`, `autostart.py` | Connect, Undo, Use another key, start with Windows |
+| `wiring.py`, `envwrite.py`, `autostart.py` | Connect, Undo, Change this key, start with Windows |
 | `routes/library.py`, `routes/dashboard.py`, `routes/session.py`, `security.py`, `ui/` | Dashboard API, page shell, sign-in |
 | `routes/gateway.py`, `routing.py`, `engine/` | The older `/v1/chat/completions` with `qm/<name>` models |
 | `desktop.py`, `macos.py`, `windows.py`, `instance.py`, `routes/desktop.py` | The [Mac](mac-app.md) and [Windows](windows-app.md) apps: window, native dialogs and clipboard |
@@ -61,6 +62,44 @@ When this document and the code differ, the code is right.
   file is marked as gone, not deleted. A removed key is not added again by the next scan.
 - While QuotaMesh runs, known files are looked at every 10 seconds and folders are scanned again
   every 10 minutes.
+
+## Looking after files
+
+`checkup.py` holds pure functions about `.env` files. Their results name files, lines and variables,
+never a value. `care.py` runs the cheap ones after every scan and saves the result with the project,
+so the dashboard shows it without reading files again:
+
+- **Missing:** an example file (`.env.example` and its many other names) asks for a variable that no
+  `.env` file beside or above it sets. A gap is news only when the example is newer than the file.
+- **Odd:** values that will not work, such as curly quotes, a hidden character, or a quote that is
+  never closed.
+- **Lost:** variables that one of the last ten kept versions had, and that no file here has now. Half
+  of a file at once counts as an accident and is told on the screen; a single line does not.
+- **Open** and **baked:** files that the next `git add` or `docker build` would take along. The rules
+  of `.gitignore` were compared with Git itself on 15,000 random cases.
+- **Overridden:** the shell or Windows sets the same variable to something else, which most programs
+  prefer to the file.
+- **Deployed:** where the project also runs, told by its own files (Vercel, Netlify, GitHub Actions
+  and others), so nobody forgets to change a key there.
+- **Source:** another copy of the same repository that has `.env` files, for a fresh clone or worktree.
+
+Reading the code for variables that no file sets, and comparing files, happens only when somebody
+opens the check-up. It stops after 6 seconds or 6,000 files and says so.
+
+`fill.py` prepares every change: fill, bring back, repair, keep out of Git or Docker, make an example
+file, copy from another copy. `POST /api/projects/{id}/checkup` returns the lines first; the same
+request with the shown version makes the change. A saved key is offered beforehand only when it is
+paid by the project's owner and is not known to be broken.
+
+## Changing a key
+
+1. `add_successor` saves the new key with the service, owner, account and tags of the old one. It is
+   checked at once, so a rejected key never reaches a file.
+2. `wiring.plan_replace` shows the lines, and `replace` writes them in every file that has the old key.
+3. With `retire`, the old key is marked as replaced. It keeps being tested. Until its service refuses
+   it, Home says that it still works. The refusal is then good news, not an alarm.
+4. The page lists what only a person can do: other devices, servers, files in unusual formats, and
+   deleting the old key.
 
 ## Vault
 
