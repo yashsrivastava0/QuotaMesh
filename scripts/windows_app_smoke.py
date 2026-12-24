@@ -26,7 +26,7 @@ RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
 THEME = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
 PASSPHRASE = "correct horse battery"
 DIALOG = "#32770"
-WM_CLOSE, WM_KEYDOWN, WM_COMMAND = 0x10, 0x100, 0x111
+WM_GETTEXT, WM_CLOSE, WM_KEYDOWN, WM_COMMAND = 0x0D, 0x10, 0x100, 0x111
 WM_SYSCOMMAND, CLOSE_BUTTON = 0x112, 0xF060
 EM_SETSEL, EM_REPLACESEL = 0xB1, 0xC2
 OK, YES, ENTER = 1, 6, 0x0D
@@ -106,6 +106,22 @@ def dialog(what):
     return wait(
         lambda: next((h for h, kind, _ in windows() if kind == DIALOG), None), f"no {what}", 20
     )
+
+
+def texts(handle):
+    """Everything written in a window, such as the details of an error."""
+    found = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def each(child, _):
+        text = ctypes.create_unicode_buffer(8000)
+        user32.SendMessageW(child, WM_GETTEXT, 8000, text)
+        if text.value:
+            found.append(text.value.replace("\r", "").replace("\n", "\n    "))
+        return True
+
+    user32.EnumChildWindows(wintypes.HWND(handle), each, 0)
+    return found
 
 
 def press(handle, button):
@@ -222,7 +238,9 @@ def main():
             subprocess.run([program, "--quit"], env=environment, check=True, timeout=60)
             wait(lambda: not processes("QuotaMesh.exe"), "the process stayed", 20)
             assert not healthy()
-            return time.monotonic() - began
+            took = time.monotonic() - began
+            assert took < 8, f"quitting took {took:.1f} s"
+            return took
 
         client = httpx.Client(base_url=ORIGIN, follow_redirects=True, trust_env=False)
 
@@ -385,7 +403,8 @@ def main():
             assert any(data.glob("*.db"))
             passed("removing it stops it, cleans up and keeps the saved keys")
         except BaseException:
-            print("windows:", windows())
+            for handle, _, title in windows():
+                print("window:", title, *texts(handle), sep="\n    ")
             shot("failed")
             raise
         finally:

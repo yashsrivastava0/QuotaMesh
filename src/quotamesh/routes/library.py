@@ -120,6 +120,8 @@ async def events(request: Request):
             while not await request.is_disconnected():
                 try:
                     event = await asyncio.wait_for(queue.get(), timeout=15)
+                    if event is None:  # QuotaMesh is stopping
+                        return
                     yield f"id: {event['id']}\nevent: activity\ndata: {json.dumps(event)}\n\n"
                 except TimeoutError:
                     yield ": keepalive\n\n"

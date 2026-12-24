@@ -7,6 +7,7 @@ import os
 import plistlib
 import socket
 import stat
+import time
 
 import httpx
 import pytest
@@ -15,7 +16,7 @@ from test_library_api import client_for
 from quotamesh import autostart
 from quotamesh.app import create_app
 from quotamesh.demo import made_up
-from quotamesh.desktop import DesktopApp, DesktopError, Service, VaultLocked
+from quotamesh.desktop import STOP_SECONDS, DesktopApp, DesktopError, Service, VaultLocked
 from quotamesh.library import Library
 from quotamesh.lifecycle import process_lock
 from quotamesh.recovery import export, restore
@@ -175,6 +176,20 @@ def test_the_service_starts_signs_in_finds_keys_and_stops(home, tmp_path):
     assert not service.running
     with process_lock(tmp_path / "data"):  # released, so the next start works
         pass
+
+
+def test_an_open_window_does_not_delay_quitting(tmp_path):
+    service = Service(FakeShell(), free_port(), tmp_path)
+    service.start()
+    with httpx.Client(follow_redirects=True, trust_env=False) as client:
+        client.get(service.link())
+        with client.stream("GET", service.origin + "/events") as feed:
+            lines = feed.iter_lines()
+            assert next(lines) == "event: refresh"
+            began = time.monotonic()
+            service.stop()
+            assert time.monotonic() - began < STOP_SECONDS
+            assert not any("activity" in line for line in lines)  # it ended properly
 
 
 def test_a_busy_port_is_explained_and_not_replaced(tmp_path):

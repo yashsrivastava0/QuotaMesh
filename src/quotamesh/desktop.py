@@ -128,6 +128,7 @@ class Service:
         if self._server is None:
             return
         self._server.should_exit = True
+        self.app.state.activity.close()
         self._thread.join(timeout=STOP_SECONDS + 5)
         self.app = self._server = self._thread = None
 

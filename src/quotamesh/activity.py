@@ -22,6 +22,17 @@ class ActivityFeed:
         if self.subscribers and self.loop and not self.loop.is_closed():
             self.loop.call_soon_threadsafe(self._send, {"changed": True})
 
+    def close(self):
+        """End the open dashboards' streams, so stopping does not wait for them."""
+        if self.subscribers and self.loop and not self.loop.is_closed():
+            self.loop.call_soon_threadsafe(self._end)
+
+    def _end(self):
+        for queue in tuple(self.subscribers):
+            while queue.full():
+                queue.get_nowait()
+            queue.put_nowait(None)
+
     def publish(self, values):
         self._send(
             {

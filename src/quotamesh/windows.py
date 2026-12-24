@@ -285,9 +285,14 @@ class WindowsApp(DesktopApp):
 
         def stop() -> None:
             self.service.stop()
-            self.later(Forms.Application.ExitThread)
+            self.later(self.finish)
 
         self.in_background(stop)
+
+    def finish(self) -> None:
+        self.drop_window()
+        self.tray.Dispose()
+        Forms.Application.ExitThread()
 
     # --- Window ----------------------------------------------------------------------------
 
