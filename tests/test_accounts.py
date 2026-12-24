@@ -58,6 +58,11 @@ def shop(home):
     return root
 
 
+def exact(path):
+    """The text with its own line ends, which are different on Windows."""
+    return path.read_bytes().decode("utf-8")
+
+
 def scan(library, folder, **options):
     known = {f["path"]: f["id"] for f in library.folders()}
     identifier = known.get(str(folder)) or library.add_folder(str(folder))["id"]
@@ -299,7 +304,7 @@ def test_env_files_are_kept_encrypted_with_their_versions(library, shop):
     scan(library, shop.parent)
     kept = files(library)
     assert set(kept) == {".env", "web/.env.local"}  # also the one without a key
-    assert library.kept_file(kept[".env"]["id"])["content"] == (shop / ".env").read_text()
+    assert library.kept_file(kept[".env"]["id"])["content"] == exact(shop / ".env")
     database = (library.store.data_dir / "quotamesh.db").read_bytes()
     assert CLAUDE.encode() not in database and b"GITHUB_CLIENT_SECRET=" not in database
     for number in range(12):
@@ -312,7 +317,7 @@ def test_env_files_are_kept_encrypted_with_their_versions(library, shop):
 
 def test_a_missing_env_file_is_put_back_and_never_overwritten(library, shop):
     scan(library, shop.parent)
-    text = (shop / ".env").read_text()
+    text = exact(shop / ".env")
     identifier = files(library)[".env"]["id"]
     with pytest.raises(LibraryError, match="already exists"):
         library.put_back(identifier)
@@ -320,14 +325,14 @@ def test_a_missing_env_file_is_put_back_and_never_overwritten(library, shop):
     library.scan_file(str(shop / ".env"))
     assert files(library)[".env"]["missing"] is True
     library.put_back(identifier)
-    assert (shop / ".env").read_text() == text and not files(library)[".env"]["missing"]
+    assert exact(shop / ".env") == text and not files(library)[".env"]["missing"]
     if os.name != "nt":
         assert (shop / ".env").stat().st_mode & 0o777 == 0o600
 
 
 def test_the_env_file_of_a_deleted_project_comes_back_in_a_new_folder(library, shop, tmp_path):
     scan(library, shop.parent)
-    text = (shop / ".env").read_text()
+    text = exact(shop / ".env")
     shutil.rmtree(shop)
     scan(library, shop.parent)
     project = next(p for p in library.projects() if p["name"] == shop.name)
@@ -335,7 +340,7 @@ def test_the_env_file_of_a_deleted_project_comes_back_in_a_new_folder(library, s
     again = tmp_path / "fresh-clone"
     again.mkdir()
     library.put_back(files(library)[".env"]["id"], str(again))
-    assert (again / ".env").read_text() == text
+    assert exact(again / ".env") == text
     assert "fresh-clone" in {p["name"] for p in library.projects() if p["exists"]}
 
 
@@ -351,14 +356,14 @@ def test_a_kept_file_cannot_leave_its_folder(library, shop, tmp_path):
 
 def test_the_copy_of_a_connected_file_has_the_real_lines(library, shop):
     scan(library, shop.parent)
-    original = (shop / ".env").read_text()
+    original = exact(shop / ".env")
     project = library.projects()[0]["id"]
     library.update_project(project, {"owner": "Company"})
     library.store.set_setting("recovery_saved_at", "2999-01-01T00:00:00+00:00")
     site = "http://127.0.0.1:8787"
     plan = wiring.plan_connect(library, project, site)
     wiring.connect(library, project, site, plan.version(library))
-    assert (shop / ".env").read_text() != original
+    assert exact(shop / ".env") != original
     assert library.kept_file(files(library)[".env"]["id"])["content"] == original
     assert files(library)[".env"]["versions"] == 1
 
@@ -407,6 +412,15 @@ def test_tool_files_are_read_only_after_permission(library, home):
     assert not by_service(library)["aws"]["places"][0]["gone"]
     library.forget_tools()
     assert all(p["gone"] for k in library.all_keys() for p in k["places"])
+
+
+def test_tool_files_keep_their_name_where_case_does_not_matter(library, home, monkeypatch):
+    monkeypatch.setattr(os.path, "normcase", lambda path: str(path).lower())  # as on Windows
+    file = home / "Rahul/.zshrc"
+    write(file, f"export OPENAI_API_KEY={OPENAI}\n")
+    library.store.set_setting("tool_files", "1")
+    library.scan_tools(file.parent)
+    assert library.known_files() == [str(file)]
 
 
 def test_windows_variables_are_shown_by_name(library, home, monkeypatch):

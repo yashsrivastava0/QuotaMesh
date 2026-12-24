@@ -100,12 +100,12 @@ async def test_kept_files_are_shown_and_created_when_missing(browser, folder):  
     file = shop["files"][0]
     assert (file["file"], file["missing"], file["versions"]) == (".env", False, 1)
     text = (await browser.post(f"/api/files/{file['id']}/reveal")).json()["content"]
-    assert text == (folder / "shop/.env").read_text()
+    assert text == (folder / "shop/.env").read_bytes().decode()
     refused = await post(browser, f"/api/files/{file['id']}/create")
     assert refused.status_code == 400 and "already exists" in refused.json()["error"]["message"]
     (folder / "shop/.env").unlink()
     assert (await post(browser, f"/api/files/{file['id']}/create")).status_code == 200
-    assert (folder / "shop/.env").read_text() == text
+    assert (folder / "shop/.env").read_bytes().decode() == text
     versions = (await browser.get(f"/api/files/{file['id']}/versions")).json()["versions"]
     assert len(versions) == 1
     assert (await browser.get("/api/files/99/versions")).status_code == 404

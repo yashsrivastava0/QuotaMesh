@@ -105,10 +105,14 @@ BY_SYSTEM = {
 SIGN_IN = re.compile(r"(?:tokens|\w*oauth\w*)_(?:access|refresh|id)_?token", re.IGNORECASE)
 
 
-def kinds(home: Path) -> dict[str, str]:
-    """Every place that may hold a tool's key, whether or not it exists."""
+def _places(home: Path) -> dict[Path, str]:
     known = EVERYWHERE | BY_SYSTEM.get(sys.platform, {})
-    return {os.path.normcase(home / path): how for path, how in known.items()}
+    return {home / path: how for path, how in known.items()}
+
+
+def kinds(home: Path) -> dict[str, str]:
+    """Every place that may hold a tool's key, by its path for comparing with other paths."""
+    return {os.path.normcase(path): how for path, how in _places(home).items()}
 
 
 def read(file: Path, how: str) -> FileScan:
@@ -141,8 +145,8 @@ def _variables() -> list[tuple[str, str, int, bool]]:
 
 
 def read_all(home: Path) -> Iterator[tuple[Path, FileScan]]:
-    for path, how in kinds(home).items():
-        if os.path.isfile(path):
-            yield Path(path), read(Path(path), how)
+    for path, how in _places(home).items():
+        if path.is_file():
+            yield path, read(path, how)
     if rows := _variables():
         yield Path(VARIABLES), recognise_rows(rows)

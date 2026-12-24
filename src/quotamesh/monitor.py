@@ -19,7 +19,7 @@ from quotamesh.check import run_all
 FILES_EVERY = 10
 FOLDERS_EVERY = 600
 CHECKS_EVERY = 5
-DEVICES_EVERY = 20
+DEVICES_EVERY = 10
 logger = logging.getLogger("quotamesh")
 
 

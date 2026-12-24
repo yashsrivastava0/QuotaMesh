@@ -99,6 +99,11 @@ def clean(text: str | None, limit: int = 100) -> str | None:
     return value[:limit] or None
 
 
+def there(project: str) -> str:
+    """A project's name as seen from another device."""
+    return "Tools" if project == COMPUTER else project
+
+
 def clean_tags(tags: list[str]) -> list[str]:
     """Trimmed, without repeats that differ only in case."""
     found = {}
@@ -405,7 +410,7 @@ class Library:
                     (repository.remote, repository.email, project["id"]),
                 )
                 project |= {"remote": repository.remote, "git_email": repository.email}
-            inside = os.path.relpath(file, root).replace("\\", "/")
+            inside = self.short_name(str(file), str(root))
             tracked = int(inside in repository.tracked)
             for found in (*scan.found, *scan.ids):
                 identifier, new = self._save_found(conn, found, project["owner"], source="scan")
@@ -1320,8 +1325,8 @@ class Library:
                 "ON d.id=r.device_id ORDER BY d.name,r.project,r.file,r.line"
             ):
                 elsewhere[r["credential_id"]].append(
-                    {k: r[k] for k in ("device", "device_id", "project", "file", "line", "name")}
-                    | {"commented": bool(r["commented"])}
+                    {k: r[k] for k in ("device", "device_id", "file", "line", "name")}
+                    | {"project": there(r["project"]), "commented": bool(r["commented"])}
                 )
             limits = defaultdict(list)
             for r in conn.execute(
@@ -1562,7 +1567,7 @@ class Library:
                 found[place] = {
                     "device": devices[row["device_id"]],
                     "device_id": row["device_id"],
-                    "project": row["project"],
+                    "project": there(row["project"]),
                     "remote": row["remote"],
                     "local": local and local["name"],
                     "local_id": local and local["id"],

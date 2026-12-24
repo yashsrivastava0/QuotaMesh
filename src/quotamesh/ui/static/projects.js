@@ -122,7 +122,7 @@
     // A deleted project without copies of its files has nothing left to offer.
     const projects = QM.state.projects.filter(project => project.exists || project.connected_at || project.keys.length);
     const deleted = QM.state.projects.filter(project => !projects.includes(project) && missing(project).length && found(project.name, project.path));
-    const remote = QM.state.elsewhere.filter(item => found(item.project, item.device, item.remote, ...labels(item.keys)));
+    const remote = QM.state.elsewhere.filter(item => item.files.length && found(item.project, item.device, item.remote, ...labels(item.keys)));
     const shown = projects.filter(project => found(project.name, project.path, project.owner, project.remote, ...labels([...project.keys.map(entry => entry.id), ...project.ids])));
     count.textContent = shown.length === projects.length ? QM.count(projects.length, 'project') : `${shown.length} of ${QM.count(projects.length, 'project')}`;
     QM.fill(list, shown.length ? shown.map(card) : !deleted.length && !remote.length && h('div', {class: 'empty'},
