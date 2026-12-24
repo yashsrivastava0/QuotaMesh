@@ -11,10 +11,13 @@ import base64
 import binascii
 import json
 import re
+import tomllib
 from collections.abc import Iterable, Iterator
+from itertools import chain
 from urllib.parse import unquote, urlsplit
 
 from quotamesh.envfile import MAX_VALUE
+from quotamesh.recognize import AWS_ID, DATABASES, entropy, recognize, service_for_url, words
 from quotamesh.services import fixed_start, services
 
 Row = tuple[str, str, int, bool]  # variable, value, line, commented out
@@ -103,7 +106,8 @@ def _flat(data, parents: list[str]) -> Iterator[tuple[str, str]]:
 def tree(text: str) -> Iterator[Row]:
     """JSON, also with comments: then only ``"key": "value"`` pairs, without their context."""
     try:
-        pairs: Iterable[tuple[str, str]] = _flat(json.loads(text), [])
+        data = json.loads(text)
+        pairs: Iterable[tuple[str, str]] = chain(_flat(data, []), _allowed(data))
     except (ValueError, RecursionError):
         found = re.finditer(r'"([\w.$:/@-]+)"\s*:\s*"((?:[^"\\\n]|\\.)*)"', text)
         pairs = ((_name(m[1]), m[2]) for m in found)
@@ -248,3 +252,113 @@ def code(content: bytes) -> Iterator[Row]:
             comment = before.lstrip().startswith(("#", "//", "*"))
             number = text.count("\n", 0, found.start()) + 1
             yield (named[1] if named else "in code"), found.group(), number, comment
+
+
+# --- Settings of AI assistants -------------------------------------------------------------------
+
+
+def _table(data, name: str) -> dict:
+    found = data.get(name) if isinstance(data, dict) else None
+    return found if isinstance(found, dict) else {}
+
+
+def codex(text: str) -> Iterator[Row]:
+    """``.codex/config.toml``: only variables and headers. Beside them are names of variables,
+    such as ``bearer_token_env_var``, which would look like keys.
+
+    https://developers.openai.com/codex/config-reference
+    """
+    data = tomllib.loads(text)
+    tables = [("", _table(_table(data, "shell_environment_policy"), "set"))]
+    for section in ("mcp_servers", "model_providers"):
+        for name, entry in _table(data, section).items():
+            tables += [(name, _table(entry, part)) for part in ("env", "http_headers")]
+    for parent, table in tables:
+        for name, value in table.items():
+            if isinstance(value, str):
+                yield _joined([parent], name), value, _line(text, value), False
+
+
+# "Yes, and don't ask again" saves the whole command, with the key that was in it.
+# https://code.claude.com/docs/en/permissions
+RULE = re.compile(r"(?:Bash|PowerShell)\((.*?)(?::\*)?\)?", re.DOTALL)
+SET = re.compile(  # NAME=value, NAME="value" and, in PowerShell, $env:NAME = "value"
+    r"(?:\$env:([A-Za-z_]\w*)\s*=\s*|(?<![\w$.?&/:%-])([A-Za-z_]\w*)=)"
+    r"(?:(\\?[\"'])([^\"'\n]*?)\3|([^\s\"'`;&|<>()\\]+))"
+)
+HEADER = re.compile(
+    r"(?:-H|--header)[\s=]*(\\?[\"'])\s*(?:[Xx]-)?([A-Za-z][\w-]*)\s*:\s*([^\"'\n]+?)\s*\1"
+)
+SCHEME = re.compile(r"(?:Bearer|Token|Bot|Key|ApiKey)\s+", re.IGNORECASE)
+ADDRESS = re.compile(r"\b[a-z][a-z0-9+]{1,20}://[^\s\"'`<>\\]+")
+THIS_COMPUTER = re.compile(r"\blocalhost\b|\b127\.0\.0\.1\b|\b0\.0\.0\.0\b|\[::1\]|\.internal\b")
+ORDINARY = re.compile(
+    r"(?i)test|example|dummy|fake|sample|local|secret|passw|change|demo|mock|your|admin|root"
+    r"|postgres|1234|abcd"
+)
+# Headers and variables that are called key or token and open nothing.
+PASSING = frozenset(
+    [
+        "IDEMPOTENCY",
+        "WEBSOCKET",
+        "SOCKET",
+        "CSRF",
+        "XSRF",
+        "CACHE",
+        "SORT",
+        "PAGE",
+        "NEXT",
+        "CONTINUATION",
+    ]
+)
+
+
+def _allowed(data) -> Iterator[tuple[str, str]]:
+    """Keys in the commands that an assistant may run without asking."""
+    rules = _table(data, "permissions")
+    for kind in ("allow", "ask", "deny"):
+        for rule in rules[kind] if isinstance(rules.get(kind), list) else ():
+            if isinstance(rule, str) and (command := RULE.fullmatch(rule)):
+                yield from _command(command[1])
+
+
+def _command(text: str) -> Iterator[tuple[str, str]]:
+    """Only what is a key beyond doubt: most commands set harmless things, or test something."""
+    here, seen = bool(THIS_COMPUTER.search(text)), set()
+    urls = ADDRESS.findall(text)
+    pairs = [(m[1] or m[2], m[4] or m[5] or "") for m in SET.finditer(text)]
+    known = list({s.names[0] for url in urls if (s := service_for_url(url)) and s.names})
+    for m in HEADER.finditer(text):
+        name = _name(m[2])
+        if len(known) == 1 and {"KEY", "TOKEN", "AUTHORIZATION"} & set(words(name)):
+            # https://api.mistral.ai says whose key is behind "Authorization: Bearer".
+            name = "_".join((*known[0], "API_KEY"))
+        pairs.append((name, SCHEME.sub("", m[3], count=1)))
+    databases = [url for url in urls if re.split(r"[+:]", url)[0] in DATABASES]
+    pairs += [("DATABASE_URL", url) for url in databases]
+    for name, value in pairs:
+        if value not in seen and (AWS_ID.fullmatch(value) or _is_key(name, value, here)):
+            seen.add(value)
+            yield name, value
+    for name, value, _, _ in code(text.encode("utf-8", "replace")):
+        if not any(value in other for other in seen):
+            seen.add(value)
+            yield "in code" if f"{name}:{value}@" in text else name, value  # https://me:key@host
+
+
+def _is_key(name: str, value: str, here: bool) -> bool:
+    if re.search(r"[\s$`*<>]", value) or not (match := recognize(name, value)):
+        return False
+    if match.certain:
+        return not (here and match.service == "database")
+    # A token that describes itself is mostly somebody's sign-in, which ends soon.
+    if here or value.startswith("eyJ") or ORDINARY.search(value) or set(words(name)) & PASSING:
+        return False
+    if match.kind == "password":
+        return len(value) >= 8
+    if re.search(r"\.[a-z]\w{1,4}$", value):  # the name of a file
+        return False
+    longest = max(re.split(r"[^A-Za-z0-9]+", value), key=len)
+    mixed = re.search(r"[0-9]", longest) and re.search(r"[A-Za-z]", longest)
+    plain = re.fullmatch(r"[A-Za-z]+\d*|\d+[A-Za-z]*", longest)
+    return bool(mixed) and not plain and len(longest) >= 12 and entropy(value) >= 3

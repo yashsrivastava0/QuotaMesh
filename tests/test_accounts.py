@@ -19,7 +19,7 @@ from quotamesh.check import Result
 from quotamesh.envfile import assignments
 from quotamesh.gitinfo import remote, tracked
 from quotamesh.library import Library, LibraryError
-from quotamesh.scan import read_pasted
+from quotamesh.scan import read_file, read_pasted
 from quotamesh.store import Store
 
 STRIPE = fake("sk" + "_live_", 30)
@@ -491,6 +491,34 @@ def test_tool_files_are_read_only_after_permission(library, home):
     assert all(p["gone"] for k in library.all_keys() for p in k["places"])
 
 
+def test_the_settings_of_claude_code_and_codex_are_read(library, home):
+    login = fake("sk-ant-" + "oat01-", 90)
+    settings = {
+        "env": {"ANTHROPIC_API_KEY": CLAUDE, "CLAUDE_CODE_OAUTH_TOKEN": login},
+        "apiKeyHelper": "print-the-key-2024.sh",
+        "permissions": {"allow": [f"Bash(STRIPE_API_KEY={STRIPE} stripe events list:*)"]},
+    }
+    write(home / ".claude/settings.json", json.dumps(settings))
+    write(
+        home / ".codex/config.toml",
+        'model = "gpt-5"\n[mcp_servers.github]\nbearer_token_env_var = "GITHUB_PRIVATE_TOKEN"\n'
+        f'env = {{ GITHUB_TOKEN = "{GITHUB}" }}\nenv_http_headers = {{ X-Api-Key = "MY_API_KEY_1" }}\n'
+        f'[mcp_servers.linear.http_headers]\nAuthorization = "Bearer {fake("lin" + "_api_", 40)}"\n'
+        '[model_providers.acme]\nenv_key = "ACME_PRIVATE_API_KEY"\n',
+    )
+    library.store.set_setting("tool_files", "1")
+    assert library.scan_tools()["keys"] == 4
+    keys = by_service(library)
+    assert set(keys) == {"anthropic", "stripe", "github", "linear"}
+    assert keys["stripe"]["places"][0]["file"] == ".claude/settings.json"
+    assert keys["github"]["places"][0]["file"] == ".codex/config.toml"
+    # The same file in a project, where only its folder tells what it is.
+    shop = home / "code/shop"
+    write(shop / ".codex/config.toml", (home / ".codex/config.toml").read_text())
+    found = read_file(shop / ".codex/config.toml").found
+    assert [f.name for f in found] == ["GITHUB_TOKEN", "linear_Authorization"]
+
+
 def test_tool_files_keep_their_name_where_case_does_not_matter(library, home, monkeypatch):
     monkeypatch.setattr(os.path, "normcase", lambda path: str(path).lower())  # as on Windows
     file = home / "Rahul/.zshrc"
@@ -525,4 +553,5 @@ def test_every_tool_file_has_a_reader():
                 "pgpass",
                 "git",
                 "docker",
+                "codex",
             }
