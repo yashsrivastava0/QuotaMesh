@@ -379,7 +379,7 @@
     const order = kinds.map(kind => kind.name), folded = kinds.find(kind => kind.id === 'id').name;
     const sorted = [...groups].sort(([a], [b]) => (group === 'kind' ? order.indexOf(a) - order.indexOf(b) : a.localeCompare(b)));
     QM.fill(list, sorted.map(([name, rows]) => {
-      rows.sort((a, b) => (soonest && QM.byEnd(a, b)) || ORDER.indexOf(a.state) - ORDER.indexOf(b.state) || a.service_name.localeCompare(b.service_name) || a.label.localeCompare(b.label));
+      rows.sort((a, b) => (soonest && QM.byEnd(a, b)) || ORDER.indexOf(a.state) - ORDER.indexOf(b.state) || a.service_name.localeCompare(b.service_name) || a.label.localeCompare(b.label, 'en', {numeric: true}));
       const heading = [name === LAST ? none : name, h('span', {class: 'muted'}, String(rows.length))];
       const content = h('ul', {class: 'rows'}, rows.map(row));
       return name === folded && !filter.text && !filter.kind && !filter.tag
