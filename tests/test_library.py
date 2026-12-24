@@ -61,8 +61,8 @@ def test_walk_finds_only_real_secret_files(projects):
         "notes/server/.env",
         "notes/client/.env",
     }
-    assert file_kind(".env.production") == "env" and file_kind("secrets.toml") is None
-    assert file_kind("secrets.toml", ".streamlit") == "toml" and file_kind("package.json") is None
+    assert file_kind(".env.production") == "env" and file_kind("package.json") is None
+    assert file_kind("secrets.toml", ".streamlit") == file_kind("secrets.toml") == "toml"
 
 
 def test_links_out_of_the_folder_are_not_followed(projects, tmp_path):

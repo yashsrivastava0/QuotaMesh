@@ -1,7 +1,8 @@
 """Find secret files inside folders the user added, and read what they contain.
 
 This module only reads. It never follows links out of a folder, never opens anything that is
-not a known secret file, and returns values wrapped in ``Secret`` so they cannot be printed.
+not a settings file, a key file or code, and returns values wrapped in ``Secret`` so they cannot
+be printed.
 """
 
 from __future__ import annotations
@@ -17,15 +18,21 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from quotamesh import formats
 from quotamesh.envfile import MAX_BYTES, MAX_VALUE, EnvFileError, Secret, assignments
 from quotamesh.recognize import (
+    EMAIL,
     TOKEN_PREFIX,
     Match,
     addresses,
+    email_for,
+    identify,
     in_browser,
     label_for,
     looks_fake,
+    not_an_api_key,
     recognize,
+    tags_for,
     username_for,
 )
 
@@ -164,7 +171,62 @@ JSON_NAMES = (
     "*adminsdk*.json",
     "*-key.json",
     "key.json",
+    # The name Google gives a downloaded key: <project>-<twelve hex digits>.json
+    "*-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f].json",
 )
+# Settings files of common frameworks and tools. Each is read as text, one pair at a time.
+SETTINGS = {
+    "lines": (
+        "docker-compose*.y*ml",
+        "compose*.y*ml",
+        "application*.y*ml",
+        "bootstrap*.y*ml",
+        "*secret*.y*ml",
+        "credentials.y*ml",
+        "config.y*ml",
+        "config.*.y*ml",
+        "settings.y*ml",
+        "values*.y*ml",
+        "database.yml",
+        "serverless.y*ml",
+        "render.yaml",
+        "app.yaml",
+        "*.properties",
+        "*.tfvars",
+        "*.ini",
+        "*.xcconfig",
+        ".npmrc",
+        ".pypirc",
+        ".yarnrc.yml",
+        ".sentryclirc",
+        "credentials.toml",
+        "config.toml",
+    ),
+    "tree": (
+        "appsettings*.json",
+        "local.settings.json",
+        "*secret*.json",
+        "config.json",
+        "config.*.json",
+        "settings*.json",
+        "mcp.json",
+        ".mcp.json",
+        "mcp_config.json",
+        "nodemon.json",
+        "launch.json",
+        "launchsettings.json",
+        "google-services.json",
+        "auth.json",
+        "*.tfvars.json",
+    ),
+    "plist": ("googleservice-info.plist", "secrets.plist", "config.plist", "keys.plist"),
+    "pem": ("*.pem", "*.p8", "*.key"),
+}
+CODE = re.compile(
+    r".+\.(?:py|ipynb|[mc]?[jt]s|[jt]sx|vue|svelte|astro|html|php|rb|go|rs|java|kts?|scala|swift|m"
+    r"|cs|vb|dart|lua|r|jl|exs?|sh|bash|zsh|ps1|bat|cmd|sql|gradle|tf|http|rest)"
+)
+MAX_CODE = 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -179,11 +241,17 @@ class Found:
     label: str
     username: str | None = None
     browser: bool = False
+    email: str | None = None  # the account it belongs to, when the file says so
+    note: str | None = None  # the comment beside it
+    login: Secret | None = None  # the account's password, when the comment holds it
+    tags: tuple[str, ...] = ()
+    testable: bool = True
 
 
 @dataclass(frozen=True)
 class FileScan:
     found: list[Found] = field(default_factory=list)
+    ids: list[Found] = field(default_factory=list)  # project IDs, public keys: not secret
     tokens: list[tuple[str, str]] = field(default_factory=list)  # (variable, QuotaMesh token)
     problem: str | None = None
 
@@ -199,10 +267,12 @@ def is_link(entry: os.DirEntry) -> bool:
 
 
 def file_kind(name: str, parent: str = "") -> str | None:
-    """``env``, ``toml`` or ``json`` for a secret file, otherwise None."""
-    lower = name.lower()
+    """How to read a file that may hold secrets: ``env``, ``json`` and so on, otherwise None."""
+    lower, folder = name.lower(), parent.lower()
+    if (folder, lower) in formats.LINKS or ("", lower) in formats.LINKS:
+        return "link"
     pieces = set(re.split(r"[._-]", lower))
-    if pieces & TEMPLATE_WORDS or lower.endswith(".vault"):
+    if pieces & TEMPLATE_WORDS or lower.endswith((".vault", ".pub")):
         return None
     if lower in {".env", ".envrc", ".dev.vars"} or lower.startswith(
         (".env.", ".env-", ".dev.vars.")
@@ -210,11 +280,28 @@ def file_kind(name: str, parent: str = "") -> str | None:
         return "env"
     if lower.endswith(".env"):
         return "env"
-    if lower == "secrets.toml" and parent.lower() == ".streamlit":
+    if lower == "secrets.toml":
         return "toml"
     if any(fnmatch.fnmatch(lower, pattern) for pattern in JSON_NAMES):
         return "json"
+    if not lower.endswith(SETTINGS_ENDINGS):
+        return None
+    for kind, patterns in SETTINGS.items():
+        if any(fnmatch.fnmatch(lower, pattern) for pattern in patterns):
+            return kind
     return None
+
+
+SETTINGS_ENDINGS = tuple(
+    {"." + pattern.rsplit(".", 1)[-1] for group in SETTINGS.values() for pattern in group}
+    - {".y*ml"}
+    | {".yml", ".yaml"}
+)
+
+
+def is_code(name: str) -> bool:
+    lower = name.lower()
+    return bool(CODE.fullmatch(lower)) and not lower.endswith((".min.js", ".d.ts"))
 
 
 def likely_folders(home: Path) -> list[Path]:
@@ -243,8 +330,11 @@ def likely_folders(home: Path) -> list[Path]:
     return sorted(found)
 
 
-def walk(root: Path) -> Iterator[Path]:
-    """Yield secret files under ``root``. Unreadable directories are skipped."""
+def walk(root: Path, *, code_since: float | None = None) -> Iterator[Path]:
+    """Yield secret files under ``root``. Unreadable directories are skipped.
+
+    With ``code_since``, code files that changed after that moment (seconds) are included too.
+    """
     pending, seen, home = [(str(root), 0)], 0, str(Path.home())
     while pending and seen < MAX_DIRECTORIES:
         directory, depth = pending.pop()
@@ -268,6 +358,11 @@ def walk(root: Path) -> Iterator[Path]:
                         children.append((entry.path, depth + 1))
                 elif file_kind(entry.name, os.path.basename(directory)):
                     yield Path(entry.path)
+                elif code_since is not None and is_code(entry.name):
+                    info = entry.stat(follow_symlinks=False)
+                    # Windows keeps the old change time on a copy, but not the creation time.
+                    if max(info.st_mtime, info.st_ctime) > code_since and info.st_size <= MAX_CODE:
+                        yield Path(entry.path)
             except OSError:
                 continue
         pending.extend(sorted(children, reverse=True))
@@ -353,30 +448,70 @@ def _service_account(content: str) -> FileScan:
     return FileScan([Found("service account", Secret(content), match, 1, False, label, account)])
 
 
-def read_file(path: Path) -> FileScan:
+READERS = {
+    "lines": formats.lines,
+    "tree": formats.tree,
+    "plist": formats.plist,
+    "shell": formats.shell,
+    "git": formats.git_credentials,
+    "netrc": formats.netrc,
+    "docker": formats.docker,
+    "pgpass": formats.pgpass,
+}
+
+
+def read_file(path: Path, kind: str | None = None) -> FileScan:
     """Recognise every secret in one file. Problems never include file content."""
-    kind = file_kind(path.name, path.parent.name)
+    kind = kind or file_kind(path.name, path.parent.name) or ("code" if is_code(path.name) else "")
     try:
-        if path.stat().st_size > MAX_BYTES:
+        if path.stat().st_size > (MAX_CODE if kind == "code" else MAX_BYTES):
             return FileScan(problem="Larger than 64 KiB, so it was skipped")
         content = path.read_bytes()
     except OSError:
         return FileScan(problem="Could not be read")
+    if kind == "code":
+        return _recognise_rows(list(formats.code(content)), certain=True)
     try:
-        if kind == "json":
-            return _service_account(content.decode("utf-8-sig"))
-        if kind == "toml":
-            pairs = list(_flatten(tomllib.loads(content.decode("utf-8-sig"))))
-            rows = [(name, value, _line_of(content, value), False) for name, value in pairs]
-        else:
+        if kind in {"env", ""}:
             rows = [
                 (item.name, item.value.reveal(), item.line, item.commented)
                 for item in assignments(content)
                 if item.value is not None
             ]
+            return _recognise_rows(rows, content.decode("utf-8-sig").splitlines())
+        text = content.decode("utf-8-sig")
+        if kind == "json":
+            account = _service_account(text)
+            return account if account.found else _recognise_rows(list(formats.tree(text)))
+        if kind == "toml":
+            pairs = list(_flatten(tomllib.loads(text)))
+            rows = [(name, value, _line_of(content, value), False) for name, value in pairs]
+        elif kind == "pem":
+            return _private_key(path.name, text.strip())
+        elif kind == "plain":  # a file that is nothing but one token
+            rows = [(path.parent.name.lstrip(".") + "_token", text.strip(), 1, False)]
+        elif kind == "link":
+            fields = formats.LINKS.get((path.parent.name.lower(), path.name.lower()))
+            fields = fields or formats.LINKS["", path.name.lower()]
+            rows = [*formats.link(text, fields), *_other_rows(path.name, text)]
+        else:
+            rows = list(READERS[kind](text))
     except (EnvFileError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
         return FileScan(problem=str(exc) if isinstance(exc, EnvFileError) else "Not readable text")
-    return _recognise_rows(rows)
+    return _recognise_rows(rows, text.splitlines())
+
+
+def _other_rows(name: str, text: str) -> list[formats.Row]:
+    """``wrangler.toml`` may hold plain variables besides the account it is linked to."""
+    return list(formats.lines(text)) if name.endswith(".toml") else []
+
+
+def _private_key(name: str, text: str) -> FileScan:
+    if not re.match(r"-----BEGIN [A-Z ]*PRIVATE KEY-----", text) or len(text) > MAX_VALUE:
+        return FileScan()
+    apple = name.lower().startswith(("authkey_", "subscriptionkey_", "apiclient_"))
+    match = Match("apple" if apple else "private_key", "developer" if apple else "other", True)
+    return FileScan([Found(name, Secret(text), match, 1, False, name[:100], testable=False)])
 
 
 def _line_of(content: bytes, value: str) -> int:
@@ -384,9 +519,50 @@ def _line_of(content: bytes, value: str) -> int:
     return content.count(b"\n", 0, max(position, 0)) + 1
 
 
-def _recognise_rows(rows: list[tuple[str, str, int, bool]]) -> FileScan:
+PASSWORD_IN_COMMENT = re.compile(
+    r"\b(?:password|passwd|pass|pwd|pw)\b\s*(?:is\b|[:=-])?\s*(\S{4,200})", re.IGNORECASE
+)
+
+
+def _beside(lines: list[str], line: int) -> tuple[str | None, str | None, str | None]:
+    """(email, password, note) from the comment on a line or right above it.
+
+    People write whose key it is exactly there: ``# from rahul@example.com, recharged in May``.
+    """
+    texts = []
+    if 0 < line <= len(lines):
+        trailing = re.search(r"\s(?:#|//)\s*(.+)$", lines[line - 1])
+        texts += [trailing[1]] if trailing else []
+        above = line - 2
+        while above >= 0 and line - above < 6:
+            text = lines[above].strip()
+            if not text.startswith(("#", "//")) or re.match(r"[#/\s]*(?:export\s+)?\w+\s*=", text):
+                break
+            texts.insert(0, text.lstrip("#/ "))
+            above -= 1
+    comment = " ".join(texts).strip(" -=#*")
+    email = EMAIL.search(comment)
+    password = PASSWORD_IN_COMMENT.search(comment)
+    # A note is stored as readable text, so a comment that may hold a password never becomes one.
+    plain = (
+        len(re.findall(r"[^\W\d_]{2,}", comment)) >= 2
+        and not email
+        and not password
+        and not re.search(r"\bpass|\bpwd|\bpw\b", comment, re.IGNORECASE)
+    )
+    return (
+        email.group() if email else None,
+        password[1].rstrip(",;.") if password and email else None,
+        comment[:200] if plain else None,
+    )
+
+
+def _recognise_rows(
+    rows: list[formats.Row], lines: list[str] | None = None, *, certain: bool = False
+) -> FileScan:
+    """``certain`` accepts only values that prove their own service, for text such as code."""
     active = {name: value for name, value, _, commented in rows if not commented}
-    nearby = addresses(active.items())
+    nearby = {} if certain else addresses(active.items())
     scan, seen = FileScan(), set()
     for name, value, line, commented in rows:
         value = value.strip()
@@ -394,15 +570,26 @@ def _recognise_rows(rows: list[tuple[str, str, int, bool]]) -> FileScan:
             if not commented:
                 scan.tokens.append((name, value))
             continue
-        match = recognize(name, value, nearby)
-        if match is None or (commented and not match.certain):
-            continue  # a comment counts only when the value itself is unmistakable
-        # The last assignment wins in every loader, so earlier repeats are spare keys.
-        spare = commented or active.get(name, "").strip() != value
         if (name, value) in seen:
             continue
+        match = recognize(name, value, nearby)
+        if match is None:
+            named = None if commented or certain else identify(name, value)
+            if named:
+                seen.add((name, value))
+                tags = tuple(tags_for(name, value, named))
+                label = label_for(name, named)
+                scan.ids.append(Found(name, Secret(value), named, line, False, label, tags=tags))
+            continue
+        if (commented or certain) and not match.certain:
+            continue  # a comment counts only when the value itself is unmistakable
+        # The last assignment wins in every loader, so earlier repeats are spare keys.
+        spare = commented or (not certain and active.get(name, "").strip() != value)
         seen.add((name, value))
+        email, password, note = _beside(lines or [], line)
         username = username_for(name, match, active)
+        if username and EMAIL.fullmatch(username) and not email:
+            email = username
         scan.found.append(
             Found(
                 name,
@@ -410,9 +597,14 @@ def _recognise_rows(rows: list[tuple[str, str, int, bool]]) -> FileScan:
                 match,
                 line,
                 spare,
-                label_for(name, match),
+                label_for("" if name == "in code" else name, match),
                 username,
                 in_browser(name),
+                email or email_for(name, match, active),
+                note,
+                Secret(password) if password else None,
+                tuple(tags_for(name, value, match)),
+                not not_an_api_key(name, match),
             )
         )
     return scan
@@ -421,14 +613,20 @@ def _recognise_rows(rows: list[tuple[str, str, int, bool]]) -> FileScan:
 def read_pasted(text: str) -> FileScan:
     """Recognise a pasted key, ``NAME=value`` line, or whole file."""
     text = text.strip()
+    if re.match(r"\{\s*\"", text):
+        account = _service_account(text)
+        return account if account.found else _recognise_rows(list(formats.tree(text)))
     single = "\n" not in text or text.startswith("-----BEGIN")
     if single and not re.match(r"(?:export\s+)?[A-Za-z_]\w*\s*=", text):
         if looks_fake(text):
             return FileScan(problem="That looks like a placeholder, not a real key.")
+        if public := identify("KEY", text):
+            found = Found("ID", Secret(text), public, 1, False, label_for("KEY", public))
+            return FileScan(ids=[found])
         match = recognize("API_KEY", text) or Match("unknown", "other", False)
-        return FileScan([Found("API_KEY", Secret(text), match, 1, False, label_for("Key", match))])
-    if text.startswith("{"):
-        return _service_account(text)
+        tags = tuple(tags_for("API_KEY", text, match))
+        label = label_for("Key", match)
+        return FileScan([Found("API_KEY", Secret(text), match, 1, False, label, tags=tags)])
     try:
         rows = [
             (item.name, item.value.reveal(), item.line, item.commented)
@@ -437,8 +635,8 @@ def read_pasted(text: str) -> FileScan:
         ]
     except EnvFileError as exc:
         return FileScan(problem=str(exc))
-    scan = _recognise_rows(rows)
-    if not scan.found and len(rows) == 1 and not looks_fake(rows[0][1]):
+    scan = _recognise_rows(rows, text.splitlines())
+    if not scan.found and not scan.ids and len(rows) == 1 and not looks_fake(rows[0][1]):
         # A single explicit line is saved even when the name gives no hint.
         name, value, line, _ = rows[0]
         match = Match("unknown", "other", False)

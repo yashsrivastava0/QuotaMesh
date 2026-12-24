@@ -80,7 +80,7 @@ async def check(service, secret, handler, username=None, **options):
     ],
 )
 async def test_balances_are_read_in_the_service_own_unit(service, body, remaining, limit, unit):
-    secret = fake("", 32)
+    secret = fake("SG" + ".", 32) if service == "sendgrid" else fake("", 32)
 
     def handler(request):
         assert request.method == "GET" and request.url.host == httpx.URL(url).host
@@ -124,7 +124,8 @@ async def test_an_empty_balance_means_no_credit():
     ],
 )
 async def test_replies_become_plain_states(service, status, body, expected):
-    result = await check(service, "k" * 30, lambda r: reply(status, body))
+    secret = fake("gh" + "p_", 36) if service == "github" else "k" * 30
+    result = await check(service, secret, lambda r: reply(status, body))
     assert result.state == expected
 
 

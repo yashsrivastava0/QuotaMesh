@@ -13,8 +13,8 @@ from typing import Any
 
 CATEGORIES = {
     "ai": "AI",
-    "search": "Search",
-    "cloud": "Cloud",
+    "search": "Search and data",
+    "cloud": "Cloud and hosting",
     "database": "Databases",
     "payments": "Payments",
     "messaging": "Messaging",
@@ -22,9 +22,10 @@ CATEGORIES = {
     "password": "Passwords",
     "app": "App secrets",
     "other": "Other",
+    "id": "IDs and public keys",
 }
 CHECK_KINDS = {"read", "generate", "aws"}
-UNITS = {"usd", "credits", "searches", "characters", "emails"}
+UNITS = {"usd", "credits", "searches", "characters", "emails", "requests", "minutes"}
 
 
 @dataclass(frozen=True)
@@ -36,20 +37,41 @@ class Check:
     auth: str
     docs: str
     verified: str
+    regions: tuple[str, ...] = ()  # further addresses; a key belongs to one of them
+    method: str = "GET"
+    body: str = ""
     headers: Mapping[str, str] = field(default_factory=dict)
+    only: re.Pattern[str] | None = None  # the check fits only values of this shape
     generate_url: str = ""
     models: tuple[str, ...] = ()
+    # What a reply says. Paths look like ``data.0.name``.
     remaining: str = ""
     used: str = ""
     limit: str = ""
     resets: str = ""
     unit: str = ""
     unit_field: str = ""
+    divide: float = 1
+    email: str = ""
+    account: tuple[str, ...] = ()
+    expires: str = ""
+    expires_header: str = ""
+    expires_url: str = ""  # a second free request, when the first reply has no end date
+    # How it refuses. HTTP 401 always means refused; these are for services that differ.
+    ok: str = ""  # a 200 reply counts only when this path is truthy
+    refused: tuple[str, ...] = ()
+    refused_status: tuple[int, ...] = ()
     accepted: tuple[str, ...] = ()
+    accepted_status: tuple[int, ...] = ()
+    blocked: tuple[str, ...] = ()  # paths that are true when the key was switched off
+    self_hosted: bool = False  # refused may mean "another server's key", so it proves nothing
 
     @property
     def reports_balance(self) -> bool:
         return bool(self.remaining or (self.used and self.limit))
+
+    def fits(self, value: str) -> bool:
+        return self.only is None or bool(self.only.fullmatch(value))
 
 
 @dataclass(frozen=True)
@@ -67,6 +89,7 @@ class Service:
     name: str
     category: str
     values: tuple[re.Pattern[str], ...] = ()
+    public: tuple[re.Pattern[str], ...] = ()
     needs_name: bool = False
     names: tuple[tuple[str, ...], ...] = ()
     hosts: tuple[str, ...] = ()
@@ -77,24 +100,55 @@ class Service:
     proxy: Proxy | None = None
 
 
+def fixed_start(pattern: str) -> str:
+    """The fixed text a pattern starts with, such as ``sk-ant-api`` for Claude."""
+    text = re.match(r"(?:[\w:/ -]|\\[.\-/|])*", pattern).group()
+    if pattern[len(text) :][:1] in {"{", "?", "*"}:  # belongs to the last character
+        text = text[:-1]
+    return text.replace("\\", "")
+
+
+TUPLES = (
+    "models",
+    "accepted",
+    "refused",
+    "refused_status",
+    "accepted_status",
+    "account",
+    "regions",
+    "blocked",
+)
+
+
+def _check(key: str, row: dict[str, Any]) -> Check:
+    for name in TUPLES:
+        value = row.get(name, ())
+        row[name] = (value,) if isinstance(value, str) else tuple(value)
+    if "only" in row:
+        row["only"] = re.compile(row["only"])
+    check = Check(**row)
+    known_unit = check.unit in UNITS or re.fullmatch(r"[A-Z]{3}", check.unit)
+    if check.kind not in CHECK_KINDS or (check.reports_balance and not known_unit):
+        raise ValueError(f"Invalid check for {key}")
+    for url in filter(None, (check.url, *check.regions, check.expires_url)):
+        # Only a part that the key's own format limits may change the address.
+        fields = set(re.findall(r"\{(\w+)\}", url)) - {"username"}
+        if not url.startswith("https://") or fields - set(check.only.groupindex if fields else ()):
+            raise ValueError(f"Checks must use a fixed HTTPS address: {key}")
+    return check
+
+
 def _service(key: str, row: dict[str, Any]) -> Service:
     check, proxy = row.pop("check", None), row.pop("proxy", None)
-    if check:
-        for name in ("models", "accepted"):
-            check[name] = tuple(check.get(name, ()))
-        check = Check(**check)
-        if check.kind not in CHECK_KINDS or (check.reports_balance and check.unit not in UNITS):
-            raise ValueError(f"Invalid check for {key}")
-        if not check.url.startswith("https://"):
-            raise ValueError(f"Checks must use HTTPS: {key}")
     if row["category"] not in CATEGORIES:
         raise ValueError(f"Unknown category for {key}")
     return Service(
         id=key,
         values=tuple(re.compile(pattern) for pattern in row.pop("value", ())),
+        public=tuple(re.compile(pattern) for pattern in row.pop("public", ())),
         names=tuple(tuple(name.split("_")) for name in row.pop("names", ())),
         hosts=tuple(row.pop("hosts", ())),
-        check=check,
+        check=_check(key, check) if check else None,
         proxy=Proxy(**proxy) if proxy else None,
         **row,
     )
@@ -103,7 +157,10 @@ def _service(key: str, row: dict[str, Any]) -> Service:
 @functools.cache
 def services() -> Mapping[str, Service]:
     path = Path(__file__).parent / "registry" / "services.toml"
-    rows = tomllib.loads(path.read_text(encoding="utf-8"))["services"]
+    data = tomllib.loads(path.read_text(encoding="utf-8"))
+    if twice := data["services"].keys() & data["recognised"].keys():
+        raise ValueError(f"Listed twice: {', '.join(sorted(twice))}")
+    rows = data["services"] | data["recognised"]
     return MappingProxyType({key: _service(key, row) for key, row in rows.items()})
 
 

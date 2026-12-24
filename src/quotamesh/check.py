@@ -7,6 +7,7 @@ nothing else. Replies are read in memory for the status and balance, then droppe
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import hmac
 import json
@@ -48,6 +49,8 @@ class Result:
     state: str
     reason: str | None = None
     balance: dict[str, Any] | None = None
+    account: Mapping[str, str] | None = None  # name, email and ID the service reports
+    expires: str | None = None
 
     def next_check(self, now: datetime) -> str:
         if self.state == "working":
@@ -98,10 +101,14 @@ def _number(value: Any) -> float | None:
 
 def balance(check: Check, data: Any, now: datetime) -> dict[str, Any] | None:
     """Read what the service reports, in its own unit."""
-    limit = _number(dig(data, check.limit)) if check.limit else None
-    remaining = _number(dig(data, check.remaining)) if check.remaining else None
+
+    def amount(path: str) -> float | None:
+        number = _number(dig(data, path)) if path else None
+        return None if number is None else number / check.divide
+
+    limit, remaining = amount(check.limit), amount(check.remaining)
     if check.used and limit is not None:
-        used = _number(dig(data, check.used))
+        used = amount(check.used)
         remaining = None if used is None else limit - used
     if remaining is None:
         return None
@@ -117,13 +124,58 @@ def balance(check: Check, data: Any, now: datetime) -> dict[str, Any] | None:
     return report
 
 
-def authenticate(auth: str, secret: str, url: str) -> tuple[dict[str, str], str]:
+def _text(value: Any) -> str:
+    if isinstance(value, bool) or not isinstance(value, (str, int)):
+        return ""
+    return "".join(c for c in str(value).strip() if c.isprintable())[:200]
+
+
+def account(check: Check, data: Any) -> dict[str, str] | None:
+    """Whose key it is, as far as the service tells: an email address and account names."""
+    found = {}
+    if (email := _text(dig(data, check.email) if check.email else None)) and "@" in email:
+        found["email"] = email
+    names = [_text(dig(data, path)) for path in check.account]
+    if name := " · ".join(dict.fromkeys(n for n in names if n and n != email)):
+        found["name"] = name[:200]
+    return found or None
+
+
+def moment(value: Any) -> str | None:
+    """An end date in any form the services use: ISO text, seconds, milliseconds or GitHub's."""
+    if (number := _number(value)) is not None:
+        number = number / 1000 if number > 100_000_000_000 else number
+        if not 1_000_000_000 < number < 4_102_444_800:  # 2001 to 2100
+            return None
+        return datetime.fromtimestamp(number, UTC).isoformat()
+    if not isinstance(value, str):
+        return None
+    text = re.sub(r" UTC$", "+00:00", value.strip())
+    text = re.sub(r" ([+-]\d\d):?(\d\d)$", r"\1:\2", text)
+    try:
+        found = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if not 2001 < found.year < 2100:
+        return None  # 9999-12-31 and 0001-01-01 both mean "never"
+    return (found if found.tzinfo else found.replace(tzinfo=UTC)).astimezone(UTC).isoformat()
+
+
+def authenticate(
+    auth: str, secret: str, url: str, username: str | None = None
+) -> tuple[dict[str, str], str]:
     """Headers and address for a service's own way of passing a key."""
+    if auth == "none":  # the key is part of the address
+        return {}, url
     if auth == "bearer":
         return {"Authorization": "Bearer " + secret}, url
     if auth.startswith("query:"):
         return {}, url + ("&" if "?" in url else "?") + urlencode({auth[6:]: secret})
-    return {auth: secret}, url
+    if auth.startswith("basic"):
+        pair = f"{auth[6:] or username}:{secret}"
+        return {"Authorization": "Basic " + base64.b64encode(pair.encode()).decode()}, url
+    header, _, prefix = auth.partition(":")
+    return {header: f"{prefix} {secret}" if prefix else secret}, url
 
 
 def sign_aws(
@@ -200,7 +252,15 @@ async def _check_aws(client, check: Check, key_id: str | None, secret: str, now)
     headers = sign_aws("POST", check.url, body, key_id, secret, now, headers=content)
     status, _, reply = await _send(client, "POST", check.url, headers, body)
     if status == 200:
-        return Result("working")
+        try:
+            who = json.loads(reply)["GetCallerIdentityResponse"]["GetCallerIdentityResult"]
+        except (ValueError, KeyError, TypeError):
+            who = {}
+        found = re.search(rb"<Account>(\d{12})</Account>", reply)
+        number = _text(dig(who, "Account")) or (found[1].decode() if found else "")
+        user = re.search(rb"(?:user|assumed-role)/([\w+=,.@/-]{1,100})", reply)
+        name = " · ".join(filter(None, (number, user and user[1].decode())))
+        return Result("working", account={"name": name} if name else None)
     if any(code in reply for code in (b"InvalidClientTokenId", b"SignatureDoesNotMatch")):
         return Result("rejected", "auth")
     return Result("unknown")
@@ -234,6 +294,41 @@ async def _generate(client, service: Service, headers, models: list[str], now) -
     return Result("working")  # The key was accepted; its credit stays unproven.
 
 
+def verdict(service: Service, status: int, headers, body: bytes, now: datetime) -> Result:
+    """What the first reply says about the key itself, in the service's own words."""
+    check, text = service.check, body[:4096].decode("utf-8", "replace")
+    if status >= 400:
+        if any(words in text for words in check.accepted):
+            return Result("working")
+        # A key that may do only some things is refused here, but it was recognised.
+        if status in check.accepted_status and not any(words in text for words in check.refused):
+            json.loads(body)  # a proxy or firewall answers with a page instead
+            return Result("working")
+    if status in check.refused_status or any(words in text for words in check.refused):
+        return Result("rejected", "auth")
+    result = judge(service.id, status, headers, body, now)
+    if result.state != "working":
+        return result
+    data = json.loads(body)
+    if check.ok:
+        # These services answer 200 even to a wrong key.
+        return result if dig(data, check.ok) else Result("unknown", "unexpected_reply")
+    if isinstance(data, dict) and extract_error(body)["error"]:
+        return Result("unknown")
+    if any(dig(data, path) is True for path in check.blocked):
+        return Result("blocked", "switched_off")
+    return result
+
+
+async def _end_date(client, check: Check, headers, now: datetime) -> str | None:
+    """Ask for the end date when the first reply does not have it. Failing here means nothing."""
+    try:
+        status, _, body = await _send(client, "GET", check.expires_url, headers)
+        return moment(dig(json.loads(body), check.expires)) if status == 200 else None
+    except (TimeoutError, httpx.HTTPError, ValueError):
+        return None
+
+
 async def check_key(
     client: httpx.AsyncClient,
     service: Service,
@@ -246,30 +341,47 @@ async def check_key(
     """Check one key. ``generate`` allows the one-token request for services that need it."""
     now = now or datetime.now(UTC)
     check = service.check
-    if check is None or not secret.isprintable() or not secret.isascii():
+    if check is None or not secret.isprintable() or not secret.isascii() or not check.fits(secret):
         return Result("unknown", "unsupported")
     try:
         if check.kind == "aws":
             return await _check_aws(client, check, username, secret, now)
-        headers, url = authenticate(check.auth, secret, check.url)
-        headers = {**check.headers, **headers}
-        status, reply_headers, body = await _send(client, "GET", url, headers)
-        if check.accepted and status >= 400:
-            text = body[:4096].decode("utf-8", "replace")
-            if any(code in text for code in check.accepted):
-                return Result("working")
-        result = judge(service.id, status, reply_headers, body, now)
-        if result.state != "working":
+        paired = check.auth == "basic" or "{username}" in check.url
+        if paired and not re.fullmatch(r"[\w.@+-]{1,200}", username or ""):
+            return Result("unknown", "incomplete")
+        parts = check.only.fullmatch(secret).groupdict() if check.only else {}
+        result = None
+        for address in (check.url, *check.regions):
+            address = re.sub(r"\{(\w+)\}", lambda m: parts.get(m[1]) or username or "", address)
+            headers, url = authenticate(check.auth, secret, address, username)
+            headers = {**check.headers, **headers}
+            content = check.body.encode() or None
+            if content:
+                headers["Content-Type"] = "application/json"
+            status, reply_headers, body = await _send(client, check.method, url, headers, content)
+            said = verdict(service, status, reply_headers, body, now)
+            # A key belongs to one region and the others refuse it. It counts as rejected only
+            # when every region clearly says so.
+            result = said if result is None or said.state != "rejected" else result
+            if said.state not in {"rejected", "unknown"}:
+                break
+        if result.state == "rejected" and check.self_hosted:
+            return Result("unknown", "other_server")
+        if result.state != "working" or status >= 400:
             return result
         data = json.loads(body)
-        if isinstance(data, dict) and extract_error(body)["error"]:
-            return Result("unknown")
         if check.kind == "generate" and generate:
             return await _generate(client, service, headers, cheapest(check, data), now)
+        ends = moment(dig(data, check.expires)) if check.expires else None
+        if check.expires_header:
+            ends = moment(reply_headers.get(check.expires_header))
+        if not ends and check.expires_url:
+            ends = await _end_date(client, check, headers, now)
         report = balance(check, data, now) if check.reports_balance else None
+        facts = {"balance": report, "account": account(check, data), "expires": ends}
         if report and report["remaining"] <= 0:
-            return Result("no_credit", "balance", report)
-        return Result("working", None, report)
+            return Result("no_credit", "balance", **facts)
+        return Result("working", **facts)
     except (TimeoutError, httpx.HTTPError):
         return Result("unknown", "network")
     except ValueError:

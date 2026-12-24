@@ -158,11 +158,13 @@ def test_pasting_a_placeholder_explains_itself():
 
 
 def test_catalogue_checks_are_dated_https_and_documented():
-    assert len(services()) >= 35
+    assert len(services()) >= 350
+    assert sum(1 for item in services().values() if item.check) >= 100
     for item in services().values():
         assert item.check is None or (
             item.check.verified and item.check.docs.startswith("https://")
         )
         assert not item.manage_url or item.manage_url.startswith("https://")
     # Services without a documented check must not pretend to have one.
-    assert services()["serper"].check is None and services()["xai"].check is None
+    for unproven in ("serper", "nim", "brave", "wandb", "langsmith"):
+        assert services()[unproven].check is None
