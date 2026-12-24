@@ -101,3 +101,7 @@ def test_open_explains_a_server_that_is_not_running(tmp_path, monkeypatch):
     monkeypatch.setenv("QUOTAMESH_DATA_DIR", str(tmp_path))
     result = CliRunner().invoke(cli, ["open"])
     assert result.exit_code == 1 and "quotamesh start" in result.stdout
+
+
+def test_a_crash_never_prints_values():
+    assert cli.pretty_exceptions_show_locals is False
