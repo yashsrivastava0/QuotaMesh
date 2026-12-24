@@ -19,16 +19,23 @@ folders and scan at once.
 
 | Page | What is there |
 | --- | --- |
-| **Home** `/` | Counts by state (each opens Keys filtered), one question about this computer's tools, "Who pays for these projects?", "Needs attention" with the fitting actions (Connect, Use another key, Add credit, Details, Name it), "Worth making safer" (in code, in Git, sent to browsers, same password twice), and recent changes |
-| **Keys** `/keys` | Search, grouping by type, project, account, owner, tag or device, filters, Copy on each row, **Select** (tags, who pays, share, copy as `.env`, remove), **Check all** and **Add key**. IDs and public keys are folded away at the end |
-| **Projects** `/projects` | Each project's files and keys, its IDs, kept copies of `.env` files, who pays, the key in use now, requests and dollars in 30 days, **Connect**, **Undo Connect** and **Limit**. Below: projects of other devices, and deleted projects whose `.env` files are kept |
+| **Home** `/` | Counts by state (each opens Keys filtered), "Needs attention" with the most urgent first, **Add a project folder** while no folder is watched, one question about this computer's tools, "Who pays for these projects?" (**Undo** after setting all of them), "Worth making safer" (in code, in Git, sent to browsers, same password twice), and recent changes. Long lists show five rows and **Show all** |
+| **Keys** `/keys` | Search, grouping by type, project, account, owner, tag or device, filters with **Clear filters**, Copy on each row, **Select** (tags, who pays, share, copy as `.env`, remove; it counts ticked keys that a filter hides), **Check all** and **Add key**. "Expires soon" is sorted by date. IDs and public keys are folded away at the end |
+| **Projects** `/projects` | Each project's files and keys, its IDs, kept copies of `.env` files, who pays, the key in use now, requests and dollars in 30 days, the spending limit, **Connect**, **Undo Connect** and **Limit**. With more than five projects each one is folded to its name, path, owner, number of keys and state; a search or a deleted file opens it. Below: projects of other devices, and deleted projects whose `.env` files are kept |
 | **Settings** `/settings` | Folders (scan now, add, stop watching), where to look (code, tools), your devices, automatic checks, the paid one-token check, notifications (apps), the recovery file (the apps can also restore one), and Start with Windows (Windows) or Open at login (Mac app) |
+
+"Needs attention" is ordered by `QM.attention` in `core.js`: a missing folder; a broken key that no
+working key can replace; rejected or expired; no credit; blocked; ending soon (the soonest first);
+a problem with the shared folder; unknown services. Each row names the project first and offers one
+step (Use another key, Add credit, Get a new key, Name it) and **Details**. The number in the menu
+is the number of these rows.
 
 ## Dialogs
 
-- **Key** (a side panel): state and last check, Reveal and Copy, credit, every place it is used on
-  every device, the account with email and password, name, tags, owner, service, end date, note,
-  Share, Turn off and Remove.
+- **Key** (a side panel): state and last check, Reveal and Copy, known credit, every place it is
+  used on every device with the ways to repair it, the account with its email, a known end date,
+  tags, owner, Share, Turn off and Remove. **More** holds the name, service, end date, note, the
+  account's password and the credit to type in.
 - **Add**: paste a key, a line, a whole `.env` file, exported passwords or a share (or choose a
   file), or save a password. **Make one** fills in a random secret.
 - **Share**: the encrypted text and, separately, its code.
@@ -43,10 +50,16 @@ folders and scan at once.
 
 - **Live:** the page listens on `/events` and reloads its data when something changes. The note
   under the menu says "Only on this computer", or "QuotaMesh is not running".
-- **No lost typing:** an area is not redrawn while you type or choose in it, and keyboard focus
-  returns to the same control after a redraw.
+- **No lost typing:** an area is not redrawn while you type or choose in it, and a redraw keeps
+  text that is not saved yet. A click beside a dialog does not close it while it holds such text.
 - **Keyboard:** `/` jumps to search. Dialogs close with Escape. Buttons and fields have labels.
-- **Phone width** (860 px and less): the menu moves to the top and rows show name and status only.
+  Focus returns to the same control after a redraw or a closed dialog, or to the row that took its
+  place. In a list such as "Who pays" the arrow keys choose, and Enter or leaving it saves.
+- **Back** closes whatever is open above the page.
+- **Double clicks** count once: a button rests until its dialog is there.
+- **Dates:** `QM.lastDay` gives the last day a key works, for every place that shows or counts it.
+- **Phone width** (860 px and less): the menu moves to the top, rows show name and status only, and
+  the lists to filter with open with **Filter**.
 - **Dark mode** follows the system. Motion is off when the system asks for less motion.
 - Errors appear as a short message that says what happened and leave the data as it was.
 
@@ -62,7 +75,8 @@ folders and scan at once.
 `browser_smoke.py` walks through a new user's whole path in a real browser with made-up keys and
 stand-in services: find keys, say who pays, use another key, connect, undo, notice a recharge,
 search, reveal, set credit, save a password, tag and share several keys, put a deleted `.env` file
-back and join a second device. It then checks every page at desktop and phone width, and the demo
+back and join a second device. `small_mishaps` repeats what once went wrong: lost text, wrong
+dates, ticks hidden by a filter, double clicks, Back and lost focus. It then checks every page at desktop and phone width, and the demo
 in dark mode. It fails on any console error it did not expect. `--only first-run`, `desktop` or
 `demo` runs one part, so the three can run at the same time.
 

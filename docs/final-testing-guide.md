@@ -23,13 +23,13 @@ A browser opens on port 8788. The footer says "Demo with made-up keys".
 
 | Do | Expect |
 | --- | --- |
-| Look at **Home** | 20 keys in 4 projects; one Claude key without credit; "GitHub: expires in 5 days"; "Written in code: 1 key"; "research-agent switched to" a Gemini key |
+| Look at **Home** | 20 keys in 4 projects; one Claude key without credit; "client-site: GitHub key expires in 5 days"; "Written in code: 1 key"; "research-agent switched to" a Gemini key |
 | Under "Who pays for these projects?", choose an owner for `blog` | The card disappears |
 | Press **Use another key** on the Claude key, then **Change the files** | The lines are shown first; then "Changed 1 file" |
 | Open **Keys**, press `/`, type `stripe_secret` | One row; its value is masked |
 | Open that key, press **Reveal**, then **Hide** | The value shows, then hides |
 | Press **Add key**, then **Password or other secret**, and save one | It appears under Passwords |
-| Open the GitHub key | Its account, "example-studio · dev@example.com, says GitHub"; type another email and a password |
+| Open the GitHub key | Its account, "example-studio · dev@example.com, says GitHub"; type another email, and a password under **More** |
 | On **Keys**, change "By type" to "By account", then to "By device" | Groups per email address; then "This device" and "Office PC" |
 | Press **Select**, tick two keys, press **Tags…** and choose Client | Both rows show Client |
 | Press **Share…** | An encrypted text and a code. Remove the two keys, then paste the text under **Add key** and enter the code: they are back |

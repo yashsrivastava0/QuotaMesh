@@ -1,7 +1,10 @@
 """The dashboard page is private and strict; the demo is isolated and shows the real flow."""
 
+import json
 import os
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import httpx
@@ -12,6 +15,8 @@ from quotamesh.demo import create_demo
 from quotamesh.envfile import parse_env
 from quotamesh.routes.dashboard import PAGES
 from quotamesh.routes.library import snapshot
+
+STATIC = Path(__file__).parents[1] / "src" / "quotamesh" / "ui" / "static"
 
 
 def client_for(app):
@@ -65,8 +70,7 @@ async def test_the_browser_stays_signed_in_after_a_restart(tmp_path):
 
 
 def test_bundled_scripts_avoid_html_injection_inline_styles_and_storage():
-    static = Path(__file__).parents[1] / "src" / "quotamesh" / "ui" / "static"
-    scripts = sorted(static.rglob("*.js"))
+    scripts = sorted(STATIC.rglob("*.js"))
     assert {"core.js", "app.js", "home.js", "keys.js"} <= {path.name for path in scripts}
     for path in scripts:
         text = path.read_text(encoding="utf-8")
@@ -84,6 +88,103 @@ def test_bundled_scripts_avoid_html_injection_inline_styles_and_storage():
             "setAttribute('style'",
         ):
             assert forbidden not in text, (path.name, forbidden)
+
+
+def in_node(expression: str, zone: str = "UTC"):
+    """Evaluate one expression with the page's shared code, at noon (UTC) on 24 December 2026."""
+    if not (node := shutil.which("node")):
+        pytest.skip("Node.js is not installed")
+    script = (
+        "globalThis.document = {getElementById: () => ({textContent: '{}'})};"
+        "const clock = Date, now = Date.UTC(2026, 11, 24, 12);"
+        "globalThis.Date = class extends clock {"
+        "  constructor(...parts) { super(...(parts.length ? parts : [now])); }"
+        "  static now() { return now; } };"
+        + "".join((STATIC / name).read_text(encoding="utf-8") for name in ("core.js", "connect.js"))
+        + f"\nconsole.log(JSON.stringify({expression}));"
+    )
+    done = subprocess.run(
+        [node, "-"],
+        check=False,
+        input=script,
+        env=os.environ | {"TZ": zone},
+        capture_output=True,
+        encoding="utf-8",
+    )
+    assert done.returncode == 0, done.stderr
+    return json.loads(done.stdout)
+
+
+@pytest.mark.parametrize("zone", ["UTC", "Asia/Kolkata", "America/Los_Angeles"])
+def test_an_end_date_is_the_same_day_wherever_it_is_shown(zone):
+    """A typed day is saved as the midnight after it; a service names a moment."""
+    days = {
+        "2026-12-30T00:00:00+00:00": ("Expires in 5 days", "2026-12-29"),
+        "2026-12-26T00:00:00+00:00": ("Expires tomorrow", "2026-12-25"),
+        "2026-12-25T10:00:00+00:00": ("Expires tomorrow", "2026-12-25"),
+        "2026-12-25T00:00:00+00:00": ("Expires today", "2026-12-24"),
+        "2026-12-24T00:00:00+00:00": ("Expired on Dec 23, 2026", "2026-12-23"),
+    }
+    shown = in_node(
+        f"{json.dumps(list(days))}.map(ends => [QM.endText({{expires_at: ends, enabled: true}}),"
+        " QM.lastDay(ends).toLocaleDateString('sv')])",
+        zone,
+    )
+    assert [tuple(row) for row in shown] == list(days.values())
+
+
+def test_what_needs_attention_comes_in_order_of_urgency():
+    def key(number, state, service="claude", **more):
+        place = {"project": "shop", "project_id": 1, "file": ".env", "name": "KEY"}
+        return {
+            "id": number,
+            "label": f"{service} ({number})",
+            "service": service,
+            "service_name": service,
+            "state": state,
+            "owner": "Mine",
+            "enabled": True,
+            "expires_at": None,
+            "places": [place],
+        } | more
+
+    keys = [
+        key(1, "unchecked", "unknown"),
+        key(2, "working"),
+        key(3, "working", "github", expires_at="2027-01-03T10:00:00+00:00"),
+        key(4, "working", "gitlab", expires_at="2026-12-28T10:00:00+00:00"),
+        key(5, "blocked"),
+        key(6, "no_credit"),
+        key(7, "expired"),
+        key(8, "rejected"),
+        key(9, "no_credit", "openai"),  # nothing else can take over
+        key(10, "rejected", places=[]),  # used nowhere
+        key(11, "off"),
+    ]
+    folders = [{"path": "/a", "exists": True}, {"path": "/b", "exists": False}]
+    state = {"keys": keys, "folders": folders, "sync": {"problem": "The folder is gone"}}
+    found = in_node(
+        f"(QM.state = {json.dumps(state)}, QM.attention(QM.state).map(item => "
+        "[item.kind, ...(item.keys || [item.key]).map(key => key?.id)]))"
+    )
+    assert found == [
+        ["folder", None],
+        *(["key", number] for number in (9, 8, 7, 6, 5)),
+        ["ending", 4, 3],
+        ["sync", None],
+        ["unknown", 1],
+    ]
+
+
+async def test_the_page_starts_with_the_types_in_their_own_order(tmp_path):
+    app = create_app(tmp_path, allow_test_host=True)
+    async with client_for(app) as client:
+        await client.get("/bootstrap", params={"token": app.state.bootstrap_token})
+        html = (await client.get("/keys")).text
+        first = json.loads(re.search(r'id="state">(.*?)</script>', html, re.DOTALL)[1])
+        later = (await client.get("/api/state")).json()
+    assert first["kinds"] == later["kinds"]
+    assert [first["kinds"][0]["id"], first["kinds"][-1]["id"]] == ["ai", "id"]
 
 
 def test_asset_digest_is_computed_once_per_file_version(tmp_path, monkeypatch):

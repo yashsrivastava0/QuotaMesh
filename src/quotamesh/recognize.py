@@ -230,7 +230,7 @@ FAKE = re.compile(
     r"(?i)(?:^|[^a-z])(?:your|insert|enter|add|paste|put|replace)[\w\- ]*"
     r"(?:key|token|secret|password|here|value)(?:$|[^a-z])|xxxx|placeholder|change[_-]?(?:me|this|it)"
     r"|(?:^|[-_ ])(?:my|the)[-_ ][a-z\-_ ]*(?:key|token|secret|password|value)$"  # my-secret-key
-    r"|dummy|<[^>]+>|\*{4,}|\.\.\.|_here$|-here$"
+    r"|dummy|<[^>]+>|\*{4,}|\.\.\.|…|_here$|-here$"
     r"|(?-i:^my[a-z]*(?:key|token|secret|password)$)"
 )
 # Not the value but where it is, or a value that SOPS, dotenvx or Jasypt has encrypted.

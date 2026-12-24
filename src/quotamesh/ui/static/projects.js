@@ -36,9 +36,9 @@
   // --- Kept .env files -------------------------------------------------------------------------------
 
   // The copies QuotaMesh keeps of one file. A value is loaded only when somebody asks to see it.
-  async function keptFile(file, title, where) {
-    let versions;
-    try { ({versions} = await QM.api(`/api/files/${file.id}/versions`)); } catch (error) { QM.toast(error.message, true); return; }
+  async function keptFile(file, title, where, control) {
+    const {versions} = await QM.load(`/api/files/${file.id}/versions`, control) || {};
+    if (!versions) return;
     const area = h('div', {class: 'stack'});
     const show = async (version, control) => {
       const kept = await QM.act(control, () => QM.api(`/api/files/${version.id}/reveal`, {}));
@@ -63,41 +63,67 @@
     const files = missing(project), here = {path: project.exists};
     return files.length > 0 && h('ul', {class: 'rows kept'}, files.map(file => h('li', {class: 'issue'},
       h('div', {class: 'key-name'}, h('strong', null, file.file), h('span', {class: 'muted'}, 'Deleted. QuotaMesh kept a copy from ', QM.time(file.saved_at), '.')),
-      h('div', {class: 'actions'}, button('Show', () => keptFile(file, file.file, here), '', {'aria-label': `Show ${file.file} of ${project.name}`}),
+      h('div', {class: 'actions'}, button('Show', event => keptFile(file, file.file, here, event.currentTarget), '', {'aria-label': `Show ${file.file} of ${project.name}`}),
         button(here.path ? 'Put it back' : 'Put it in…', event => place(file.id, here.path, event.currentTarget), 'primary', {'aria-label': `Put back ${file.file} of ${project.name}`})))));
   }
 
   function identifiers(project) {
     const ids = project.ids.map(QM.key).filter(Boolean);
     return ids.length > 0 && h('details', {class: 'ids', open: opened.has(project.id), ontoggle: event => { opened[event.target.open ? 'add' : 'delete'](project.id); }},
-      h('summary', null, `${QM.count(ids.length, 'ID')} and public keys`),
+      h('summary', null, ids.length === 1 ? '1 ID or public key' : `${ids.length} IDs and public keys`),
       h('ul', {class: 'places'}, ids.map(key => h('li', null,
         h('button', {type: 'button', class: 'link', onclick: () => QM.openKey(key.id)}, key.label), h('code', null, key.hint)))));
   }
   const opened = new Set();
 
+  function limits(project) {
+    const amounts = [['daily_limit_usd', 'day'], ['monthly_limit_usd', 'month']].filter(([name]) => project[name] !== null)
+      .map(([name, unit]) => `${QM.dollars(project[name])} per ${unit}`);
+    return project.connected_at && amounts.length > 0 && h('p', {class: 'muted small'}, `Limit: ${amounts.join(', ')}`);
+  }
+
+  // --- One project -----------------------------------------------------------------------------------
+
+  // Many projects start closed, with only what tells them apart. What somebody opens stays open.
+  const unfolded = new Map();
+  const isOpen = project => unfolded.get(project.id) ?? (QM.state.projects.length <= 5 || Boolean(text) || Boolean(project.exists && missing(project).length));
+
+  function summary(project) {
+    const gone = missing(project).length;
+    const broken = project.keys.filter(entry => QM.BROKEN.includes(QM.key(entry.id)?.state) && entry.places.some(place => !place.connected && !place.commented)).length;
+    return h('div', {class: 'summary'}, project.connected_at && h('span', {class: 'status working'}, 'Connected'),
+      !project.exists ? h('span', {class: 'status rejected'}, 'Folder missing')
+        : gone > 0 && h('span', {class: 'status rejected'}, gone === 1 ? 'File deleted' : `${gone} files deleted`),
+      broken > 0 && h('span', {class: 'status rejected'}, QM.count(broken, 'broken key')),
+      h('span', {class: 'muted'}, [project.owner, QM.count(project.keys.length, 'key')].filter(Boolean).join(' · ')));
+  }
+
   function card(project) {
     const change = owner => QM.act(null, () => QM.api(`/api/projects/${project.id}`, {owner}, 'PATCH'), 'Saved');
-    return h('section', {class: 'card project'},
+    const open = isOpen(project), id = `project-${project.id}`;
+    const fold = h('button', {type: 'button', class: 'fold', 'aria-expanded': String(open), 'aria-controls': id, onclick: () => { unfolded.set(project.id, !open); draw(); }}, project.name);
+    return h('section', {class: 'card project', 'data-id': id},
       h('div', {class: 'card-head'},
-        h('div', {class: 'key-name'}, h('h2', null, project.name), h('span', {class: 'muted small path'}, project.computer ? 'Settings of the tools on this computer' : project.path),
-          project.remote && h('span', {class: 'muted small path'}, project.remote)),
-        h('div', {class: 'actions'}, QM.ownerSelect(project.owner, change, `Who pays for ${project.name}`),
+        h('div', {class: 'key-name'}, h('h2', null, fold), h('span', {class: 'muted small path'}, project.computer ? 'Settings of the tools on this computer' : project.path),
+          open && project.remote && h('span', {class: 'muted small path'}, project.remote)),
+        open ? h('div', {class: 'actions'}, QM.ownerSelect(project.owner, change, `Who pays for ${project.name}`),
           project.connected_at && button('Limit', () => QM.limitDialog(project), '', {'aria-label': `Spending limit for ${project.name}`}),
           project.connected_at && button('Undo Connect', event => QM.disconnect(project, event.currentTarget), '', {'aria-label': `Undo Connect for ${project.name}`}),
-          QM.canConnect(project) && button('Connect', () => QM.connect(project), 'primary', {'aria-label': `Connect ${project.name}`}))),
-      connection(project), usage(project), goneFiles(project),
-      fileGroups(project).map(([file, rows]) => h('div', {class: 'file'}, h('h3', null, file, keptButton(project, file)),
-        h('ul', {class: 'rows'}, rows.sort((a, b) => a.place.line - b.place.line).map(({place, key}) => key && h('li', {class: 'key-row'},
-          h('button', {type: 'button', class: 'key-main', onclick: () => QM.openKey(key.id)}, tile(key),
-            h('span', {class: 'key-name'}, h('strong', null, key.label), h('code', {class: 'muted'}, place.name, place.commented && ' (commented out)')),
-            h('span', {class: 'cell'}, place.connected ? h('span', {class: 'status working'}, 'Connected') : status(key)), h('span', {class: 'cell credit'}, QM.creditText(key.credit)))))))),
-      identifiers(project));
+          QM.canConnect(project) && button('Connect', event => QM.connect(project, event.currentTarget), 'primary', {'aria-label': `Connect ${project.name}`})) : summary(project)),
+      h('div', {id, hidden: !open}, open && contents(project)));
   }
+
+  const contents = project => [connection(project), usage(project), limits(project), goneFiles(project),
+    fileGroups(project).map(([file, rows]) => h('div', {class: 'file'}, h('h3', null, file, keptButton(project, file)),
+      h('ul', {class: 'rows'}, rows.sort((a, b) => a.place.line - b.place.line).map(({place, key}) => key && h('li', {class: 'key-row'},
+        h('button', {type: 'button', class: 'key-main', 'data-id': `key-${key.id}-${place.file}-${place.name}`, onclick: () => QM.openKey(key.id)}, tile(key),
+          h('span', {class: 'key-name'}, h('strong', null, key.label), h('code', {class: 'muted'}, place.name, place.commented && ' (commented out)')),
+          h('span', {class: 'cell'}, place.connected ? h('span', {class: 'status working'}, 'Connected') : status(key)), h('span', {class: 'cell credit'}, QM.creditText(key.credit)))))))),
+    identifiers(project)];
 
   function keptButton(project, name) {
     const file = project.files.find(item => item.file === name && !item.missing);
-    return file && button(file.versions > 1 ? `${file.versions} versions` : 'Kept copy', () => keptFile(file, name), 'quiet small', {'aria-label': `Kept copies of ${name} in ${project.name}`});
+    return file && button(file.versions > 1 ? `${file.versions} versions` : 'Kept copy', event => keptFile(file, name, null, event.currentTarget), 'quiet small', {'aria-label': `Kept copies of ${name} in ${project.name}`});
   }
 
   // --- Other devices ---------------------------------------------------------------------------------
@@ -111,7 +137,7 @@
         [project.device && `On ${project.device}`, QM.count(secrets.length, 'key'), project.remote].filter(Boolean).join(' · '))),
       h('ul', {class: 'rows'}, project.files.map(file => h('li', {class: 'issue'},
         h('div', {class: 'key-name'}, h('strong', null, file.file), h('span', {class: 'muted'}, STATES[file.state] || ['Saved ', QM.time(file.saved_at)])),
-        h('div', {class: 'actions'}, button('Show', () => keptFile(file, `${file.file} from ${project.device}`, file.state === 'missing' && here), '', {'aria-label': `Show ${file.file} of ${project.project} from ${project.device}`}),
+        h('div', {class: 'actions'}, button('Show', event => keptFile(file, `${file.file} from ${project.device}`, file.state === 'missing' && here, event.currentTarget), '', {'aria-label': `Show ${file.file} of ${project.project} from ${project.device}`}),
           file.state === 'missing' && button(project.local ? 'Create it here' : 'Create it in…', event => place(file.id, project.local, event.currentTarget), 'primary', {'aria-label': `Create ${file.file} of ${project.project} here`}))))));
   }
 
@@ -137,7 +163,11 @@
   QM.views['/projects'] = {
     title: 'Projects',
     mount(root) {
-      const search = h('input', {type: 'search', value: text, placeholder: 'Search projects…', 'aria-label': 'Search projects', id: 'search', oninput: () => { text = search.value; draw(); }});
+      const search = h('input', {type: 'search', value: text, placeholder: 'Search projects…', 'aria-label': 'Search projects', id: 'search', oninput: () => {
+        text = search.value;
+        for (const [id, open] of unfolded) if (!open) unfolded.delete(id); // a search shows what it finds
+        draw();
+      }});
       count = h('p', {class: 'muted', role: 'status'});
       list = h('div', {class: 'stack'});
       root.append(h('div', {class: 'page-head'}, h('div', null, h('h1', null, 'Projects'), count)), h('div', {class: 'toolbar'}, search), list);

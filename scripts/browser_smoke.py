@@ -11,9 +11,11 @@ import argparse
 import os
 import re
 import socket
+import sys
 import threading
 import time
 from contextlib import contextmanager
+from datetime import date, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -121,16 +123,26 @@ def find_keys(walk, folder):
     walk.button("Find my keys").click()
     expect(page.get_by_text("18 keys in 4 projects", exact=True)).to_be_visible()
     expect(page.locator(".stat.no_credit")).to_contain_text("1")
-    for project, owner in (("online-shop", "Company"), ("client-site", "Company")):
-        page.get_by_label(f"Who pays for {project}").select_option(owner)
-        expect(page.get_by_label(f"Who pays for {project}")).to_have_count(0)
+    page.get_by_label("Who pays for client-site").select_option("Company")
+    expect(page.get_by_label("Who pays for client-site")).to_have_count(0)
+    shop = page.get_by_label("Who pays for online-shop")
+    if sys.platform == "darwin":  # an arrow key opens the list there
+        shop.select_option("Company")
+    else:
+        shop.press("ArrowDown")
+        expect(shop).to_have_value("Company")
+        page.wait_for_timeout(300)
+        assert shop.count() == 1, "A choice made with an arrow key waits for Enter"
+        shop.press("Enter")
+    expect(shop).to_have_count(0)
     # A name that is not in the list yet.
     page.get_by_label("Who pays for research-agent").select_option(label="Someone else…")
     page.get_by_label("Who pays for research-agent").fill("Asha")
     page.keyboard.press("Enter")
     expect(page.get_by_label("Who pays for research-agent")).to_have_count(0)
+    expect(page.get_by_label("Who pays for blog")).to_be_focused()  # the next one in the list
     expect(page.get_by_text(re.compile("Claude.* has no credit")).first).to_be_visible()
-    expect(page.get_by_text(re.compile("GitHub: expires in 5 days"))).to_be_visible()
+    expect(page.get_by_text("client-site: GitHub key expires in 5 days")).to_be_visible()
     expect(page.get_by_text("Written in code: 1 key")).to_be_visible()
     walk.shot("02-home")
     walk.button("No, thanks").click()
@@ -216,6 +228,7 @@ def look_after_keys(walk, secret):
     walk.button("Close", walk.dialog).click()
     page.get_by_label("Search keys").fill("openai")
     page.locator(".key-row .key-main").click()
+    walk.dialog.get_by_text("More", exact=True).click()
     page.get_by_label("Credit in dollars").fill("20")
     walk.button("Set credit").click()
     expect(walk.dialog.get_by_text("$20.00 left")).to_be_visible()
@@ -243,6 +256,7 @@ def look_after_keys(walk, secret):
     page.get_by_label("Email", exact=True).fill("team@example.com")
     page.keyboard.press("Tab")
     walk.says("Saved")
+    walk.dialog.get_by_text("More", exact=True).click()
     page.get_by_label("Password of the GitHub account").fill("Another-Passw0rd")
     walk.button("Save password").click()
     walk.button("GitHub login", walk.dialog).click()
@@ -254,6 +268,80 @@ def look_after_keys(walk, secret):
     page.get_by_label("Check keys automatically").click()
     expect(page.locator("#toast.bad")).to_be_visible()
     page.unroute("**/api/settings")
+
+
+def small_mishaps(walk):
+    """What once went wrong: lost text, wrong dates, hidden ticks, double clicks, lost focus."""
+    page = walk.page
+    page.goto(page.url.rpartition("/")[0] + "/keys")
+    # The order of the types is the same from the first moment.
+    expect(page.locator(".group h2").last).to_contain_text("IDs and public keys")
+    walk.button("Add key").click()
+    page.get_by_label("Paste a key").fill("hello world")
+    walk.expected = 1
+    walk.button("Save", walk.dialog).click()
+    walk.says("No key was found")
+    walk.button("Close", walk.dialog).click()
+
+    row = page.locator(".key-row .key-main", has_text="GitHub").first
+    row.dblclick()
+    page.wait_for_timeout(300)
+    expect(walk.dialog).to_have_count(1)
+    walk.dialog.get_by_text("More", exact=True).click()
+    ends = walk.dialog.locator("input[name=expires]")
+    for days, text in ((3, "Expires in 3 days."), (1, "Expires tomorrow."), (0, "Expires today.")):
+        ends.fill(f"{date.today() + timedelta(days):%Y-%m-%d}")
+        ends.press("Tab")
+        expect(walk.dialog.get_by_text(text, exact=True)).to_be_visible()
+    past = date.today() - timedelta(1)
+    ends.fill(f"{past:%Y-%m-%d}")
+    ends.press("Tab")
+    expect(
+        walk.dialog.get_by_text(f"Expired on {past:%b} {past.day}, {past.year}.")
+    ).to_be_visible()
+    ends.fill("")
+    ends.press("Tab")
+    expect(walk.dialog.locator(".notice")).to_have_count(0)
+    page.keyboard.press("Escape")
+
+    row = page.locator(".key-row .key-main", has_text="Tavily").first
+    row.press("Enter")
+    walk.dialog.get_by_text("More", exact=True).click()
+    password = page.get_by_label("Password of the Tavily account")
+    password.fill("not saved yet")
+    walk.button("Office", walk.dialog).click()
+    expect(walk.button("Office", walk.dialog)).to_have_attribute("aria-pressed", "true")
+    expect(password).to_have_value("not saved yet")
+    page.wait_for_timeout(500)  # a double click ends sooner
+    page.mouse.click(20, 400)  # beside the panel
+    walk.says("not saved yet")
+    expect(walk.dialog).to_have_count(1)
+    page.keyboard.press("Escape")
+    expect(walk.dialog).to_have_count(0)
+    expect(row).to_be_focused()
+
+    row.click()
+    page.go_back()
+    expect(walk.dialog).to_have_count(0)
+    walk.go("Projects")
+    walk.button("Kept copies of .env in research-agent").dblclick()
+    page.wait_for_timeout(300)
+    expect(walk.dialog).to_have_count(1)
+    walk.button("Close", walk.dialog).click()
+    expect(walk.button("Kept copies of .env in research-agent")).to_be_focused()
+
+    walk.go("Keys")
+    walk.button("Select").click()
+    page.locator(".key-main", has_text="Tavily").click()  # the whole row ticks
+    page.get_by_label("Select Firecrawl").check()
+    page.get_by_label("Search keys").fill("github")
+    expect(page.locator(".bar")).to_contain_text("2 selected, 2 not shown")
+    walk.button("Done").click()
+    page.get_by_label("Any type").select_option(label="Developer")
+    page.locator("h1").click()
+    walk.button("Clear filters").click()
+    expect(page.get_by_label("Search keys")).to_have_value("")
+    expect(walk.button("Clear filters")).to_have_count(0)
 
 
 def several_at_once(walk):
@@ -351,6 +439,20 @@ def check_pages(walk, label):
             sizes = walk.page.evaluate("[document.documentElement.scrollWidth, innerWidth]")
             assert sizes[0] <= sizes[1], (name, size, sizes)
             walk.shot(f"{label}-{size}-{name.lower()}")
+    # On a phone the lists to filter with wait behind one button.
+    walk.go("Keys")
+    expect(walk.page.get_by_label("Any status")).to_be_hidden()
+    walk.button("Filter").click()
+    walk.page.get_by_label("Any status").select_option("working")
+    walk.page.locator("h1").click()
+    expect(walk.button("Filter (1)")).to_be_visible()
+    walk.shot(f"{label}-phone-filter", full=False)
+    walk.button("Clear filters").click()
+    walk.page.locator(".key-row .key-main").first.click()
+    box = walk.button("Check now").bounding_box()
+    assert box["x"] + box["width"] <= walk.page.viewport_size["width"]
+    walk.shot(f"{label}-phone-key", full=False)
+    walk.button("Close", walk.dialog).click()
 
 
 def first_run_journey(browser, shots, pause=0.0, **options):
@@ -376,6 +478,7 @@ def first_run_journey(browser, shots, pause=0.0, **options):
             connect_and_undo(walk, "online-shop", env)
             recharge(walk, services)
             look_after_keys(walk, stripe)
+            small_mishaps(walk)
             context.grant_permissions(["clipboard-read", "clipboard-write"])
             several_at_once(walk)
             (root / "cloud").mkdir()

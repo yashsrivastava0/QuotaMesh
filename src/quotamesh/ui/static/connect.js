@@ -13,23 +13,22 @@
     h('summary', null, plan.kept.length === 1 ? '1 key stays as it is' : `${plan.kept.length} keys stay as they are`),
     h('ul', {class: 'places'}, plan.kept.map(row => h('li', null, h('strong', null, row.label), h('code', null, `${row.name} in ${row.file}`), h('span', null, row.reason)))));
 
-  const load = async path => {
-    try { return await QM.api(path); } catch (error) { QM.toast(error.message, true); return null; }
-  };
-
   // Places QuotaMesh could still take over: a switchable service, in a file that runs here.
   const open = (key, place) => place.env && !place.gone && !place.commented && !place.connected && !place.browser
     && QM.state.services.find(service => service.id === key.service)?.switches;
-  QM.canConnect = project => project.keys.some(entry => {
+  QM.canConnect = project => Boolean(project.exists) && project.keys.some(entry => {
     const key = QM.key(entry.id);
     return key && entry.places.some(place => open(key, place));
   });
-  QM.canConnectKey = key => QM.state.projects.find(project => project.owner && key.places.some(place => place.project_id === project.id && open(key, place)));
+  QM.canConnectKey = key => QM.state.projects.find(project => project.owner && project.exists && key.places.some(place => place.project_id === project.id && open(key, place)));
+  // Files with this key that "Use another key" can write to.
+  QM.replaceable = key => QM.current(key).some(place => !place.commented && !place.connected && !place.code
+    && QM.state.projects.some(project => project.id === place.project_id && project.exists));
   QM.siblings = key => QM.state.keys.filter(other => other.id !== key.id && other.enabled && other.service === key.service && other.owner === key.owner && !QM.BROKEN.includes(other.state));
 
-  QM.connect = async project => {
+  QM.connect = async (project, control) => {
     if (!project.owner) { QM.toast('Choose who pays for this project first.', true); return; }
-    const plan = await load(`/api/projects/${project.id}/connect`);
+    const plan = await QM.load(`/api/projects/${project.id}/connect`, control);
     if (!plan) return;
     const names = list([...new Set(plan.changes.map(change => change.service_name))]);
     const {autostart} = QM.state.settings;
@@ -69,7 +68,7 @@
     }, result => `Changed ${QM.count(result.files, 'file')}. Restart the app so it reads its settings again.`), 'primary');
     const show = async () => {
       write.disabled = true;
-      plan = await load(`/api/keys/${key.id}/replace?key=${choice.value}`);
+      plan = await QM.load(`/api/keys/${key.id}/replace?key=${choice.value}`);
       area.replaceChildren(...QM.solid(plan ? [plan.changes.length ? changes(plan) : h('p', null, 'No file uses this key directly.'), kept(plan)] : []));
       write.disabled = !plan?.changes.length;
     };

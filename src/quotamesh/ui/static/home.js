@@ -26,7 +26,7 @@
     const show = async path => {
       let data;
       try { data = await QM.api('/api/browse?path=' + encodeURIComponent(path)); } catch (error) { QM.toast(error.message, true); return; }
-      const address = h('input', {type: 'text', value: data.path, spellcheck: 'false', 'aria-label': 'Folder path'});
+      const address = h('input', {type: 'text', value: data.path, spellcheck: 'false', 'aria-label': 'Folder path', 'data-done': 'true'});
       const open = item => h('li', null, h('button', {type: 'button', onclick: () => show(item.path)}, item.name));
       body.replaceChildren(
         h('form', {class: 'inline', onsubmit: event => { event.preventDefault(); show(address.value); }}, address, h('button', {class: 'button'}, 'Go')),
@@ -36,6 +36,7 @@
           !data.folders.length && h('li', {class: 'muted'}, 'No folders inside')),
         h('div', {class: 'actions end'}, button('Cancel', () => dialog.close()),
           button('Use this folder', () => { dialog.close(); onpick(data.path); }, 'primary')));
+      (body.querySelectorAll('.browser button')[data.parent ? 1 : 0] || body.querySelector('.primary')).focus();
     };
     await show('');
   };
@@ -64,37 +65,79 @@
       !QM.state.demo && button('Get keys from my other device', QM.shareDevices, 'quiet')));
   }
 
+  // --- Long lists ------------------------------------------------------------------------------------
+
+  const whole = new Set(); // the lists that are shown in full
+  // Five rows are enough to start with. The button stays after them, so it can also shorten the list.
+  const rows = (name, items) => {
+    const all = whole.has(name);
+    return [h('ul', {class: 'rows'}, all ? items : items.slice(0, 5)),
+      items.length > 5 && button(all ? 'Show fewer' : `Show all ${items.length}`, () => {
+        whole[all ? 'delete' : 'add'](name);
+        dashboard();
+        document.activeElement.scrollIntoView({block: 'nearest'});
+      }, 'quiet', {'data-id': 'more-' + name, 'aria-expanded': String(all)})];
+  };
+
   // --- Who pays --------------------------------------------------------------------------------------
 
+  // One click for every project. Keys follow their project, so taking it back gives the keys that
+  // had this owner before their owner again.
+  async function ownAll(projects, owner, control) {
+    const ids = projects.map(project => project.id);
+    const had = QM.state.keys.filter(key => key.owner === owner && QM.current(key).some(place => ids.includes(place.project_id))).map(key => key.id);
+    if (!await QM.act(control, () => QM.api('/api/projects/owner', {projects: ids, owner}))) return;
+    QM.toast(`${QM.count(ids.length, 'project')} set to ${owner}`, false, {label: 'Undo', run: () => QM.act(null, async () => {
+      await QM.api('/api/projects/owner', {projects: ids, owner: null});
+      if (had.length) await QM.api('/api/keys/change', {ids: had, owner});
+    }, 'Taken back')});
+  }
+
   function ownerCard(projects) {
-    const save = (ids, owner) => QM.act(null, () => QM.api('/api/projects/owner', {projects: ids, owner}), 'Saved');
     return h('section', {class: 'card'},
       h('div', {class: 'card-head'}, h('div', null, h('h2', null, 'Who pays for these projects?'),
         h('p', {class: 'muted'}, 'QuotaMesh never spends one owner’s key on another owner’s project.')),
       projects.length > 1 && h('div', {class: 'actions'}, h('span', {class: 'muted small'}, 'All of them:'),
-        ['Company', 'Mine'].map(name => button(name, () => save(projects.map(project => project.id), name))))),
-      h('ul', {class: 'rows'}, projects.map(project => h('li', {class: 'owner-row'},
+        ['Company', 'Mine'].map(name => button(name, event => ownAll(projects, name, event.currentTarget))))),
+      rows('owners', projects.map(project => h('li', {class: 'owner-row'},
         h('span', {class: 'key-name'}, h('strong', null, project.name), h('span', {class: 'muted'}, QM.count(project.keys.length, 'key'))),
-        QM.ownerSelect(null, owner => save([project.id], owner), `Who pays for ${project.name}`)))));
+        QM.ownerSelect(null, owner => QM.act(null, () => QM.api('/api/projects/owner', {projects: [project.id], owner}), 'Saved'), `Who pays for ${project.name}`)))));
   }
 
   // --- Attention ------------------------------------------------------------------------------------
 
-  function keyIssue(key) {
-    const working = QM.siblings(key).filter(other => other.state === 'working');
-    const project = QM.canConnectKey(key);
-    const direct = QM.current(key).some(place => !place.commented && !place.connected && !place.code);
-    const text = {rejected: 'was rejected by the service', no_credit: 'has no credit', blocked: 'is blocked', expired: 'has expired'}[key.state];
-    return h('li', {class: 'issue'}, tile(key),
-      h('div', {class: 'key-name'}, h('strong', null, `${key.label} ${text}`),
-        h('span', {class: 'muted'}, `Used in ${QM.usedIn(key).join(', ')}. `, QM.account(key) && `Account: ${QM.account(key)}. `,
-          working.length ? `${QM.count(working.length, 'other key')} for the same owner still ${working.length === 1 ? 'works' : 'work'}.` : 'No other key for the same owner works.')),
-      h('div', {class: 'actions'},
-        working.length > 0 && project && button(`Connect ${project.name}`, () => QM.connect(project), 'primary'),
-        working.length > 0 && direct && button('Use another key', () => QM.replaceKey(key)),
-        key.manage_url && h('a', {class: 'button', href: key.manage_url, target: '_blank', rel: 'noreferrer'}, key.state === 'no_credit' ? 'Add credit' : 'Replace it'),
-        button('Details', () => QM.openKey(key.id))));
-  }
+  const placeText = key => {
+    const place = QM.current(key).find(item => !item.commented);
+    return place && `${place.name} in ${place.file}. `;
+  };
+  const accountText = key => QM.account(key) && `Account: ${QM.account(key)}. `;
+  const renew = (key, label) => key.manage_url && QM.external(label, key.manage_url, 'button');
+
+  // Each row says where and what, and offers the best next step. The rest is in the key's panel.
+  const ISSUES = {
+    folder: ({folder}) => ({title: folder.exists ? 'A folder cannot be read' : 'A folder is missing',
+      text: [folder.path, folder.exists && `. ${folder.problem}`], main: h('a', {class: 'button', href: '/settings'}, 'Settings')}),
+    sync: () => ({title: 'Your other devices', text: QM.state.sync.problem, main: h('a', {class: 'button', href: '/settings'}, 'Settings')}),
+    key: ({key}) => {
+      const others = QM.working(key).length;
+      const what = {rejected: 'was rejected', no_credit: 'has no credit', blocked: 'is blocked', expired: 'has expired'}[key.state];
+      return {key, title: `${QM.where(key)}${QM.called(key)} ${what}`,
+        text: [placeText(key), accountText(key), others ? `${QM.count(others, 'other key')} for the same owner still ${others === 1 ? 'works' : 'work'}.` : 'No other key for the same owner works.'],
+        main: others && QM.replaceable(key) ? button('Use another key', () => QM.replaceKey(key)) : renew(key, key.state === 'no_credit' ? 'Add credit' : 'Get a new key')};
+    },
+    ending: ({keys: [key, ...others], keys}) => (others.length
+      ? {title: `${keys.length} keys expire soon`, text: `First ${QM.called(key)}: ${QM.endText(key).toLowerCase()}. Then ${QM.names(others)}.`, main: button('Show', () => QM.showKeys({state: 'ending'}))}
+      : {key, title: `${QM.where(key)}${QM.called(key)} ${QM.endText(key).toLowerCase()}`, text: [placeText(key), accountText(key)], main: renew(key, 'Get a new key')}),
+    unknown: ({keys}) => (keys.length === 1
+      ? {title: `${QM.where(keys[0])}${keys[0].label} has no known service`, text: 'Say which service it belongs to, so that it can be checked.', main: button('Name it', () => QM.openKey(keys[0].id))}
+      : {title: `${keys.length} keys have no known service`, text: QM.names(keys), main: button('Name them', () => QM.showKeys({text: 'unknown'}))}),
+  };
+  const issue = item => {
+    const {key, title, text, main} = ISSUES[item.kind](item);
+    return h('li', {class: 'issue', 'data-id': key && `issue-${key.id}`}, key && tile(key),
+      h('div', {class: 'key-name'}, h('strong', null, title), h('span', {class: 'muted wrap'}, text)),
+      h('div', {class: 'actions'}, main, key && button('Details', () => QM.openKey(key.id), 'quiet', {'aria-label': `Details: ${title}`})));
+  };
 
   const EVENTS = {
     found: event => [event.label || 'A key', ' found in ', event.project || 'a project'],
@@ -105,7 +148,7 @@
     blocked: event => [event.label || 'A key', ' is blocked'],
     synced: event => [event.detail],
     imported: event => [event.detail],
-    ending: event => [event.label || 'A key', ` expires on ${QM.date(event.detail)}`],
+    ending: event => [event.label || 'A key', ` expires on ${QM.date(QM.lastDay(event.detail))}`],
     expired: event => [event.label || 'A key', ' has expired'],
     rejected: event => [event.label || 'A key', ' was rejected'],
     working: event => [event.label || 'A key', ' works again'],
@@ -121,34 +164,28 @@
     const tally = name => secrets.filter(key => key.state === name).length;
     const chip = (name, label, filterBy = name) => tally(name) > 0 && h('button', {type: 'button', class: 'stat ' + name, onclick: () => QM.showKeys({state: filterBy})},
       h('strong', null, String(tally(name))), h('span', null, label));
-    const items = QM.attention(state);
-    const list = items.filter(item => item.kind !== 'owner');
-    const unowned = items.find(item => item.kind === 'owner');
+    const items = QM.attention(state), unowned = state.projects.filter(project => !project.owner);
     QM.fill(root,
       h('div', {class: 'page-head'}, h('div', null, h('h1', null, 'Home'),
         h('p', {class: 'muted'}, `${QM.count(secrets.length, 'key')} in ${QM.count(state.projects.length, 'project')}`)),
       button('Add key', QM.addKey, 'primary')),
-      scanning(),
       h('div', {class: 'stats'}, chip('working', 'working'), chip('no_credit', 'no credit'), chip('limited', 'rate limited'), chip('rejected', 'rejected'), chip('expired', 'expired'), chip('blocked', 'blocked'), chip('unchecked', 'not checked')),
-      state.settings.tool_files === null && !state.demo && toolsCard(),
-      unowned && ownerCard(unowned.projects),
+      scanning(),
       h('section', {class: 'card'}, h('h2', null, 'Needs attention'),
-        list.length ? h('ul', {class: 'rows'}, list.map(item => {
-          if (item.kind === 'key') return keyIssue(item.key);
-          if (item.kind === 'folder') return h('li', {class: 'issue'}, h('div', {class: 'key-name'}, h('strong', null, item.folder.exists ? 'A folder cannot be read' : 'A folder is missing'), h('span', {class: 'muted'}, item.folder.path, item.folder.exists && `. ${item.folder.problem}`)), h('a', {class: 'button', href: '/settings'}, 'Settings'));
-          if (item.kind === 'sync') return h('li', {class: 'issue'}, h('div', {class: 'key-name'}, h('strong', null, 'Your other devices'), h('span', {class: 'muted'}, state.sync.problem)), h('a', {class: 'button', href: '/settings'}, 'Settings'));
-          if (item.kind === 'ending') return h('li', {class: 'issue'}, h('div', {class: 'key-name'}, h('strong', null, item.keys.length === 1 ? `${item.keys[0].label}: ${QM.endText(item.keys[0]).toLowerCase()}` : `${item.keys.length} keys expire soon`), h('span', {class: 'muted'}, item.keys.length === 1 ? `Used in ${QM.usedIn(item.keys[0]).join(', ')}` : names(item.keys))),
-            button('Show', () => (item.keys.length === 1 ? QM.openKey(item.keys[0].id) : QM.showKeys({state: 'ending'}))));
-          return h('li', {class: 'issue'}, h('div', {class: 'key-name'}, h('strong', null, `${QM.count(item.keys.length, 'key')} without a known service`), h('span', {class: 'muted'}, names(item.keys))),
-            button(item.keys.length === 1 ? 'Name it' : 'Name them', () => (item.keys.length === 1 ? QM.openKey(item.keys[0].id) : QM.showKeys({text: 'unknown'}))));
-        })) : h('p', {class: 'muted'}, 'Nothing right now.')),
+        items.length ? rows('issues', items.map(issue)) : h('p', {class: 'muted'}, 'Nothing right now.')),
+      !state.folders.length && folderCard(),
+      state.settings.tool_files === null && !state.demo && toolsCard(),
+      unowned.length > 0 && ownerCard(unowned),
       safety(),
       h('section', {class: 'card'}, h('h2', null, 'Recent changes'),
         state.events.length ? h('ul', {class: 'events'}, state.events.slice(0, 12).map(event => h('li', {class: event.kind},
           h('span', null, (EVENTS[event.kind] || (item => [item.detail || item.kind]))(event)), h('span', {class: 'muted'}, QM.time(event.ts))))) : h('p', {class: 'muted'}, 'New, empty and recharged keys will show up here.')));
   }
 
-  const names = keys => keys.slice(0, 4).map(key => key.label).join(', ') + (keys.length > 4 ? ` and ${keys.length - 4} more` : '');
+  // Somebody who started with one pasted key, or stopped watching, still needs a way to the folders.
+  const folderCard = () => h('section', {class: 'card'}, h('div', {class: 'card-head'}, h('div', null, h('h2', null, 'Find the keys in your projects'),
+    h('p', {class: 'muted'}, 'No folder is watched. Choose the one with your projects, and QuotaMesh finds the keys in it.')),
+  h('div', {class: 'actions'}, button('Add a project folder', () => QM.pickFolder(path => QM.addFolders([path])), 'primary'))));
 
   function toolsCard() {
     const answer = (yes, event) => QM.act(event.currentTarget, () => QM.api('/api/settings', {tool_files: yes}), yes ? 'Done' : 'You can change this in Settings.');

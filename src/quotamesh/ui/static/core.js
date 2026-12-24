@@ -12,6 +12,8 @@ QM.h = (tag, props, ...children) => {
     else element.setAttribute(name, value === true ? '' : value);
   }
   element.append(...QM.solid(children));
+  // What a field starts with, so that text typed since then can be told apart.
+  if ('defaultValue' in element && props?.value) element.defaultValue = props.value;
   return element;
 };
 // Drop the empty results of conditions such as `ready && button(…)`.
@@ -40,6 +42,12 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
   };
   QM.api = async (path, body, method) => (await QM.request(path, body, method)).json();
 
+  // Something to show first. The control rests meanwhile, so a double click does not ask twice.
+  QM.load = async (path, control) => {
+    const back = control && QM.rest(control);
+    try { return await QM.api(path); } catch (error) { QM.toast(error.message, true); return null; } finally { back?.(); }
+  };
+
   let loading = null;
   // Bursts of changes share one reload; a change during a reload causes exactly one more.
   QM.refresh = () => {
@@ -63,12 +71,22 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
     return job.done;
   };
 
+  // Switch a control off, and later on again with the keyboard focus it had.
+  QM.rest = control => {
+    const back = document.activeElement === control && QM.spot(control);
+    control.disabled = true;
+    control.setAttribute('aria-busy', 'true');
+    return () => {
+      control.disabled = false;
+      control.removeAttribute('aria-busy');
+      // A press on a resting control moves the focus to the page around it.
+      if (back && [document.body, document.getElementById('main')].includes(document.activeElement)) back();
+    };
+  };
+
   // Run a change from a button: one at a time, with the error shown where people look for it.
   QM.act = async (button, work, message) => {
-    if (button) {
-      button.disabled = true;
-      button.setAttribute('aria-busy', 'true');
-    }
+    const back = button && QM.rest(button);
     try {
       const result = await work();
       if (message) QM.toast(typeof message === 'function' ? message(result) : message);
@@ -78,24 +96,30 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
       QM.toast(error.message, true);
       return undefined;
     } finally {
-      if (button) {
-        button.disabled = false;
-        button.removeAttribute('aria-busy');
-      }
+      back?.();
     }
   };
 
+  const toast = document.getElementById('toast');
   let toastTimer;
-  QM.toast = (text, bad = false) => {
-    const area = document.getElementById('toast');
-    // An open dialog covers the page, so the message has to be inside it to be seen.
+  // A message, with one thing to do about it when `action` is {label, run}.
+  QM.toast = (text, bad = false, action = null) => {
+    // An open dialog covers the page and the selection bar its end, so the message goes into them.
     const dialogs = document.querySelectorAll('dialog[open]');
-    (dialogs[dialogs.length - 1] || document.body).append(area);
-    area.textContent = text;
-    area.classList.toggle('bad', bad);
-    area.hidden = false;
+    (dialogs[dialogs.length - 1] || document.querySelector('.bar:not([hidden])') || document.body).append(toast);
+    toast.replaceChildren(text, ...QM.solid([action && QM.button(action.label, () => {
+      toast.hidden = true;
+      document.getElementById('main').focus({preventScroll: true});
+      action.run();
+    }, 'small')]));
+    toast.classList.toggle('bad', bad);
+    toast.hidden = false;
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { area.hidden = true; }, bad ? 8000 : 3500);
+    const hide = () => {
+      if (action && toast.matches(':hover, :focus-within')) toastTimer = setTimeout(hide, 2000);
+      else toast.hidden = true;
+    };
+    toastTimer = setTimeout(hide, action ? 12000 : bad ? 8000 : 3500);
   };
 
   // --- Words and numbers -----------------------------------------------------------------------
@@ -120,14 +144,22 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
     return `${Math.round(credit.remaining).toLocaleString('en')} ${credit.unit} left`;
   };
 
-  const DAY = 86400000, SOON = 14 * DAY;
+  const DAY = 86400000, SOON = 14; // only the last two weeks are worth a warning
   QM.date = value => new Date(value).toLocaleDateString('en', {day: 'numeric', month: 'short', year: 'numeric'});
-  // How long a key still works, when that is known. Only the last two weeks are worth a warning.
-  QM.ending = key => Boolean(key.expires_at) && key.state !== 'expired' && key.enabled && new Date(key.expires_at) - Date.now() < SOON;
+  // The last day a key works. A plain date is saved as the midnight (UTC) that ends it, and is the
+  // same day everywhere; any other moment falls on the day it has here.
+  QM.lastDay = ends => {
+    const last = new Date(new Date(ends) - 1);
+    return (last.getTime() + 1) % DAY ? new Date(last.getFullYear(), last.getMonth(), last.getDate())
+      : new Date(last.getUTCFullYear(), last.getUTCMonth(), last.getUTCDate());
+  };
+  const daysLeft = key => Math.round((QM.lastDay(key.expires_at) - new Date().setHours(0, 0, 0, 0)) / DAY);
+  QM.byEnd = (a, b) => new Date(a.expires_at) - new Date(b.expires_at);
+  QM.ending = key => Boolean(key.expires_at) && key.state !== 'expired' && key.enabled && daysLeft(key) < SOON;
   QM.endText = key => {
-    const left = Math.ceil((new Date(key.expires_at) - Date.now()) / DAY);
-    if (left <= 0) return `Expired on ${QM.date(key.expires_at)}`;
-    return left === 1 ? 'Expires today' : `Expires in ${left} days`;
+    if (key.state === 'expired' || new Date(key.expires_at) <= Date.now()) return `Expired on ${QM.date(QM.lastDay(key.expires_at))}`;
+    const left = daysLeft(key);
+    return left < 1 ? 'Expires today' : left === 1 ? 'Expires tomorrow' : `Expires in ${left} days`;
   };
 
   // A random secret without letters that look alike.
@@ -148,12 +180,41 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
     const active = document.activeElement;
     return area.contains(active) && active.matches('input:not([type=checkbox]),textarea,select') && !active.dataset.done;
   };
-  const nameOf = element => element.getAttribute('aria-label') || element.name || element.textContent;
-  // Replace the content and put keyboard focus back on the control with the same name.
+  const nameOf = element => element.dataset.id || element.getAttribute('aria-label') || element.name || element.textContent;
+  const twins = (element, area) => [...area.querySelectorAll(element.tagName)].filter(other => nameOf(other) === nameOf(element));
+  // Remember where the keyboard focus is. The result puts it back after a redraw: on the same
+  // control, else into the same card, the row of the same list that moved up, or the page.
+  const headOf = item => item?.closest('section,.group')?.querySelector('h2')?.firstChild.textContent;
+  QM.spot = (element, area = element.closest('dialog') || document.getElementById('main')) => {
+    const nth = twins(element, area).indexOf(element);
+    const card = element.closest('[data-id]')?.dataset.id;
+    const item = element.closest('.rows > li'), head = headOf(item);
+    const rows = () => [...area.querySelectorAll('.rows > li')].filter(other => headOf(other) === head);
+    const row = rows().indexOf(item);
+    return () => {
+      if (area.open === false) return; // a closed dialog gives the focus back by itself
+      const same = twins(element, area), left = row >= 0 && (rows()[row] || rows().pop());
+      const target = same[nth] || same[0]
+        || (card && [...area.querySelectorAll('[data-id]')].find(item => item.dataset.id === card)?.querySelector('button,select'))
+        || (left && (left.querySelector(element.tagName) || left.querySelector('button,select')));
+      for (const element of QM.solid([target, document.getElementById('main')])) {
+        element.focus({preventScroll: true});
+        if (document.activeElement === element) return;
+      }
+    };
+  };
+  const typed = element => element.value !== element.defaultValue && !element.dataset.done;
+  const TEXTS = 'input:not([type=checkbox],[type=file]),textarea';
+  // Replace the content. Keyboard focus and text that was typed but not saved stay.
   QM.fill = (area, ...children) => {
-    const before = area.contains(document.activeElement) ? document.activeElement : null;
+    const back = area.contains(document.activeElement) && QM.spot(document.activeElement, area);
+    const drafts = [...area.querySelectorAll(TEXTS)].filter(typed);
     area.replaceChildren(...QM.solid(children));
-    if (before) [...area.querySelectorAll(before.tagName)].find(element => nameOf(element) === nameOf(before))?.focus({preventScroll: true});
+    for (const draft of drafts) {
+      const field = twins(draft, area)[0];
+      if (field) field.value = draft.value;
+    }
+    if (back) back();
   };
 
   // --- Widgets ---------------------------------------------------------------------------------
@@ -164,6 +225,9 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
     if (QM.state.checking.includes(key.id)) return h('span', {class: 'status checking'}, 'Checking…');
     return key.state !== 'stored' && h('span', {class: 'status ' + key.state, title: key.reason || undefined}, key.state_name);
   };
+  // A page of the service itself. It opens beside QuotaMesh.
+  QM.external = (label, href, kind = '') => h('a', {class: kind, href, target: '_blank', rel: 'noreferrer'}, label,
+    h('span', {'aria-hidden': 'true'}, '\u00a0↗'), h('span', {class: 'visually-hidden'}, ' (opens in a new window)'));
   QM.check = (key, control) => QM.act(control, () => QM.api(`/api/keys/${key.id}/check`, {}), result => ({
     working: `${key.label} works`, no_credit: `${key.label} has no credit`, rejected: `${key.label} was rejected`,
     blocked: `${key.label} is blocked`, limited: `${key.label} is rate limited right now`,
@@ -172,11 +236,35 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
   QM.current = key => key.places.filter(place => !place.gone);
   QM.usedIn = key => [...new Set(QM.current(key).map(place => place.project))];
   QM.key = id => QM.state.keys.find(key => key.id === id);
+  QM.names = keys => keys.slice(0, 4).map(key => key.label).join(', ') + (keys.length > 4 ? ` and ${keys.length - 4} more` : '');
+  // "Claude (3)" says little away from the list of keys, so a name that was made up reads "Claude key".
+  QM.called = key => (key.label.replace(/ \(\d+\)$/, '') === key.service_name ? `${key.service_name} key` : key.label);
+  QM.where = key => {
+    const [first, ...others] = QM.usedIn(key);
+    return first ? `${first}${others.length ? ` and ${others.length} more` : ''}: ` : '';
+  };
   // Project IDs, team IDs and public keys are saved too, but nobody counts them as keys.
   QM.secrets = () => QM.state.keys.filter(key => key.kind !== 'id');
   QM.account = key => {
     const login = key.login && QM.key(key.login.id);
     return key.email || key.account?.email || [key.username, login?.username].find(name => name?.includes('@')) || key.account?.name || '';
+  };
+
+  // A closed list changes at every press of an arrow key. Such a choice counts once Enter is
+  // pressed or the list is left; a choice from the open list counts at once.
+  QM.onChoice = (select, commit) => {
+    let before = select.value, pressed = false, waiting = false;
+    select.addEventListener('focus', () => { before = select.value; });
+    const press = () => { pressed = true; setTimeout(() => { pressed = false; }); };
+    const finish = left => { waiting = false; commit(left); before = select.value; };
+    select.addEventListener('keydown', event => {
+      if (waiting && event.key === 'Enter') { event.preventDefault(); finish(false); return; }
+      if (waiting && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); select.value = before; waiting = false; return; }
+      press();
+    });
+    select.addEventListener('keypress', press);
+    select.addEventListener('change', () => { if (pressed) waiting = select.value !== before; else finish(false); });
+    select.addEventListener('blur', () => { if (waiting) finish(true); });
   };
 
   const owners = () => [...new Set(['Company', 'Mine', ...QM.state.owners])];
@@ -185,16 +273,18 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
   QM.ownerSelect = (value, onchange, label = 'Who pays') => {
     const select = h('select', {class: 'owner', 'aria-label': label},
       value === undefined && h('option', {value: '\u0001', selected: true, disabled: true}, 'Who pays…'),
-      h('option', {value: '', selected: value !== undefined && !value}, 'No owner'),
+      h('option', {value: '', selected: value !== undefined && !value}, value === null ? 'Choose…' : 'No owner'),
       owners().map(name => h('option', {value: name, selected: name === value}, name)),
       h('option', {value: '\u0000'}, 'Someone else…'));
     const box = h('span', {class: 'owner-box'}, select);
-    select.addEventListener('change', () => {
+    const reset = () => { select.value = value === undefined ? '\u0001' : value || ''; };
+    QM.onChoice(select, left => {
       if (select.value !== '\u0000') {
         select.dataset.done = 'true';
         onchange(select.value || null);
         return;
       }
+      if (left) { reset(); return; }
       const input = h('input', {type: 'text', maxlength: 40, 'aria-label': label, placeholder: 'Name'});
       let done = false;
       const finish = save => {
@@ -206,7 +296,7 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
           onchange(name);
         }
         else {
-          select.value = value === undefined ? '\u0001' : value || '';
+          reset();
           box.replaceChildren(select);
         }
       };
@@ -250,20 +340,29 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
     return box;
   };
 
+  let titles = 0;
   QM.dialog = (title, content, className = '') => {
-    const heading = h('h2', {id: 'dialog-title'}, title);
-    const dialog = h('dialog', {class: className, 'aria-labelledby': 'dialog-title'},
-      h('div', {class: 'dialog-head'}, heading,
+    const id = `dialog-title-${++titles}`, opened = performance.now();
+    const back = document.activeElement !== document.body && QM.spot(document.activeElement);
+    const dialog = h('dialog', {class: className, 'aria-labelledby': id},
+      h('div', {class: 'dialog-head'}, h('h2', {id}, title),
         h('button', {type: 'button', class: 'close', 'aria-label': 'Close', onclick: () => dialog.close()}, '×')),
       content);
     dialog.addEventListener('close', () => {
-      if (dialog.contains(document.getElementById('toast'))) document.body.append(document.getElementById('toast'));
+      if (dialog.contains(toast)) document.body.append(toast);
       dialog.remove();
+      // The browser returns the focus by itself, unless the control was redrawn meanwhile.
+      if (back && document.activeElement === document.body) back();
     });
-    // A click on the backdrop lands on the dialog element itself.
+    // A click on the backdrop lands on the dialog element itself. The second half of a double
+    // click does too, and typed text must not be lost by a click beside the form.
     let pressed = null;
-    dialog.addEventListener('pointerdown', event => { pressed = event.target; });
-    dialog.addEventListener('click', event => { if (event.target === dialog && pressed === dialog) dialog.close(); });
+    dialog.addEventListener('pointerdown', event => { pressed = performance.now() - opened > 500 && event.target; });
+    dialog.addEventListener('click', event => {
+      if (event.target !== dialog || pressed !== dialog) return;
+      if ([...dialog.querySelectorAll(TEXTS)].some(typed)) QM.toast('What you typed is not saved yet. Press × to leave without saving.');
+      else dialog.close();
+    });
     document.body.append(dialog);
     dialog.showModal();
     return dialog;
@@ -309,23 +408,25 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
 
   QM.BROKEN = ['rejected', 'expired', 'no_credit', 'blocked'];
 
+  QM.working = key => QM.siblings(key).filter(other => other.state === 'working');
+
+  // Everything that waits for a person, the most urgent first.
   QM.attention = state => {
-    const items = [];
     const used = key => QM.current(key).some(place => !place.commented);
-    for (const folder of state.folders.filter(f => !f.exists || f.problem)) items.push({kind: 'folder', folder});
     // A connected project has already moved on to another key, so there is nothing to do.
     const covered = key => QM.current(key).every(place => place.connected || place.commented) && QM.siblings(key).length > 0;
-    for (const key of state.keys.filter(k => k.enabled && used(k) && !covered(k))) {
-      if (QM.BROKEN.includes(key.state)) items.push({kind: 'key', key});
-    }
-    const ending = state.keys.filter(key => QM.ending(key) && used(key));
-    if (ending.length) items.push({kind: 'ending', keys: ending});
-    if (state.sync.problem) items.push({kind: 'sync'});
+    const broken = state.keys.filter(key => QM.BROKEN.includes(key.state) && used(key) && !covered(key))
+      .map(key => ({kind: 'key', key, rank: QM.working(key).length ? QM.BROKEN.indexOf(key.state) : -1}))
+      .sort((a, b) => a.rank - b.rank);
+    const ending = state.keys.filter(key => QM.ending(key) && used(key)).sort(QM.byEnd);
     const unknown = state.keys.filter(key => key.service === 'unknown');
-    if (unknown.length) items.push({kind: 'unknown', keys: unknown});
-    const unowned = state.projects.filter(project => !project.owner);
-    if (unowned.length) items.push({kind: 'owner', projects: unowned});
-    return items;
+    return QM.solid([
+      state.folders.filter(folder => !folder.exists || folder.problem).map(folder => ({kind: 'folder', folder})),
+      broken,
+      ending.length > 0 && {kind: 'ending', keys: ending},
+      state.sync.problem && {kind: 'sync'},
+      unknown.length > 0 && {kind: 'unknown', keys: unknown},
+    ]);
   };
 
   // Habits that make a leak likely. Nothing is broken, so these never show as a number in the menu.

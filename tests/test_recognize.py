@@ -166,8 +166,22 @@ def test_pasting_accepts_a_key_a_line_or_a_file(text, services_found):
 
 
 def test_pasting_a_placeholder_explains_itself():
-    assert "placeholder" in read_pasted("your-api-key-here").problem
+    for text in ("your-api-key-here", "sk-ant-…", CLAUDE[:12] + "…" + CLAUDE[-4:], "sk-..."):
+        result = read_pasted(text)
+        assert "placeholder" in result.problem and not result.found
     assert not read_pasted("PORT=1\nDEBUG=true").found
+    assert not read_pasted("TAVILY_API_KEY=tvly-…").found
+
+
+def test_pasting_plain_text_saves_nothing():
+    for text in ("hello world", "OPENAI_API_KEY: " + OPENAI, "please use this one"):
+        result = read_pasted(text)
+        assert "No key was found" in result.problem and not result.found
+        assert text not in result.problem
+    # Spaces belong to some secrets: a name says so, or the format does.
+    assert read_pasted("BACKUP_PHRASE=correct horse battery staple").found
+    pem = "-----BEGIN PRIVATE KEY-----" + fake("", 64) + "-----END PRIVATE KEY-----"
+    assert read_pasted(pem).found
 
 
 def test_pages_for_keys_and_credit_are_dated_and_complete():
