@@ -94,6 +94,15 @@ NOT_PROJECTS = frozenset(
         "miniforge3",
         "google-cloud-sdk",
         "homebrew",
+        # Windows
+        "3d objects",
+        "contacts",
+        "favorites",
+        "links",
+        "saved games",
+        "scoop",
+        "searches",
+        "videos",
     ]
 )
 TEMPLATE_WORDS = frozenset(
@@ -212,16 +221,22 @@ def likely_folders(home: Path) -> list[Path]:
     """Folders directly in the home that may hold projects, such as Desktop or Developer.
 
     Only their names are read here. macOS asks before the first look inside Desktop or Documents.
+    Windows often keeps those two inside OneDrive, so its folders are judged the same way.
     """
+    left_out = NOT_PROJECTS | HOME_SKIPPED | SKIPPED
     found = []
     try:
         with os.scandir(home) as entries:
             for entry in entries:
                 name = entry.name.lower()
-                if name.startswith(".") or name in NOT_PROJECTS or name in SKIPPED:
+                if name.startswith(".") or name in left_out:
                     continue
                 with suppress(OSError):
-                    if not is_link(entry) and entry.is_dir(follow_symlinks=False):
+                    if is_link(entry) or not entry.is_dir(follow_symlinks=False):
+                        continue
+                    if name == "onedrive" or name.startswith("onedrive - "):
+                        found.extend(likely_folders(Path(entry.path)))
+                    else:
                         found.append(Path(entry.path))
     except OSError:
         return []

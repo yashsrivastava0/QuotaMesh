@@ -52,6 +52,11 @@ mac = [
   # 49 dropped Intel Macs. Building it there would bundle an OpenSSL that needs the build Mac's macOS.
   "cryptography>=48.0.1,<49; sys_platform == 'darwin' and platform_machine == 'x86_64'",
 ]
+# Only for building the Windows app: .NET, which has the window, and the same bundling tool.
+windows = [
+  "pythonnet>=3.0.5,<4; sys_platform == 'win32'",
+  "pyinstaller>=6.11,<7",
+]
 # Only the runnable apps in examples/ use these.
 examples = ["openai>=1.40,<4", "python-dotenv>=1,<2"]
 

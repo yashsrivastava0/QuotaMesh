@@ -1,0 +1,354 @@
+"""Install and drive the Windows app from the outside, the way a person's computer does.
+
+It uses a temporary home with one made-up password, so nothing of yours is read and no service is
+contacted. But it does install and remove QuotaMesh, switch "Start with Windows" on and off, and
+delete the saved master key, so it runs only on a throwaway computer such as GitHub's.
+
+    python scripts/windows_app_smoke.py dist/QuotaMesh-0.3.0-setup.exe --screenshots output/windows
+"""
+
+import argparse
+import ctypes
+import os
+import secrets
+import subprocess
+import threading
+import time
+import winreg
+from ctypes import wintypes
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import httpx
+
+ORIGIN = "http://127.0.0.1:8787"
+RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
+PASSPHRASE = "correct horse battery"
+DIALOG = "#32770"
+WM_CLOSE = 0x10
+user32 = ctypes.WinDLL("user32")
+user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+
+
+def wait(check, what, seconds=60):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if result := check():
+            return result
+        time.sleep(0.25)
+    raise SystemExit(f"FAILED: {what}")
+
+
+def healthy():
+    try:
+        return httpx.get(ORIGIN + "/health", trust_env=False).status_code == 200
+    except httpx.HTTPError:
+        return False
+
+
+def powershell(script):
+    done = subprocess.run(
+        ["powershell", "-NoProfile", "-Command", script],
+        capture_output=True,
+        text=True,
+        timeout=90,
+        check=False,
+    )
+    if done.returncode:
+        raise SystemExit(f"FAILED: {script}\n{done.stdout}{done.stderr}")
+    return done.stdout.strip()
+
+
+def processes(name):
+    listed = subprocess.run(
+        ["tasklist", "/FI", f"IMAGENAME eq {name}", "/FO", "CSV", "/NH"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    return {int(line.split('","')[1]) for line in listed.splitlines() if line.startswith('"')}
+
+
+def windows():
+    """The visible windows of the app, as handle, class and title."""
+    ours, found = processes("QuotaMesh.exe"), []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def each(handle, _):
+        owner = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(wintypes.HWND(handle), ctypes.byref(owner))
+        if owner.value in ours and user32.IsWindowVisible(wintypes.HWND(handle)):
+            kind, title = ctypes.create_unicode_buffer(200), ctypes.create_unicode_buffer(200)
+            user32.GetClassNameW(wintypes.HWND(handle), kind, 200)
+            user32.GetWindowTextW(wintypes.HWND(handle), title, 200)
+            found.append((handle, kind.value, title.value))
+        return True
+
+    user32.EnumWindows(each, 0)
+    return found
+
+
+def window(title):
+    return next((handle for handle, _, text in windows() if text == title), None)
+
+
+def dialog(what):
+    return wait(
+        lambda: next((h for h, kind, _ in windows() if kind == DIALOG), None), f"no {what}", 20
+    )
+
+
+def keys(text, enter=True):
+    """Type into whatever has the keyboard."""
+    typed = "".join("{" + c + "}" if c in "+^%~(){}[]" else c for c in text)
+    typed = typed.replace("'", "''") + ("{ENTER}" if enter else "")
+    powershell(
+        "Add-Type -AssemblyName System.Windows.Forms; "
+        f"[System.Windows.Forms.SendKeys]::SendWait('{typed}')"
+    )
+
+
+def web_view_connected():
+    """The dashboard's live feed: only a page that loaded, signed in and ran keeps it open."""
+    listing = subprocess.run(
+        ["netstat", "-ano", "-p", "TCP"], capture_output=True, text=True, check=True
+    ).stdout
+    pages = processes("msedgewebview2.exe")
+    return any(
+        parts[2] == "127.0.0.1:8787" and parts[3] == "ESTABLISHED" and int(parts[4]) in pages
+        for parts in map(str.split, listing.splitlines())
+        if len(parts) == 5
+    )
+
+
+def start_entry():
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN) as key:
+            return winreg.QueryValueEx(key, "QuotaMesh")[0]
+    except FileNotFoundError:
+        return None
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("installer", type=Path)
+    parser.add_argument("--screenshots", type=Path)
+    options = parser.parse_args()
+    if not os.environ.get("CI"):
+        raise SystemExit("This changes the computer it runs on. See the top of this file.")
+    if options.screenshots:
+        options.screenshots.mkdir(parents=True, exist_ok=True)
+
+    def shot(name):
+        if options.screenshots:
+            powershell(
+                "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; "
+                "$s = [System.Windows.Forms.SystemInformation]::VirtualScreen; "
+                "$b = New-Object System.Drawing.Bitmap $s.Width, $s.Height; "
+                "[System.Drawing.Graphics]::FromImage($b)"
+                ".CopyFromScreen($s.Location, [System.Drawing.Point]::Empty, $s.Size); "
+                f"$b.Save('{(options.screenshots / (name + '.png')).resolve()}')"
+            )
+
+    def passed(text):
+        print("ok  " + text, flush=True)
+
+    installed = Path(os.environ["LOCALAPPDATA"]) / "Programs/QuotaMesh"
+    program = str(installed / "QuotaMesh.exe")
+    menu = Path(os.environ["APPDATA"]) / "Microsoft/Windows/Start Menu/Programs/QuotaMesh.lnk"
+
+    def install():
+        subprocess.run(
+            [str(options.installer.resolve()), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"],
+            check=True,
+            timeout=300,
+        )
+
+    with TemporaryDirectory(prefix="quotamesh-windows-", ignore_cleanup_errors=True) as temporary:
+        root = Path(temporary).resolve()
+        home, data, recovery = root / "home", root / "data", root / "keys.qmr"
+        project = home / "Projects/shop"
+        project.mkdir(parents=True)
+        (home / "Pictures").mkdir()
+        (root / "more work").mkdir()
+        value = secrets.token_hex(12)
+        for folder in (project, home / "Pictures"):
+            (folder / ".env").write_text(f"APP_PASSWORD={value}\n", encoding="utf-8")
+        environment = os.environ | {"USERPROFILE": str(home), "QUOTAMESH_DATA_DIR": str(data)}
+
+        def launch(*arguments):
+            return subprocess.Popen([program, *arguments], env=environment)
+
+        def quit_app():
+            began = time.monotonic()
+            subprocess.run([program, "--quit"], env=environment, check=True, timeout=60)
+            wait(lambda: not processes("QuotaMesh.exe"), "the process stayed", 20)
+            assert not healthy()
+            return time.monotonic() - began
+
+        client = httpx.Client(base_url=ORIGIN, follow_redirects=True, trust_env=False)
+
+        def state():
+            return client.get("/api/state").json()
+
+        def sign_in():
+            key = (data / "gateway-key").read_text().strip()
+            bearer = {"Authorization": "Bearer " + key}
+            link = client.post("/api/session/link", headers=bearer).json()["url"]
+            client.get(link).raise_for_status()
+
+        def with_dialog(path, name, answer, body=None):
+            """Call something that opens a dialog, answer it, and return the reply."""
+            replies = []
+            asking = threading.Thread(
+                target=lambda: replies.append(client.post(path, json=body, timeout=60).json())
+            )
+            asking.start()
+            handle = dialog(f"{name} dialog")
+            time.sleep(2)
+            if answer is None:
+                shot(f"dialog-{name}")
+                user32.PostMessageW(handle, WM_CLOSE, 0, 0)
+            else:
+                keys(answer)
+            asking.join(30)
+            assert replies, f"the {name} dialog did not finish"
+            return replies[0]
+
+        try:
+            install()
+            assert Path(program).exists() and menu.exists()
+            passed("installed for this user, with a Start menu entry")
+
+            began = time.monotonic()
+            first = launch()
+            wait(healthy, "the app did not start")
+            passed(f"started in {time.monotonic() - began:.1f} s")
+            main_window = wait(lambda: window("QuotaMesh"), "no window")
+            wait(web_view_connected, "the window did not show the dashboard")
+            passed("the window is signed in and follows changes")
+
+            sign_in()
+            wait(lambda: state()["keys"] and not state()["scan"], "no key was found")
+            found = state()
+            assert found["desktop"] == "windows"
+            folders = [f["path"] for f in found["folders"]]
+            assert folders == [str(home / "Projects")], folders
+            assert [p["name"] for p in found["projects"]] == ["shop"]
+            passed("found the project and its key without being asked, and left Pictures alone")
+            assert found["settings"]["vault"] == "keychain", found["settings"]["vault"]
+            passed("the master key is in the Windows credential store")
+            time.sleep(2)
+            shot("home")
+
+            key = found["keys"][0]["id"]
+            client.post(f"/api/desktop/keys/{key}/copy").raise_for_status()
+            assert powershell("Get-Clipboard") == value
+            passed("copy reaches the clipboard")
+
+            client.post("/api/settings", json={"autostart": True}).raise_for_status()
+            assert start_entry() == f'"{program}" --background', start_entry()
+            client.post("/api/settings", json={"autostart": False}).raise_for_status()
+            assert start_entry() is None
+            passed("Start with Windows can be switched on and off")
+
+            listed = subprocess.run(
+                [str(installed / "quotamesh-cli.exe"), "list"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                env=environment | {"PYTHONUTF8": "1"},
+                check=True,
+            ).stdout
+            assert "shop" in listed and value not in listed, listed
+            passed("quotamesh-cli answers commands in a terminal")
+
+            body = {"passphrase": PASSPHRASE}
+            assert with_dialog("/api/desktop/folder", "folder", None) == {"path": None}
+            chosen = with_dialog("/api/desktop/folder", "folder", str(root / "more work"))
+            assert chosen == {"path": str(root / "more work")}, chosen
+            passed("the folder dialog works and can be cancelled")
+            url = "/api/desktop/recovery"
+            assert with_dialog(url, "recovery", None, body) == {"saved": False}
+            assert with_dialog(url, "recovery", str(recovery), body) == {"saved": True}
+            assert recovery.stat().st_size and value.encode() not in recovery.read_bytes()
+            passed("the save dialog writes a recovery file and can be cancelled")
+
+            user32.PostMessageW(main_window, WM_CLOSE, 0, 0)
+            wait(lambda: not window("QuotaMesh"), "the window did not close", 20)
+            time.sleep(2)
+            shot("closed")
+            assert healthy() and first.poll() is None
+            passed("closing the window leaves QuotaMesh running")
+            assert launch().wait(30) == 0
+            wait(lambda: window("QuotaMesh"), "the window did not come back", 20)
+            assert len(processes("QuotaMesh.exe")) == 1
+            passed("opening it again brings the window back, without a second copy")
+
+            install()
+            wait(lambda: not healthy(), "setup left the old version running", 5)
+            passed("an update stops the running app and replaces it")
+            launch("--background")
+            wait(healthy, "the app did not start again")
+            time.sleep(3)
+            assert not windows() and not web_view_connected(), windows()
+            passed("started with Windows it has no window")
+            assert launch().wait(30) == 0
+            wait(web_view_connected, "opening the running app did not show its window")
+            sign_in()
+            assert len(state()["keys"]) == 1
+            passed("the keys are still there")
+            passed(f"quit stops everything, in {quit_app():.1f} s")
+
+            subprocess.run(["cmdkey", "/delete:QuotaMesh"], check=True, capture_output=True)
+            launch()
+            dialog("question about the locked keys")
+            time.sleep(1)
+            shot("locked")
+            keys("")  # Yes is the default answer
+            wait(lambda: window("Choose your QuotaMesh recovery file"), "no file dialog", 20)
+            time.sleep(2)
+            keys(str(recovery))
+            wait(lambda: window("Open recovery file"), "no passphrase question", 20)
+            time.sleep(1)
+            shot("passphrase")
+            keys(PASSPHRASE)
+            wait(lambda: window("Your keys are restored"), "the keys were not restored", 30)
+            shot("restored")
+            keys("")
+            wait(web_view_connected, "the window did not open after restoring")
+            sign_in()
+            assert len(state()["keys"]) == 1
+            client.post(f"/api/desktop/keys/{state()['keys'][0]['id']}/copy").raise_for_status()
+            assert powershell("Get-Clipboard") == value
+            time.sleep(2)
+            shot("settings")
+            passed(
+                "with its master key lost, the app offers the recovery file and gets the key back"
+            )
+
+            client.post("/api/settings", json={"autostart": True}).raise_for_status()
+            subprocess.run(
+                [str(installed / "unins000.exe"), "/VERYSILENT", "/SUPPRESSMSGBOXES"],
+                check=True,
+                timeout=120,
+            )
+            wait(lambda: not Path(program).exists(), "the program was not removed", 60)
+            wait(lambda: not menu.exists(), "the Start menu entry was not removed", 20)
+            assert not processes("QuotaMesh.exe") and start_entry() is None
+            assert any(data.glob("*.db"))
+            passed("removing it stops it, cleans up and keeps the saved keys")
+        except BaseException:
+            print("windows:", windows())
+            shot("failed")
+            raise
+        finally:
+            subprocess.run(
+                ["taskkill", "/F", "/IM", "QuotaMesh.exe"], capture_output=True, check=False
+            )
+            subprocess.run(["cmdkey", "/delete:QuotaMesh"], capture_output=True, check=False)
+    print("QuotaMesh for Windows passed")
+
+
+if __name__ == "__main__":
+    main()

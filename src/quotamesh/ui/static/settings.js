@@ -58,7 +58,9 @@
       h('div', null, h('h2', null, 'Recovery file'), h('p', {class: 'muted'}, saved
         ? ['Last saved ', QM.time(saved), newer ? `. ${QM.count(newer, 'key')} added since then.` : '.']
         : 'Not saved yet. If this computer breaks, a recovery file brings your keys back.')),
-      button(saved ? 'Save a new one' : 'Save recovery file', () => QM.recoveryDialog(), saved ? '' : 'primary')),
+      h('div', {class: 'actions'},
+        QM.state.desktop && button('Restore from a file', event => QM.act(event.currentTarget, () => QM.api('/api/desktop/restore', {})), 'quiet'),
+        button(saved ? 'Save a new one' : 'Save recovery file', () => QM.recoveryDialog(), saved ? '' : 'primary'))),
     h('p', {class: 'muted small'}, settings.vault === 'keychain'
       ? 'Keys are encrypted. The master key is kept by your operating system’s credential store.'
       : 'Keys are encrypted. The master key is a file that only your user account can read.'));
@@ -74,11 +76,14 @@
       option('paid_checks', 'Test credit on Claude and OpenAI', 'These two show an empty balance only when asked to write something. QuotaMesh asks for one token when it finds a key, when it retries an empty one and when you press Check. That costs a tiny fraction of a cent.'));
   }
 
+  // How the desktop app starts when the person signs in to the computer.
+  QM.quietStart = () => `It opens ${QM.state.desktop === 'mac' ? 'in the menu bar' : 'next to the clock'}, without a window.`;
+
   function startup() {
     const {autostart} = QM.state.settings;
     if (autostart === null) return '';
-    const how = QM.state.desktop ? 'It opens in the menu bar, without a window.' : 'It runs in the background, without a window. Open it with `quotamesh open` or your bookmark.';
-    return h('section', {class: 'card'}, h('h2', null, QM.state.desktop ? 'Open at login' : 'Start with Windows'), h('label', {class: 'option'},
+    const how = QM.state.desktop ? QM.quietStart() : 'It runs in the background, without a window. Open it with `quotamesh open` or your bookmark.';
+    return h('section', {class: 'card'}, h('h2', null, QM.state.desktop === 'mac' ? 'Open at login' : 'Start with Windows'), h('label', {class: 'option'},
       h('input', {type: 'checkbox', name: 'autostart', checked: autostart, onchange: event => QM.act(event.target, () => QM.api('/api/settings', {autostart: event.target.checked}), 'Saved')}),
       h('span', null, h('strong', null, 'Start QuotaMesh when I sign in'), h('span', {class: 'muted'}, `Connected projects need it. ${how}`))));
   }

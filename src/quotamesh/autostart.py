@@ -1,7 +1,8 @@
 """Start QuotaMesh when the user signs in. Off until switched on in Settings.
 
-Windows uses this user's Run entry. The Mac app uses a launch agent in this user's Library. The
-command-line version on macOS and Linux has no switch.
+Windows uses this user's Run entry, for the app and the command-line version alike. The Mac app
+uses a launch agent in this user's Library. The command-line version on macOS and Linux has no
+switch.
 """
 
 from __future__ import annotations
@@ -17,9 +18,13 @@ NAME = "QuotaMesh"
 BUNDLE_ID = "io.github.yashsrivastava0.quotamesh"
 
 
+def in_app() -> bool:
+    """True inside a desktop app, not when the package runs from a terminal."""
+    return bool(getattr(sys, "frozen", False))
+
+
 def in_mac_app() -> bool:
-    """True inside QuotaMesh.app, not when the package runs from a terminal."""
-    return sys.platform == "darwin" and bool(getattr(sys, "frozen", False))
+    return sys.platform == "darwin" and in_app()
 
 
 def supported() -> bool:
@@ -28,6 +33,8 @@ def supported() -> bool:
 
 def command(port: int = 8787) -> str:
     """Runs without a console window. Quoted, because paths often contain spaces."""
+    if in_app():
+        return f'"{Path(sys.executable).with_name("QuotaMesh.exe")}" --background'
     python = Path(sys.executable)
     quiet = python.with_name("pythonw.exe")
     program = quiet if quiet.exists() else python

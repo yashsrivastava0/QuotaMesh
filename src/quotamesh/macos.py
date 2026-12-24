@@ -8,9 +8,7 @@ from __future__ import annotations
 
 import os
 import sys
-import threading
 from collections.abc import Callable
-from concurrent.futures import Future
 from pathlib import Path
 
 import AppKit
@@ -18,9 +16,7 @@ import Foundation
 import WebKit
 from PyObjCTools import AppHelper
 
-from quotamesh.desktop import DesktopError, Service, VaultLocked
-from quotamesh.recovery import restore
-from quotamesh.vault import VaultError
+from quotamesh.desktop import DesktopApp
 
 NAME = "QuotaMesh"
 SIZE, SMALLEST = (1180, 800), (720, 520)
@@ -28,22 +24,6 @@ CONCEALED = "org.nspasteboard.ConcealedType"  # Asks clipboard managers not to k
 OK = AppKit.NSModalResponseOK
 COMMAND = AppKit.NSEventModifierFlagCommand
 SHIFT = AppKit.NSEventModifierFlagShift
-
-
-def on_main(work: Callable):
-    """Run ``work`` on the main thread and return its result."""
-    if Foundation.NSThread.isMainThread():
-        return work()
-    future: Future = Future()
-
-    def run() -> None:
-        try:
-            future.set_result(work())
-        except Exception as exc:  # noqa: BLE001 - handed to the waiting thread
-            future.set_exception(exc)
-
-    AppHelper.callAfter(run)
-    return future.result()
 
 
 def bring_forward() -> None:
@@ -73,6 +53,9 @@ def open_outside(url) -> None:
 class MacShell:
     """The native dialogs and clipboard that ``routes/desktop.py`` offers the window."""
 
+    system = "mac"
+    app: MacApp
+
     def choose_folder(self) -> str | None:
         def ask():
             bring_forward()
@@ -82,7 +65,7 @@ class MacShell:
             panel.setMessage_("Choose a folder that holds your projects.")
             return str(panel.URL().path()) if panel.runModal() == OK else None
 
-        return on_main(ask)
+        return self.app.on_main(ask)
 
     def choose_save_file(self, name: str) -> Path | None:
         def ask():
@@ -92,7 +75,7 @@ class MacShell:
             panel.setMessage_("Keep this file somewhere other than this computer.")
             return Path(str(panel.URL().path())) if panel.runModal() == OK else None
 
-        return on_main(ask)
+        return self.app.on_main(ask)
 
     def copy(self, text: str) -> None:
         def write():
@@ -101,7 +84,10 @@ class MacShell:
             board.setString_forType_(text, AppKit.NSPasteboardTypeString)
             board.setString_forType_("", CONCEALED)
 
-        on_main(write)
+        self.app.on_main(write)
+
+    def restore(self) -> None:
+        self.app.later(self.app.restore)
 
 
 class Delegate(AppKit.NSObject):
@@ -129,8 +115,7 @@ class Delegate(AppKit.NSObject):
     def webView_decidePolicyForNavigationAction_decisionHandler_(self, view, action, decide):
         url = action.request().URL()
         address = str(url.absoluteString()) if url is not None else ""
-        origin = self.owner.service.origin
-        ours = address == "about:blank" or address == origin or address.startswith(origin + "/")
+        ours = self.owner.ours(address)
         if not ours:
             open_outside(url)
         decide(
@@ -149,14 +134,13 @@ class Delegate(AppKit.NSObject):
         self.owner.reload()
 
 
-class MacApp:
+class MacApp(DesktopApp):
     def __init__(self, background: bool):
-        self.background = background  # Opened at login: no window until asked for.
-        self.service = Service(MacShell())
+        shell = MacShell()
+        super().__init__(shell, background)
+        shell.app = self
         self.actions: list[Callable[[], None]] = []
-        self.window = self.view = self.status = self.activity = None
-        self.waiting: str | None = None  # A menu command chosen before the page was ready.
-        self.busy = threading.Lock()  # One start, stop or restore at a time.
+        self.view = self.status = self.activity = None
         self.app = AppKit.NSApplication.sharedApplication()
         self.app.setActivationPolicy_(AppKit.NSApplicationActivationPolicyRegular)
         self.delegate = Delegate.alloc().init()
@@ -177,39 +161,17 @@ class MacApp:
         )
         self.in_background(self.start)
 
-    def in_background(self, work: Callable[[], None]) -> None:
-        def run() -> None:
-            with self.busy:
-                work()
+    def later(self, work: Callable[[], object]) -> None:
+        AppHelper.callAfter(work)
 
-        threading.Thread(target=run, daemon=True).start()
+    def tell(self, title: str, text: str) -> None:
+        alert(title, text)
 
-    def start(self) -> None:
-        try:
-            self.service.start()
-        except VaultLocked as exc:
-            text = str(exc)
-            AppHelper.callAfter(lambda: self.locked(text))
-        except DesktopError as exc:
-            text = str(exc)
-            AppHelper.callAfter(lambda: self.failed(text))
-        else:
-            AppHelper.callAfter(self.started)
+    def offer_restore(self, text: str) -> bool:
+        return alert("Your keys are locked", text, ("Restore Recovery File…", "Quit")) == 0
 
-    def started(self) -> None:
-        if self.window is not None:
-            self.reload()
-        elif not self.background:
-            self.show()
-
-    def failed(self, text: str) -> None:
-        alert("QuotaMesh cannot start", text, ("Quit",))
+    def leave(self) -> None:
         self.app.terminate_(None)
-
-    def locked(self, text: str) -> None:
-        choice = alert("Your keys are locked", text, ("Restore Recovery File…", "Quit"))
-        if choice != 0 or not self.restore():
-            self.app.terminate_(None)
 
     def quitting(self) -> int:
         if self.window is not None:
@@ -217,7 +179,7 @@ class MacApp:
 
         def stop() -> None:
             self.service.stop()
-            AppHelper.callAfter(lambda: self.app.replyToApplicationShouldTerminate_(True))
+            self.later(lambda: self.app.replyToApplicationShouldTerminate_(True))
 
         self.in_background(stop)
         return AppKit.NSTerminateLater
@@ -266,53 +228,28 @@ class MacApp:
         url = Foundation.NSURL.URLWithString_(self.service.link())
         self.view.loadRequest_(Foundation.NSURLRequest.requestWithURL_(url))
 
-    def page(self, script: str) -> None:
-        """Run one of our own fixed commands in the dashboard."""
-        if not self.service.running:
-            return
-        self.show()
-        if self.view.isLoading():
-            self.waiting = script
-        else:
-            self.view.evaluateJavaScript_completionHandler_(script, None)
+    def loading(self) -> bool:
+        return self.view.isLoading()
 
-    def loaded(self) -> None:
-        script, self.waiting = self.waiting, None
-        if script:
-            self.view.evaluateJavaScript_completionHandler_(script, None)
+    def execute(self, script: str) -> None:
+        self.view.evaluateJavaScript_completionHandler_(script, None)
 
     # --- Recovery file ---------------------------------------------------------------------
 
-    def restore(self) -> bool:
-        """Ask for a recovery file and use it. False when the person cancelled."""
+    def ask_recovery_file(self) -> tuple[Path, str] | None:
         bring_forward()
         panel = AppKit.NSOpenPanel.openPanel()
         panel.setMessage_("Choose your QuotaMesh recovery file.")
         if panel.runModal() != OK:
-            return False
+            return None
         path = Path(str(panel.URL().path()))
         field = AppKit.NSSecureTextField.alloc().initWithFrame_(
             Foundation.NSMakeRect(0, 0, 260, 24)
         )
         text = "Type the passphrase you chose when you saved this file."
         if alert("Open recovery file", text, ("Restore", "Cancel"), field) != 0:
-            return False
-        passphrase = str(field.stringValue())
-        self.in_background(lambda: self.restore_from(path, passphrase))
-        return True
-
-    def restore_from(self, path: Path, passphrase: str) -> None:
-        self.service.stop()
-        try:
-            result = restore(self.service.data_dir, path.read_bytes(), passphrase)
-            title = "Your keys are restored"
-            text = f"Added {result['added']} of {result['total']} keys from the file."
-        except VaultError as exc:
-            title, text = "Nothing was restored", str(exc)
-        except OSError:
-            title, text = "Nothing was restored", "The file could not be read."
-        on_main(lambda: alert(title, text))
-        self.start()
+            return None
+        return path, str(field.stringValue())
 
     # --- Menus -----------------------------------------------------------------------------
 

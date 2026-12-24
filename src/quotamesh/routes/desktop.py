@@ -65,3 +65,10 @@ def save_recovery(request: Request, body: Passphrase):
         raise LibraryError("The recovery file could not be saved there.") from None
     request.app.state.activity.changed()
     return {"saved": True}
+
+
+@router.post("/restore")
+def restore_recovery(request: Request):
+    """Ask for a recovery file. QuotaMesh stops, adds its keys and starts again by itself."""
+    desktop_app(request).restore()
+    return {"asking": True}

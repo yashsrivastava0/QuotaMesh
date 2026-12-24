@@ -97,7 +97,7 @@ def snapshot(app) -> dict:
             "autostart": autostart.enabled() if autostart.supported() and not demo else None,
         },
         "demo": demo,
-        "desktop": app.state.desktop is not None,
+        "desktop": app.state.desktop.system if app.state.desktop else False,
     }
 
 

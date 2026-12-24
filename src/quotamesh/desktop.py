@@ -1,7 +1,8 @@
 """Runs QuotaMesh inside a desktop app: no terminal, no browser, one window.
 
-This part knows nothing about a particular system. The app supplies a :class:`Shell` with its
-native file dialogs and clipboard; ``routes/desktop.py`` lets the app's own window use it.
+This part knows nothing about a particular system. ``macos.py`` and ``windows.py`` each supply a
+:class:`Shell` with the native file dialogs and clipboard, which ``routes/desktop.py`` lets the
+app's own window use, and a :class:`DesktopApp` with the window itself.
 """
 
 from __future__ import annotations
@@ -10,6 +11,8 @@ import logging
 import sqlite3
 import threading
 import time
+from collections.abc import Callable
+from concurrent.futures import Future
 from pathlib import Path
 from typing import Protocol
 
@@ -19,6 +22,7 @@ from quotamesh.app import create_app
 from quotamesh.cli import port_available
 from quotamesh.config import data_directory
 from quotamesh.lifecycle import process_lock
+from quotamesh.recovery import restore
 from quotamesh.security import mint_bootstrap_token
 from quotamesh.vault import VaultError
 
@@ -39,11 +43,16 @@ class VaultLocked(DesktopError):
 class Shell(Protocol):
     """What a desktop app offers its own window. Called from worker threads."""
 
+    system: str  # "mac" or "windows"
+
     def choose_folder(self) -> str | None: ...
 
     def choose_save_file(self, name: str) -> Path | None: ...
 
     def copy(self, text: str) -> None: ...
+
+    def restore(self) -> None:
+        """Start asking for a recovery file, and return at once: QuotaMesh stops to use it."""
 
 
 class Service:
@@ -121,3 +130,144 @@ class Service:
         self._server.should_exit = True
         self._thread.join(timeout=STOP_SECONDS + 5)
         self.app = self._server = self._thread = None
+
+
+class DesktopApp:
+    """What the Mac and the Windows app share. Windows and dialogs live on the main thread."""
+
+    def __init__(self, shell: Shell, background: bool):
+        self.background = background  # Opened at login: no window until asked for.
+        self.service = Service(shell)
+        self.window = None
+        self.waiting: str | None = None  # A menu command chosen before the page was ready.
+        self.busy = threading.Lock()  # One start, stop or restore at a time.
+        self.asking = False
+
+    # --- Supplied by the system ------------------------------------------------------------
+
+    def later(self, work: Callable[[], object]) -> None:
+        """Run ``work`` on the main thread soon."""
+        raise NotImplementedError
+
+    def tell(self, title: str, text: str) -> None:
+        raise NotImplementedError
+
+    def offer_restore(self, text: str) -> bool:
+        """Say why the keys are locked. True when the person has a recovery file."""
+        raise NotImplementedError
+
+    def ask_recovery_file(self) -> tuple[Path, str] | None:
+        """The chosen recovery file and its passphrase, or None when cancelled."""
+        raise NotImplementedError
+
+    def show(self) -> None:
+        raise NotImplementedError
+
+    def reload(self) -> None:
+        """Sign the window in again and load the dashboard."""
+        raise NotImplementedError
+
+    def loading(self) -> bool:
+        raise NotImplementedError
+
+    def execute(self, script: str) -> None:
+        raise NotImplementedError
+
+    def leave(self) -> None:
+        """Quit the app."""
+        raise NotImplementedError
+
+    # --- Shared ----------------------------------------------------------------------------
+
+    def on_main(self, work: Callable):
+        """Run ``work`` on the main thread and wait for its result. Not for that thread itself."""
+        future: Future = Future()
+
+        def run() -> None:
+            try:
+                future.set_result(work())
+            except Exception as exc:  # noqa: BLE001 - handed to the waiting thread
+                future.set_exception(exc)
+
+        self.later(run)
+        return future.result()
+
+    def in_background(self, work: Callable[[], None]) -> None:
+        def run() -> None:
+            with self.busy:
+                work()
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def start(self) -> None:
+        try:
+            self.service.start()
+        except VaultLocked as exc:
+            text = str(exc)
+            self.later(lambda: self.locked(text))
+        except DesktopError as exc:
+            text = str(exc)
+            self.later(lambda: self.failed(text))
+        else:
+            self.later(self.started)
+
+    def started(self) -> None:
+        if self.window is not None:
+            self.reload()
+        elif not self.background:
+            self.show()
+
+    def failed(self, text: str) -> None:
+        self.tell("QuotaMesh cannot start", text)
+        self.leave()
+
+    def locked(self, text: str) -> None:
+        if not self.offer_restore(text) or not self.restore():
+            self.leave()
+
+    def restore(self) -> bool:
+        """Ask for a recovery file and use it. False when the person cancelled."""
+        if self.asking:
+            return False
+        self.asking = True
+        try:
+            chosen = self.ask_recovery_file()
+        finally:
+            self.asking = False
+        if chosen is None:
+            return False
+        self.in_background(lambda: self.restore_from(*chosen))
+        return True
+
+    def restore_from(self, path: Path, passphrase: str) -> None:
+        self.service.stop()
+        try:
+            result = restore(self.service.data_dir, path.read_bytes(), passphrase)
+            title = "Your keys are restored"
+            text = f"Added {result['added']} of {result['total']} keys from the file."
+        except VaultError as exc:
+            title, text = "Nothing was restored", str(exc)
+        except OSError:
+            title, text = "Nothing was restored", "The file could not be read."
+        self.on_main(lambda: self.tell(title, text))
+        self.start()
+
+    def ours(self, address: str) -> bool:
+        """True for the dashboard's own pages. Everything else opens in the person's browser."""
+        origin = self.service.origin
+        return address in {"about:blank", origin} or address.startswith(origin + "/")
+
+    def page(self, script: str) -> None:
+        """Run one of our own fixed commands in the dashboard."""
+        if not self.service.running:
+            return
+        self.show()
+        if self.loading():
+            self.waiting = script
+        else:
+            self.execute(script)
+
+    def loaded(self) -> None:
+        script, self.waiting = self.waiting, None
+        if script:
+            self.execute(script)

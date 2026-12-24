@@ -1,6 +1,6 @@
-"""The desktop app around the dashboard, apart from the Cocoa window itself.
+"""The desktop app around the dashboard, apart from the native windows themselves.
 
-``scripts/mac_app_smoke.py`` drives the real app on a Mac.
+``scripts/mac_app_smoke.py`` and ``scripts/windows_app_smoke.py`` drive the real apps.
 """
 
 import os
@@ -15,7 +15,7 @@ from test_library_api import client_for
 from quotamesh import autostart
 from quotamesh.app import create_app
 from quotamesh.demo import made_up
-from quotamesh.desktop import DesktopError, Service, VaultLocked
+from quotamesh.desktop import DesktopApp, DesktopError, Service, VaultLocked
 from quotamesh.library import Library
 from quotamesh.lifecycle import process_lock
 from quotamesh.recovery import export, restore
@@ -24,8 +24,10 @@ from quotamesh.store import Store
 
 
 class FakeShell:
+    system = "windows"
+
     def __init__(self, folder=None, save=None):
-        self.folder, self.save, self.copied = folder, save, []
+        self.folder, self.save, self.copied, self.asked = folder, save, [], 0
 
     def choose_folder(self):
         return self.folder
@@ -36,6 +38,49 @@ class FakeShell:
 
     def copy(self, text):
         self.copied.append(text)
+
+    def restore(self):
+        self.asked += 1
+
+
+class FakeApp(DesktopApp):
+    """An app whose main thread is whichever thread asks."""
+
+    def __init__(self, port, data_dir, chosen=None, background=False):
+        super().__init__(FakeShell(), background)
+        self.service = Service(FakeShell(), port, data_dir)
+        self.chosen, self.told, self.events, self.ready = chosen, [], [], True
+
+    def later(self, work):
+        work()
+
+    def in_background(self, work):
+        work()
+
+    def tell(self, title, text):
+        self.told.append(title)
+
+    def offer_restore(self, text):
+        return True
+
+    def ask_recovery_file(self):
+        return self.chosen
+
+    def show(self):
+        self.window = self.window or "window"
+        self.events.append("show")
+
+    def reload(self):
+        self.events.append("reload")
+
+    def loading(self):
+        return not self.ready
+
+    def execute(self, script):
+        self.events.append(script)
+
+    def leave(self):
+        self.events.append("leave")
 
 
 @pytest.fixture
@@ -65,6 +110,17 @@ def free_port():
 def test_only_folders_that_may_hold_projects_are_chosen(home):
     assert [folder.name for folder in likely_folders(home)] == ["Desktop", "Developer"]
     assert likely_folders(home / "absent") == []
+
+
+def test_folders_that_windows_keeps_in_onedrive_are_found(tmp_path):
+    for name in ("AppData/x", "Videos", "OneDrive/Desktop", "OneDrive/Pictures", "Projects"):
+        (tmp_path / name).mkdir(parents=True)
+    (tmp_path / "OneDrive - Shop Ltd/Documents").mkdir(parents=True)
+    assert [folder.relative_to(tmp_path).as_posix() for folder in likely_folders(tmp_path)] == [
+        "OneDrive/Desktop",
+        "OneDrive - Shop Ltd/Documents",
+        "Projects",
+    ]
 
 
 def test_the_usual_folders_are_added_once(home, tmp_path):
@@ -150,6 +206,16 @@ async def test_native_actions_need_the_app_and_its_signed_in_window(tmp_path):
         assert (await client.get("/api/state")).json()["desktop"] is False
 
 
+async def test_the_window_can_ask_for_a_recovery_file(tmp_path):
+    app = create_app(tmp_path, allow_test_host=True)
+    shell = app.state.desktop = FakeShell()
+    async with client_for(app) as client:
+        await client.get("/bootstrap", params={"token": app.state.bootstrap_token})
+        assert (await client.get("/api/state")).json()["desktop"] == "windows"
+        assert (await client.post("/api/desktop/restore")).json() == {"asking": True}
+    assert shell.asked == 1
+
+
 async def test_copy_uses_the_native_clipboard_and_never_returns_the_value(tmp_path):
     app = create_app(tmp_path, allow_test_host=True)
     value = made_up("", 24)
@@ -202,13 +268,62 @@ def test_open_at_login_in_the_mac_app(tmp_path, monkeypatch):
     assert not autostart.enabled()
 
 
-def test_a_recovery_file_brings_a_locked_app_back(tmp_path):
-    store = Store(tmp_path / "data")
+def test_start_with_windows_opens_the_app_and_not_its_commands(tmp_path, monkeypatch):
+    monkeypatch.setattr(autostart, "in_app", lambda: True)
+    monkeypatch.setattr(autostart.sys, "executable", str(tmp_path / "quotamesh-cli.exe"))
+    assert autostart.command() == f'"{tmp_path / "QuotaMesh.exe"}" --background'
+
+
+def locked_vault(folder):
+    """Data whose master key is lost, and a recovery file for it."""
+    store = Store(folder)
     typed = {"username": None, "note": None, "owner": None}
     Library(store).add_secret(name="Mail", value=made_up("", 24), **typed)
-    content = export(store, "correct horse")
+    file = folder.parent / "keys.qmr"
+    file.write_bytes(export(store, "correct horse"))
     store.close()
-    (tmp_path / "data" / "vault.key").unlink()
+    (folder / "vault.key").unlink()
+    return file
+
+
+def test_the_app_restores_shows_its_window_and_runs_menu_commands(home, tmp_path):
+    file = locked_vault(tmp_path / "data")
+    app = FakeApp(free_port(), tmp_path / "data", (file, "correct horse"))
+    app.start()
+    try:
+        assert app.told == ["Your keys are restored"] and app.events == ["show"]
+        app.ready = False
+        app.page("QM.addKey()")
+        assert "QM.addKey()" not in app.events
+        app.loaded()
+        app.loaded()
+        assert app.events == ["show", "show", "QM.addKey()"]
+        assert app.ours(app.service.link()) and app.ours("about:blank")
+        assert not app.ours(app.service.origin + ".example.com/")
+        assert not app.ours("https://example.com/")
+        app.chosen = (file, "wrong horse!")
+        assert app.restore() and app.told[-1] == "Nothing was restored"
+        assert app.service.running and app.events[-1] == "reload"
+    finally:
+        app.service.stop()
+
+
+def test_a_locked_app_leaves_when_no_file_is_chosen(tmp_path):
+    locked_vault(tmp_path / "data")
+    app = FakeApp(free_port(), tmp_path / "data")
+    app.start()
+    assert app.events == ["leave"] and not app.service.running
+
+
+def test_an_app_opened_at_login_has_no_window(home, tmp_path):
+    app = FakeApp(free_port(), tmp_path / "data", background=True)
+    app.start()
+    app.service.stop()
+    assert app.events == [] and app.window is None
+
+
+def test_a_recovery_file_brings_a_locked_app_back(tmp_path):
+    content = locked_vault(tmp_path / "data").read_bytes()
     service = Service(FakeShell(), free_port(), tmp_path / "data")
     with pytest.raises(VaultLocked):
         service.start()

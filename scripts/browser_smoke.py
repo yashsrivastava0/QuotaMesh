@@ -275,8 +275,9 @@ def first_run_journey(browser, shots, pause=0.0, **options):
 
 
 class DesktopDialogs:
-    """Stands in for the Mac app's native dialogs and clipboard."""
+    """Stands in for a desktop app's native dialogs and clipboard."""
 
+    system = "windows"
     folder = save = copied = None
 
     def choose_folder(self):
@@ -287,6 +288,9 @@ class DesktopDialogs:
 
     def copy(self, text):
         self.copied = text
+
+    def restore(self):
+        self.asked = True
 
 
 def desktop_journey(browser, shots):
@@ -336,6 +340,9 @@ def desktop_journey(browser, shots):
             (root / "elsewhere").mkdir()
             walk.button("Add folder").click()
             expect(page.get_by_text(dialogs.folder, exact=True)).to_be_visible()
+            walk.button("Restore from a file").click()
+            page.wait_for_function("!document.querySelector('[aria-busy]')")
+            assert dialogs.asked
             walk.shot("app-settings")
             assert not walk.problems, walk.problems
             context.close()
