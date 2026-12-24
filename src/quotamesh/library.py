@@ -196,7 +196,8 @@ class Library:
                 (utc_now(), len(files), identifier),
             )
             if first and new:
-                self._event(conn, "scanned", detail=f"{len(new)} keys in {folder.name}")
+                count = "1 key" if len(new) == 1 else f"{len(new)} keys"
+                self._event(conn, "scanned", detail=f"{count} in {folder.name}")
         return {
             "files": len(files),
             "keys": len(keys),
