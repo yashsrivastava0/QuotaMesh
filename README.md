@@ -6,12 +6,13 @@
 
 ### A local manager for the API keys in your projects
 
-[Quick start](#quick-start) · [How it works](#how-it-works) · [Connect](#connect-a-project) · [Commands](#commands) · [Privacy](#data-and-privacy) · [Limits](#limits) · [Troubleshooting](#troubleshooting) · [Development](#development)
+[Quick start](#quick-start) · [How it works](#how-it-works) · [Check-up](#check-up-of-a-project) · [Connect](#connect-a-project) · [Commands](#commands) · [Privacy](#data-and-privacy) · [Limits](#limits) · [Troubleshooting](#troubleshooting) · [Development](#development)
 
 </div>
 
 QuotaMesh finds the API keys, IDs and other secrets in your project folders by itself.
 It says which service and account each one belongs to, and whether it works, is empty or expires.
+It names what is wrong in your `.env` files and repairs it, and changes a leaked key everywhere.
 It keeps a connected project on a working key, using only keys paid by the same owner.
 It shares everything with your other computers, encrypted, through a folder you already have.
 It runs on your computer. No account, no server, no telemetry.
@@ -65,14 +66,15 @@ The dashboard has four pages: **Home** (what needs you, and recent changes), **K
 reveal, copy, check, tag, share), **Projects** (which key each one uses, kept `.env` files, Connect
 and Undo) and **Settings** (folders, your devices, checks, recovery file).
 
-More than a hundred situations it was built for, with the state of each, are in
-[the use cases](docs/use-cases.md).
+About 150 situations it was built for, with the state of each and the reports of developers behind
+them, are in [the use cases](docs/use-cases.md).
 
 ## Whose key is it?
 
 - **Account:** 59 services say which account or email a key belongs to when it is checked. A
   comment such as `# team@example.com password: …` beside a key is read too, and you can type the
-  email and password yourself. Claude, OpenAI and Gemini do not name the account.
+  email and password yourself. Claude and OpenAI tell only the ID of the organization: type the
+  email at one key, and it holds for all keys of that organization. Gemini tells nothing.
 - **Tags:** Public, Office, Personal, Client or any word of yours. Live, Test and Public are set
   by themselves when the key says so.
 - **End date:** read from the key, reported by the service, or typed by you. Home warns two weeks
