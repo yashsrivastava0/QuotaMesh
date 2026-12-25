@@ -407,11 +407,15 @@ KEY_BLOCK = "\n".join([BEGIN, *BODY, END])
 @pytest.mark.parametrize(
     "text",
     [
-        f"KEY = \"\"\"{KEY_BLOCK}\"\"\"\n",
+        f'KEY = """{KEY_BLOCK}"""\n',
         f"const key = `\n    {BEGIN}\n    " + "\n    ".join(BODY) + f"\n    {END}\n`;\n",
         f'{{ key: "{BEGIN}\\n' + "\\n".join(BODY) + f'\\n{END}\\n" }}\n',
-        f'key = ("{BEGIN}\\n"\n' + "".join(f'       "{row}\\n"\n' for row in BODY) + f'       "{END}")\n',
-        f'key = "{BEGIN}\\r\\n" +\n' + "".join(f"  '{row}\\r\\n' +\n" for row in BODY) + f'  "{END}";\n',
+        f'key = ("{BEGIN}\\n"\n'
+        + "".join(f'       "{row}\\n"\n' for row in BODY)
+        + f'       "{END}")\n',
+        f'key = "{BEGIN}\\r\\n" +\n'
+        + "".join(f"  '{row}\\r\\n' +\n" for row in BODY)
+        + f'  "{END}";\n',
         f"$key = '{BEGIN}' . \"\\n\" . '{BODY[0]}' . \"\\n\" . '{END}';\n",
     ],
     ids=["triple", "template", "escaped", "implicit", "plus", "php"],

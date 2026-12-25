@@ -164,7 +164,12 @@ def test_private_keys_webhooks_and_bot_tokens_stop_a_commit(repo):
     write(repo, "notify.js", f"send('{slack}')\nsend('{discord}')\nbot('{telegram}')\n")
     git(repo, "add", ".")
     code, lines = check(repo, "--staged")
-    assert code == 1 and starts(lines) == ["certs.py:1", "notify.js:1", "notify.js:2", "notify.js:3"]
+    assert code == 1 and starts(lines) == [
+        "certs.py:1",
+        "notify.js:1",
+        "notify.js:2",
+        "notify.js:3",
+    ]
     names = [line.rsplit("(", 1)[1].rstrip(").") for line in lines[:-1]]
     assert names == ["Private key", "Slack", "Discord webhook", "Telegram"]
     assert body.split("\n")[0] not in "".join(lines) and slack not in "".join(lines)
@@ -172,7 +177,11 @@ def test_private_keys_webhooks_and_bot_tokens_stop_a_commit(repo):
 
 def test_an_apple_key_file_is_reported_once(repo):
     body = "\n".join(fake("MIGTAgEAMBMG", 64) for _ in range(3))
-    write(repo, "AuthKey_ABC123DEFG.p8", f"-----BEGIN PRIVATE KEY-----\n{body}\n-----END PRIVATE KEY-----\n")
+    write(
+        repo,
+        "AuthKey_ABC123DEFG.p8",
+        f"-----BEGIN PRIVATE KEY-----\n{body}\n-----END PRIVATE KEY-----\n",
+    )
     git(repo, "add", ".")
     code, lines = check(repo, "--staged")
     assert code == 1 and len(lines) == 2 and lines[-1] == "1 problem."

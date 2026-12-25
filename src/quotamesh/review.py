@@ -83,7 +83,11 @@ def _keys(path: PurePath, content: bytes) -> Iterator[Note]:
             for found in filter(_real, read_content(content, path, reader).found):
                 if firebase and found.value.reveal().startswith("AIza"):
                     continue
-                if reader == "code" and found.match.service == "private_key" and found.line in lines:
+                if (
+                    reader == "code"
+                    and found.match.service == "private_key"
+                    and found.line in lines
+                ):
                     continue
                 places.add((found.line, service(found.match.service).name))
     for line, name in sorted(places):
