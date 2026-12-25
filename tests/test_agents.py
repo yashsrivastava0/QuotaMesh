@@ -238,6 +238,13 @@ async def test_setup_shows_the_agents_and_switches_them(world, app, browser, mon
     ]
     assert shown["owner_rules"] == [{"folder": str(world.work), "owner": "Company"}]
     assert shown["terminal"]["on_path"] is False and "-m quotamesh" in shown["terminal"]["command"]
+    # The page shows the rule on the home folder apart, as "everything else".
+    everything = {"folder": shown["home"], "owner": "Mine"}
+    assert shown["home"] == str(world.home.resolve())
+    ruled = await browser.post("/api/setup/owner-rules", json=everything)
+    assert everything in ruled.json()["owner_rules"]
+    await browser.post("/api/setup/owner-rules", json=everything | {"owner": None})
+    signals.clear()
 
     on = await browser.post("/api/setup/agents", json={"agent": "claude", "on": True})
     assert on.status_code == 200 and on.json()["agents"][0]["on"] is True
@@ -281,6 +288,7 @@ async def test_the_demo_leaves_your_settings_alone(world, app, browser, tmp_path
     (world.home / ".claude").mkdir()
     shown = (await browser.get("/api/setup")).json()
     assert not any(agent["on"] or agent["found"] for agent in shown["agents"])
+    assert shown["home"] == str(app.state.demo_folder.resolve())
     refused = await browser.post("/api/setup/agents", json={"on": True})
     assert refused.status_code == 400 and "demo" in refused.json()["error"]["message"]
     outside = {"folder": str(world.work), "owner": "Mine"}

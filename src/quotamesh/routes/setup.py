@@ -5,7 +5,10 @@
     {"agents": [{"id": "claude", "name": "Claude Code", "on": false, "found": true,
                  "type": "/keys"}, {"id": "codex", ..., "type": "$keys"}],
      "owner_rules": [{"folder": "/home/me/work", "owner": "Company"}],
+     "home": "/home/me",
      "terminal": {"command": "quotamesh", "on_path": true}}
+
+A rule on ``home`` says who pays for everything else on this computer.
 
 Both changes answer the same, with ``messages`` (to show the person) after switching an agent and
 ``changed`` (projects that got an owner) after a folder rule.
@@ -41,6 +44,8 @@ def view(app) -> dict:
             for agent, (name, typed) in agents.AGENTS.items()
         ],
         "owner_rules": app.state.library.owner_rules(),
+        # Resolved, as folder rules are. The demo's computer is its sample folder.
+        "home": str((app.state.demo_folder or Path.home()).resolve()),
         "terminal": agents.terminal(),
     }
 
