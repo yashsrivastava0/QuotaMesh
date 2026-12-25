@@ -71,7 +71,8 @@ def _real(found: Found) -> bool:
 FIREBASE = re.compile(rb"messagingSenderId|firebaseapp\.com|firebase_url|firebasestorage")
 
 
-def _keys(path: PurePath, content: bytes) -> Iterator[Note]:
+def _real_keys(path: PurePath, content: bytes) -> Iterator[tuple[int | None, str, str]]:
+    """Line, service and value of every real key that is written in a file."""
     if b"\0" in content[:8000]:
         return  # not text
     kind = "" if checkup.is_template(path.name) else file_kind(path.name, path.parent.name)
@@ -90,8 +91,21 @@ def _keys(path: PurePath, content: bytes) -> Iterator[Note]:
                 ):
                     continue
                 places.add((found.line, service(found.match.service).name))
-    for line, name in sorted(places):
+                yield found.line, service(found.match.service).name, found.value.reveal()
+
+
+def _keys(path: PurePath, content: bytes) -> Iterator[Note]:
+    for line, name in sorted({(line, name) for line, name, _ in _real_keys(path, content)}):
         yield Note(path.as_posix(), line, f"A real key is written here ({name}).")
+
+
+def _secrets(path: PurePath, content: bytes) -> Iterator[tuple[int | None, str, str]]:
+    """Line, variable and value of what a ``.env`` file holds. There the names tell a secret."""
+    with suppress(RecursionError):
+        for found in read_content(content, path, "env").found:
+            value = found.value.reveal()
+            if found.match.service != "database" or _elsewhere(value):
+                yield found.line, found.name, value
 
 
 def _leaks(path: PurePath, content: bytes, text: str) -> Iterator[Note]:
@@ -100,6 +114,21 @@ def _leaks(path: PurePath, content: bytes, text: str) -> Iterator[Note]:
         yield Note(path.as_posix(), None, text)
     else:
         yield from _keys(path, content)
+
+
+def _written(path: PurePath, content: bytes, before: bytes) -> list[Note]:
+    """The secrets that a change writes into a file which is in Git already."""
+    env = is_env(path) and not _aside(path)
+    read = _secrets if env else _real_keys
+    had = {value for _, _, value in read(path, before)}
+    new = {
+        (line, what)
+        for line, what, value in read(path, content)
+        if value not in had and value.encode("utf-8", "replace") not in before
+    }
+    about = "A new secret is written into this file, which is in Git"
+    text = about if env else "A real key is written here"
+    return [Note(path.as_posix(), line, f"{text} ({what}).") for line, what in sorted(new)]
 
 
 # --- Git ------------------------------------------------------------------------------------------
@@ -187,14 +216,30 @@ def _staged_files(folder: Path) -> dict[str, bytes]:
     return {path: content.get(name, b"") for path, name in names.items()}
 
 
-def staged(folder: Path) -> list[Note]:
+def leaking(
+    folder: Path, name: str, content: bytes, text: str, new_only: bool, ours: bool = False
+) -> list[Note]:
+    """What a commit of this file would take along. ``name`` is from the top of the repository.
+
+    With ``new_only``, as the commit hook asks, a file that the last commit has already counts only
+    for the secrets that the change writes into it. ``ours`` is as for ``_git``.
+    """
+    notes = list(_leaks(PurePosixPath(name), content, text))
+    if new_only and notes:
+        code, before = _git(folder, "cat-file", "blob", f"HEAD:{name}", ours=ours)
+        if not code:
+            return _written(PurePosixPath(name), content, before)
+    return notes
+
+
+def staged(folder: Path, new_only: bool = False) -> list[Note]:
     """What the next commit would take along that should stay on this computer."""
     if not folder.is_dir():
         raise ReviewError(UNREADABLE)
     return [
         note
         for path, content in sorted(_staged_files(folder).items())
-        for note in _leaks(PurePosixPath(path), content, STAGED)
+        for note in leaking(folder, path, content, STAGED, new_only, ours=True)
     ]
 
 

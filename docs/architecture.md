@@ -332,7 +332,9 @@ run the same commands.
 - The skill tells the agent to run `keys --check --json`, fill with `keys --yes`, ask `why` after a
   401, 402 or 429, and leave typing a key to the person (`add`).
 - `hook session-start` adds one short note when the project lacks a key. `hook plan` names the
-  services a finished plan needs. `hook commit` stops a commit that would take a key along.
+  services a finished plan needs. `hook commit` stops a commit that would take a key along. A file
+  that the last commit has already counts only for the secrets that the change writes into it;
+  `quotamesh check` still reports the file.
 - The hooks read the database directly, need no server, add nothing to it, and stay silent on any
   error.
 - The first answer to "who pays" covers the whole computer, because the keys to copy sit in other

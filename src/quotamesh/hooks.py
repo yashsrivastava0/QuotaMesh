@@ -17,7 +17,7 @@ import re
 import shlex
 import sys
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 from quotamesh.config import data_directory
 
@@ -285,6 +285,15 @@ HEREDOC = re.compile(
 )
 BEFORE = frozenset(["env", "command", "builtin", "exec", "time", "nohup", "nice", "sudo"])
 BEFORE |= {"stdbuf", "then", "do", "else", "if", "while", "{", "!"}
+# Programs that run the command after them, and their options whose value is a word of its own.
+RUNNERS = {
+    "nice": {"-n", "--adjustment"},
+    "sudo": {"-u", "-g", "--user", "--group"},
+    "timeout": {"-s", "--signal", "-k", "--kill-after"},
+    "xargs": {"-n", "-I", "-d", "-P", "-L", "-a", "-E", "-s"}
+    | {"--max-args", "--max-procs", "--delimiter", "--arg-file", "--max-chars"},
+}
+RUNNERS["gtimeout"] = RUNNERS["timeout"]
 SHELLS = frozenset(["bash", "sh", "zsh", "dash", "ash"])
 GIT_VALUE = frozenset(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"])
 COMMIT_VALUE = frozenset(
@@ -380,18 +389,35 @@ def _commit(folder: Path, arguments: list[str]) -> list[Look]:
     return looks
 
 
+def _program(word: str) -> str:
+    return word.replace("\\", "/").rpartition("/")[2].lower().removesuffix(".exe")
+
+
+def _unwrapped(words: list[str]) -> tuple[list[str], bool]:
+    """The command without what runs it, and whether ``xargs`` gives it more words."""
+    fed = False
+    while words:
+        runner = _program(words[0])
+        if not (words[0] in BEFORE or runner in RUNNERS or re.match(r"[A-Za-z_]\w*=", words[0])):
+            break
+        words = words[1:]
+        while words and words[0].startswith("-"):
+            words = words[2 if words[0] in RUNNERS.get(runner, ()) else 1 :]
+        if runner.endswith("timeout"):
+            words = words[1:]  # how long to wait
+        fed |= runner == "xargs"
+    return words, fed
+
+
 def checks(command: str, folder: Path, depth: int = 0) -> list[Look]:
     """What to look at before a shell command runs. Empty unless it makes a Git commit."""
     added: list[Look] = []
     result: list[Look] = []
     for words in _split(command):
-        while words and (words[0] in BEFORE or re.match(r"[A-Za-z_]\w*=", words[0])):
-            words = words[1:]
-            while words and words[0].startswith("-"):
-                words = words[1:]
+        words, fed = _unwrapped(words)
         if not words:
             continue
-        program = words[0].replace("\\", "/").rpartition("/")[2].lower().removesuffix(".exe")
+        program = _program(words[0])
         if program in {"cd", "pushd"} and len(words) > 1:
             folder = _to(folder, words[-1])
         elif program in SHELLS and depth < 2:
@@ -406,7 +432,11 @@ def checks(command: str, folder: Path, depth: int = 0) -> list[Look]:
                     place = _to(place, arguments[1])
                 arguments = arguments[2 if arguments[0] in GIT_VALUE else 1 :]
             if arguments[:1] in (["add"], ["stage"]):
-                if look := _add(place, arguments[1:]):
+                named = arguments[1:]
+                if fed:  # which files is not known before it runs: look at all that changed
+                    kept = {"-u", "--update", "-n", "--dry-run"}
+                    named = [*(word for word in named if word in kept), ":/"]
+                if look := _add(place, named):
                     added.append(look)
             elif arguments[:1] == ["commit"]:
                 result += [Look(place), *added, *_commit(place, arguments[1:])]
@@ -432,7 +462,7 @@ def _working(review, look: Look) -> list:
         if file.is_symlink() or not file.is_file():
             continue
         content = file.read_bytes() if file.stat().st_size <= MAX_CODE else b""
-        notes += review._leaks(PurePosixPath(relative), content, ADDED)
+        notes += review.leaking(look.folder, relative, content, ADDED, new_only=True)
     return notes
 
 
@@ -455,7 +485,10 @@ def commit(data: dict) -> str | None:
     found: dict[str, None] = {}  # in order, without repeats
     for look in looks:
         try:
-            notes = review.staged(look.folder) if look.flags is None else _working(review, look)
+            if look.flags is None:
+                notes = review.staged(look.folder, new_only=True)
+            else:
+                notes = _working(review, look)
         except (review.ReviewError, OSError):
             continue
         for note in notes:

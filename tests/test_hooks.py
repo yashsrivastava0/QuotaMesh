@@ -10,7 +10,7 @@ from pathlib import Path
 
 import agent_world
 import pytest
-from agent_world import git, write
+from agent_world import ANOTHER_OPENAI, git, write
 from test_recognize import OPENAI
 
 from quotamesh import hooks
@@ -152,6 +152,16 @@ ALL = ("--modified", "--others", "--exclude-standard")
         ("FOO=1 env git -c a.b=c commit", [STAGED]),
         ("bash -lc 'git commit -m x'", [STAGED]),
         ('git commit -m "$(cat <<\'EOF\'\nsay "hi"\nit\'s done\nEOF\n)"', [STAGED]),
+        ("timeout 60 git commit -m x", [STAGED]),
+        ("timeout -k 5 --signal TERM 2m git commit -m x", [STAGED]),
+        ("nice -n 10 timeout --kill-after=5 60 git commit", [STAGED]),
+        ("git ls-files -m | xargs git add && git commit", [STAGED, ("/p", ALL, (":/",))]),
+        ("cat f | xargs -n 1 -I {} git add -- {} && git commit", [STAGED, ("/p", ALL, (":/",))]),
+        (
+            "find . -name '*.py' -print0 | xargs -0 git add -f; git commit",
+            [STAGED, ("/p", ALL, (":/",))],
+        ),
+        ("echo a | xargs echo git commit", []),
         ("git status 2>&1 | grep commit", []),
         ("git log --grep commit", []),
         ("echo git commit", []),
@@ -188,6 +198,57 @@ def test_an_env_file_is_kept_out_and_ignored_files_are_no_problem(world):
     assert hook(world, "commit", bash("git add -A && git commit -m x")) == ""
     assert ".env" in reason(hook(world, "commit", bash("git add -f .env && git commit -m x")))
     assert hook(world, "commit", bash("git add app.py && git commit -m x")) == ""
+
+
+def commit_file(world, name: str, text: str) -> None:
+    write(world.shop / name, text)
+    git(world.shop, "add", "-f", name)
+    git(world.shop, "commit", "-qm", "start")
+
+
+@pytest.mark.parametrize("name", [".env", ".env.production", "config/.env"])
+@pytest.mark.parametrize(
+    "held",
+    [
+        "APP_NAME=shop\nAPI_URL=https://api.example.com\n",
+        f"APP_NAME=shop\nOPENAI_API_KEY={OPENAI}\n",
+    ],
+)
+def test_a_change_without_a_secret_to_an_env_file_in_git_is_no_problem(world, name, held):
+    commit_file(world, name, held)
+    changed = held.replace("APP_NAME=shop", "APP_NAME=shop\nLOG_LEVEL=debug")
+    write(world.shop / name, changed)
+    assert hook(world, "commit", bash("git commit -am x")) == ""
+    assert hook(world, "commit", bash(f"git add -f {name} && git commit -m x")) == ""
+    git(world.shop, "add", "-f", name)
+    assert hook(world, "commit", bash("git commit -m x")) == ""
+    # ``quotamesh check`` still says that the file is in Git.
+    assert world.run("check", "--staged").exit_code == 1
+
+
+@pytest.mark.parametrize(
+    "line",
+    [f"OPENAI_API_KEY={OPENAI}", "ADMIN_PASSWORD=Xk9-pLq2-vB7n", "# OLD_KEY=" + OPENAI],
+)
+def test_a_new_secret_in_an_env_file_in_git_is_stopped(world, line):
+    commit_file(world, ".env.shared", "APP_NAME=shop\n")
+    write(world.shop / ".env.shared", f"APP_NAME=shop\n{line}\n")
+    for command in ("git commit -am x", "git add .env.shared && git commit -m x"):
+        said = reason(hook(world, "commit", bash(command)))
+        assert "- .env.shared:2: " in said and "git rm --cached" not in said
+        assert "Xk9-pLq2" not in said
+    git(world.shop, "add", "-f", ".env.shared")
+    said = reason(hook(world, "commit", bash("git commit -m x")))
+    assert "- .env.shared:2: " in said and "git rm --cached" not in said
+
+
+def test_a_code_file_in_git_that_holds_a_key_can_still_be_changed(world):
+    commit_file(world, "app.py", f'key = "{OPENAI}"\n')
+    write(world.shop / "app.py", f'key = "{OPENAI}"\nx = 1\n')
+    assert hook(world, "commit", bash("git commit -am x")) == ""
+    write(world.shop / "app.py", f'key = "{OPENAI}"\nother = "{ANOTHER_OPENAI}"\n')
+    said = reason(hook(world, "commit", bash("git commit -am x")))
+    assert "- app.py:2: " in said and "app.py:1" not in said
 
 
 def test_commit_all_looks_at_changed_files(world):
