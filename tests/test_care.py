@@ -859,7 +859,7 @@ def test_a_file_that_is_too_long_is_named_and_left_alone(library, code):
     plan = wiring.plan_replace(library, old, library.add_successor(old, NEW_CLAUDE))
     assert [row["name"] for row in plan.kept] == ["ANTHROPIC_API_KEY"] and not plan.changes
     assert "1000 lines, so change it by hand" in plan.kept[0]["reason"]
-    assert file.read_text() == text
+    assert file.read_text(encoding="utf-8") == text
 
 
 @pytest.mark.skipif(os.name == "nt", reason="needs symbolic links")
