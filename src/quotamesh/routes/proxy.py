@@ -45,6 +45,7 @@ MAX_FIRST_EVENT = 256 * 1024
 MAX_JSON_COPY = 32 * 1024 * 1024
 PROBE_EVERY = 60  # seconds before a key that is known to be blocked may be tried again
 PROBES = 2  # such tries in one request
+STREAM_IDLE = 600  # seconds a reply may send nothing before it is given up
 BUSY_AGAIN = 5  # seconds, when running calls may use up a spending limit
 ANSWER_TOKENS = 4096  # assumed for a call that does not say how long its answer may be
 BLOB_TOKENS = 2000  # about what one attached picture or file costs
@@ -362,6 +363,19 @@ class Reply:
     chunks: AsyncIterator[bytes] | None = None
 
 
+async def steady(chunks: AsyncIterator[bytes]) -> AsyncIterator[bytes]:
+    """The same chunks, given up when none arrives for ``STREAM_IDLE`` seconds."""
+    while True:
+        try:
+            async with asyncio.timeout(STREAM_IDLE):
+                chunk = await anext(chunks)
+        except StopAsyncIteration:
+            return
+        except TimeoutError:
+            raise httpx.ReadTimeout("The reply stopped arriving.") from None
+        yield chunk
+
+
 async def send(client: httpx.AsyncClient, method: str, call: Call, headers) -> Reply:
     request = client.build_request(
         method, call.url, headers={**call.headers, **headers}, content=call.body or None
@@ -370,7 +384,7 @@ async def send(client: httpx.AsyncClient, method: str, call: Call, headers) -> R
     try:
         kind = upstream.headers.get("content-type", "").split(";")[0].strip().lower()
         reply = Reply(upstream.status_code, upstream.headers, upstream=upstream)
-        reply.chunks = upstream.aiter_bytes()
+        reply.chunks = steady(upstream.aiter_bytes())
         if reply.status >= 400:
             async for chunk in reply.chunks:
                 reply.content += chunk

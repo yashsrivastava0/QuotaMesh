@@ -196,10 +196,11 @@ A connected project calls `/px/<service>/<path>`.
    daily quota or no access to the model. A bad request goes back as it is. An unreachable service
    gives 502 without trying other keys.
 5. It switches only before any part of the answer has been passed on. For a stream, the first
-   event is read before anything is sent.
+   event is read before anything is sent. A reply that sends nothing for 10 minutes is given up.
 6. A key known to be blocked is tried again at most once a minute, two per request, so a recharge
    or early reset is noticed by the next call. A project's only key is always tried.
-7. Rate limits are remembered per key and model.
+7. Rate limits are remembered per key and model. Calls refused together count as one refusal
+   when the wait has to be guessed.
 8. When no key can answer, the error has the shape the service's SDK expects: 429 with
    `retry-after`, 402 (no credit or spending limit) or 401. The header `x-quotamesh-key` names the
    key that answered.

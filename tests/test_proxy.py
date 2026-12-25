@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import UTC, datetime, timedelta
 
@@ -502,6 +503,83 @@ async def test_openai_streams_are_counted_without_showing_it(library, call, upst
     response = await call(path, asked, headers=headers)
     assert response.content == content + extra + done
     assert json.loads(upstream.requests[-1].content) == asked
+
+
+class Slow(httpx.AsyncByteStream):
+    """Chunks with a pause before each. ``hang`` then sends nothing more until closed."""
+
+    def __init__(self, chunks, pause=0.0, hang=False):
+        self.chunks, self.pause, self.hang, self.closed = chunks, pause, hang, False
+
+    async def __aiter__(self):
+        for chunk in self.chunks:
+            await asyncio.sleep(self.pause)
+            yield chunk
+        if self.hang:
+            await asyncio.Event().wait()
+
+    async def aclose(self):
+        self.closed = True
+
+
+def slow(stream, kind="text/event-stream"):
+    return httpx.Response(200, headers={"content-type": kind}, stream=stream)
+
+
+@pytest.fixture
+def impatient(monkeypatch):
+    monkeypatch.setattr("quotamesh.routes.proxy.STREAM_IDLE", 0.2)
+
+
+async def test_a_stream_that_goes_quiet_ends_with_an_error(impatient, library, call, upstream):
+    start = events(*STREAM[:2])
+    stream = Slow([start], hang=True)
+    upstream.answers[CLAUDES[0]] = slow(stream)
+    body = {"model": "claude-haiku-4-5", "stream": True}
+    response = await asyncio.wait_for(call(body=body), 5)
+    assert response.content.startswith(start) and b"interrupted" in response.content
+    assert stream.closed
+    assert library.store.recent_attempts()[0]["outcome"] == "MID_STREAM_FAILURE"
+
+
+async def test_a_stream_that_never_starts_is_given_up(impatient, call, upstream):
+    stream = Slow([], hang=True)
+    upstream.answers[CLAUDES[0]] = slow(stream)
+    response = await asyncio.wait_for(call(body={"model": "claude-haiku-4-5", "stream": True}), 5)
+    assert response.status_code == 502 and stream.closed
+
+
+async def test_a_plain_reply_that_goes_quiet_is_cut_off(impatient, library, call, upstream):
+    stream = Slow([b'{"type": '], hang=True)
+    upstream.answers[CLAUDES[0]] = slow(stream, "application/json")
+    with pytest.raises(httpx.ReadTimeout):
+        await asyncio.wait_for(call(), 5)
+    assert stream.closed
+    assert library.store.recent_attempts()[0]["outcome"] == "MID_STREAM_FAILURE"
+
+
+async def test_a_slow_stream_that_keeps_coming_is_left_alone(impatient, call, upstream):
+    chunks = [events(item) for item in STREAM] + [events({"type": "ping"})] * 2
+    upstream.answers[CLAUDES[0]] = slow(Slow(chunks, 0.05))  # 0.3 seconds in all
+    response = await call(body={"model": "claude-haiku-4-5", "stream": True})
+    assert response.content == b"".join(chunks)
+
+
+async def test_a_burst_of_throttled_calls_blocks_the_key_briefly(app, call):
+    gate = asyncio.Event()
+
+    async def throttled(request):
+        await gate.wait()
+        return httpx.Response(429, json={"error": {"type": "rate_limit_error"}})
+
+    app.state.client = httpx.AsyncClient(transport=httpx.MockTransport(throttled))
+    calls = [asyncio.create_task(call()) for _ in range(30)]
+    await asyncio.sleep(0.5)
+    gate.set()
+    assert {r.status_code for r in await asyncio.gather(*calls)} == {429}
+    with app.state.store.connection() as conn:
+        assert [row["strikes"] for row in conn.execute("SELECT strikes FROM quota_state")] == [1]
+    await app.state.client.aclose()
 
 
 # --- Counting ------------------------------------------------------------------------------

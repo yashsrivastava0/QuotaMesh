@@ -72,8 +72,11 @@ def create_app(
         transport=upstream_transport,
         verify=tls_context(),
         follow_redirects=False,
-        # Reads are bounded by profile deadlines and the gateway's post-commit idle timeout.
-        timeout=httpx.Timeout(connect=5, read=None, write=10, pool=5),
+        # Reads are bounded by profile deadlines and the idle timeouts of the gateway and the
+        # proxy. Writing is slow to finish when a large upload goes over a slow link.
+        timeout=httpx.Timeout(connect=5, read=None, write=600, pool=30),
+        # Agents make many long calls at once, and each one holds a connection.
+        limits=httpx.Limits(max_connections=1000, max_keepalive_connections=100),
     )
 
     @asynccontextmanager
