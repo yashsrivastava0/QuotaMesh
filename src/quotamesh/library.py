@@ -1461,13 +1461,18 @@ class Library:
         label = clean(name)
         if not label or not value.strip() or len(value) > MAX_VALUE:
             raise LibraryError("Enter a name and a value.")
-        match = recognize("API_KEY", value)
+        match, testable = recognize("API_KEY", value), True
         if not match or not match.certain:
-            known = identify(re.sub(r"\W+", "_", label), value)
-            match = known or Match("password", "password", False)
+            # Typed under the name of a variable, it is read as a scan reads that line.
+            variable = re.fullmatch(r"[A-Z][A-Z0-9_]+", label)
+            match = recognize(label, value) if variable else None
+            match = match or identify(re.sub(r"\W+", "_", label), value)
+            match = match or Match("password", "password", False)
+            testable = not not_an_api_key(label, match)
         tags = tuple(tags_for("", value, match))
         user, place = clean(username, 200), website(site)
         found = Found(label, Secret(value), match, 1, False, label, user, tags=tags, site=place)
+        found = replace(found, testable=testable)
         if found.username and EMAIL.fullmatch(found.username):
             found = replace(found, email=found.username)
         with self.store.connection() as conn:

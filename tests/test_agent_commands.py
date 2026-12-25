@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 import agent_world
 import pytest
 from agent_world import ANOTHER_OPENAI, GROQ, RESEND, git, write
-from test_recognize import CLAUDE, OPENAI
+from test_recognize import CLAUDE, HEX, OPENAI, fake
 
 from quotamesh import autostart, cli_agent
 from quotamesh.envfile import parse_env
@@ -174,6 +174,28 @@ def test_add_appends_a_new_line(world):
     assert "Added it to .env." in result.output
     assert env(world.shop / ".env") == {"APP_NAME": "shop", "RESEND_API_KEY": RESEND}
     assert ".env" in (world.shop / ".gitignore").read_text()
+
+
+@pytest.mark.parametrize(
+    ("name", "value", "service", "testable"),
+    [
+        ("MISTRAL_API_KEY", fake("", 32), "mistral", True),
+        ("DEEPSEEK_API_KEY", fake("sk-", 32, HEX), "deepseek", True),
+        ("COHERE_API_KEY", fake("", 40), "cohere", True),
+        ("TOGETHER_API_KEY", fake("", 64, HEX), "together", True),
+        ("TWILIO_AUTH_TOKEN", fake("", 32, HEX), "twilio", True),
+        ("VERCEL_TOKEN", fake("", 24), "vercel", True),
+        ("LLM_API_KEY", fake("", 40), "unknown", False),
+        ("STRIPE_WEBHOOK_SECRET", fake("", 32), "stripe", False),
+        ("SMTP_PASSWORD", "correct-horse-battery", "password", False),
+    ],
+)
+def test_add_knows_a_value_by_its_variable_as_scanning_does(world, name, value, service, testable):
+    assert world.run("add", name, "--stdin", input=value).exit_code == 0
+    saved = world.library().key_for_value(value)
+    assert saved["provider_id"] == service
+    if service not in {"unknown", "password"}:
+        assert bool(saved["testable"]) is testable
 
 
 @pytest.mark.parametrize(
