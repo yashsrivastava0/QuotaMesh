@@ -153,7 +153,7 @@
     const secrets = project.keys.map(QM.key).filter(key => key && key.kind !== 'id');
     return h('section', {class: 'card project'},
       h('div', {class: 'key-name'}, h('h2', null, project.project), h('span', {class: 'muted small path'},
-        [project.device && `On ${project.device}`, QM.count(secrets.length, 'key'), project.remote].filter(Boolean).join(' · '))),
+        [...(project.left ? [`Kept from ${project.device}, which no longer shares`] : [project.device && `On ${project.device}`, QM.count(secrets.length, 'key')]), project.remote].filter(Boolean).join(' · '))),
       h('ul', {class: 'rows'}, project.files.map(file => h('li', {class: 'issue'},
         h('div', {class: 'key-name'}, h('strong', null, file.file), h('span', {class: 'muted'}, STATES[file.state] || ['Saved ', QM.time(file.saved_at)])),
         h('div', {class: 'actions'}, button('Show', event => keptFile(file, `${file.file} from ${project.device}`, file.state === 'missing' && here, event.currentTarget), '', {'aria-label': `Show ${file.file} of ${project.project} from ${project.device}`}),

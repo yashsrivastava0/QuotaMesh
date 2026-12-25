@@ -153,6 +153,8 @@ carries: OneDrive, iCloud Drive, Dropbox, a network folder or a USB stick.
   from outside; it stays as an entry of its own.
 - A project of another device is one here by its Git address, or by its name together with a key or
   file that both have. Otherwise the person chooses the folder.
+- When a device stops sharing, or its file is gone, the others forget where it used the keys. The
+  keys and its `.env` copies stay, as those copies may be the only ones left.
 - What arrives is checked like typed input. An address to send a key to is never taken from it.
 - A **one-time share** is the same package for chosen keys, without notes, credit and the password of the account,
   sealed with a fresh code of 16 letters and digits, as text that starts with `quotamesh-share:`.

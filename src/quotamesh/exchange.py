@@ -435,8 +435,14 @@ def join_device(library: Library, device: dict[str, str], package: dict[str, Any
 
 
 def leave_device(library: Library, device: str) -> None:
-    """Forget where another device uses keys. The keys themselves stay."""
+    """Forget where another device uses keys. The keys and its copies of ``.env`` files stay.
+
+    A device with copies keeps its row, which they belong to, and an empty ``synced_at`` says
+    that it no longer shares. These copies may be the only ones left.
+    """
     with library.store.connection() as conn:
-        for table in ("remote_places", "env_files"):
-            conn.execute(f"DELETE FROM {table} WHERE device_id=?", (device,))
-        conn.execute("DELETE FROM devices WHERE id=?", (device,))
+        conn.execute("DELETE FROM remote_places WHERE device_id=?", (device,))
+        if conn.execute("SELECT 1 FROM env_files WHERE device_id=?", (device,)).fetchone():
+            conn.execute("UPDATE devices SET synced_at='' WHERE id=?", (device,))
+        else:
+            conn.execute("DELETE FROM devices WHERE id=?", (device,))

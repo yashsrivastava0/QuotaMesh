@@ -2349,7 +2349,7 @@ class Library:
         """Projects on the person's other devices, with the files that can be created here."""
         found: dict[tuple, dict[str, Any]] = {}
         with self.store.connection() as conn:
-            devices = {r["id"]: r["name"] for r in conn.execute("SELECT id,name FROM devices")}
+            devices = {r["id"]: r for r in conn.execute("SELECT id,name,synced_at FROM devices")}
             rows = [
                 {"project_id": None, **dict(row)}
                 for query in (
@@ -2369,7 +2369,8 @@ class Library:
             if place not in found:
                 local = self._local_project(row)
                 found[place] = {
-                    "device": devices[row["device_id"]],
+                    "device": devices[row["device_id"]]["name"],
+                    "left": not devices[row["device_id"]]["synced_at"],  # it shares no longer
                     "device_id": row["device_id"],
                     "project": there(row["project"]),
                     "remote": row["remote"],

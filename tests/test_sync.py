@@ -319,13 +319,59 @@ def test_stopping_takes_this_device_out(cloud, windows, mac):
     code = pair(cloud, windows, mac)
     assert windows.sync.code() == code
     mac.sync.stop()
-    assert mac.sync.view()["folder"] is None and mac.library.elsewhere() == []
+    assert mac.sync.view()["folder"] is None and mac.sync.view()["devices"] == []
     assert "anthropic" in mac.saved()  # the keys stay
     assert mac.library.store.setting("sync_key") is None
     windows.sync.run()
     assert windows.sync.view()["devices"] == []
     with pytest.raises(LibraryError, match="is off"):
         mac.sync.code()
+
+
+def kept(device) -> list[tuple]:
+    """(device, project, left, file) of every copy that came from another device."""
+    return [
+        (p["device"], p["project"], p["left"], f["file"])
+        for p in device.library.elsewhere()
+        for f in p["files"]
+    ]
+
+
+def test_the_copies_of_a_device_that_stops_sharing_are_kept(cloud, windows, mac):
+    windows.project("shop", ENV)
+    pair(cloud, windows, mac)
+    assert kept(mac) == [("Windows PC", "shop", False, ".env")]
+    windows.sync.stop()
+    mac.sync.run()
+    assert kept(mac) == [("Windows PC", "shop", True, ".env")]
+    assert mac.sync.view()["devices"] == [] and mac.saved()["anthropic"]["elsewhere"] == []
+    assert not mac.sync.run()  # nothing more to tell
+    target = mac.root / "shop"
+    target.mkdir()
+    mac.library.put_back(mac.library.elsewhere()[0]["files"][0]["id"], str(target))
+    assert (target / ".env").read_text() == ENV
+
+
+def test_stopping_keeps_the_copies_of_the_others_here(cloud, windows, mac):
+    windows.project("shop", ENV)
+    pair(cloud, windows, mac)
+    mac.sync.stop()
+    assert kept(mac) == [("Windows PC", "shop", True, ".env")]
+
+
+def test_a_file_that_vanishes_and_returns_loses_and_doubles_nothing(cloud, windows, mac):
+    windows.project("shop", ENV)
+    pair(cloud, windows, mac)
+    mine = windows.sync.view()["device"]["id"]
+    file, away = cloud / FOLDER / f"{mine}.qms", cloud.with_name("away.qms")
+    file.rename(away)
+    mac.sync.run()
+    assert kept(mac) == [("Windows PC", "shop", True, ".env")]
+    away.rename(file)  # the same file, with the same size and time
+    mac.sync.run()
+    assert kept(mac) == [("Windows PC", "shop", False, ".env")]
+    assert [d["name"] for d in mac.sync.view()["devices"]] == ["Windows PC"]
+    assert mac.saved()["anthropic"]["elsewhere"]
 
 
 def test_the_folder_key_and_code_are_sealed_in_the_database(cloud, windows):

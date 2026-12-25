@@ -251,6 +251,8 @@ class Sync:
         for device in self._others() - present:
             leave_device(self.library, device)
             changed = True
+            # Its file may come back exactly as it was, and is then read again.
+            self.seen = {name: state for name, state in self.seen.items() if device not in name}
         self.unread &= listed.keys()
         return changed, UNREAD if self.unread else None
 
@@ -265,14 +267,18 @@ class Sync:
         self.store.set_setting("sync_written", digest)
 
     def _others(self) -> set[str]:
+        """The other devices that share now."""
         with self.store.connection() as conn:
-            rows = conn.execute("SELECT id FROM devices WHERE id!=?", (RECOVERED["id"],))
+            rows = conn.execute(
+                "SELECT id FROM devices WHERE id!=? AND synced_at!=''", (RECOVERED["id"],)
+            )
             return {row["id"] for row in rows}
 
     def view(self) -> dict[str, Any]:
         with self.store.connection() as conn:
             rows = conn.execute(
-                "SELECT * FROM devices WHERE id!=? ORDER BY name", (RECOVERED["id"],)
+                "SELECT * FROM devices WHERE id!=? AND synced_at!='' ORDER BY name",
+                (RECOVERED["id"],),
             )
             devices = [dict(row) for row in rows]
         folder = self.folder()

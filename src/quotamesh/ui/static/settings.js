@@ -161,7 +161,7 @@
       h('li', {class: 'issue'}, h('div', {class: 'key-name'}, h('span', {class: 'inline-field'}, name), h('span', {class: 'muted'}, 'This device', sync.synced_at && [' · updated ', QM.time(sync.synced_at)])),
         button('Stop sharing', async event => {
           const control = event.currentTarget;
-          if (await QM.confirm('Stop sharing on this device?', 'All keys stay on this device and on the others. Changes no longer travel between them.', 'Stop sharing', false)) QM.act(control, () => QM.api('/api/devices', undefined, 'DELETE'), 'Done');
+          if (await QM.confirm('Stop sharing on this device?', 'All keys and copies of .env files stay on this device and on the others. Changes no longer travel between them.', 'Stop sharing', false)) QM.act(control, () => QM.api('/api/devices', undefined, 'DELETE'), 'Done');
         }, 'quiet')),
       sync.devices.map(device => h('li', {class: 'issue'}, h('div', {class: 'key-name'}, h('strong', null, device.name), h('span', {class: 'muted'}, device.system, device.system && ' · ', 'last change ', QM.time(device.synced_at))))),
       !sync.devices.length && h('li', {class: 'issue muted'}, 'No other device yet. Install QuotaMesh there, choose the same folder and enter the code.')));
