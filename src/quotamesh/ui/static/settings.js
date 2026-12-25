@@ -31,6 +31,86 @@
         }, 'quiet')))) : h('p', {class: 'muted'}, 'No folders yet.'));
   }
 
+  // --- Who pays, and the coding agents -----------------------------------------------------------
+
+  // Folder rules and agent settings are not part of the page's state, so they are asked for apart.
+  let setup = null, said = [], reading = 0;
+  // What a change answers is newer than anything that was still being asked for.
+  const answered = result => { reading++; setup = result; };
+  async function readSetup() {
+    const mine = ++reading;
+    const now = await QM.load('/api/setup');
+    if (!now || mine !== reading || JSON.stringify(now) === JSON.stringify(setup)) return;
+    setup = now;
+    draw();
+  }
+
+  // Windows does not tell large and small letters apart.
+  const sameFolder = (a, b) => a === b || (/^[a-z]:/i.test(a) && a.toLowerCase() === b.toLowerCase());
+  const payer = (folder, owner, control) => QM.act(control, async () => {
+    const result = await QM.api('/api/setup/owner-rules', {folder, owner});
+    answered(result);
+    return result;
+  }, result => (result.changed ? `Saved. ${QM.count(result.changed, 'project')} got a payer.` : 'Saved'));
+
+  const addRule = () => QM.pickFolder(folder => {
+    const dialog = QM.dialog('Who pays for this folder?', h('div', {class: 'stack'},
+      h('p', {class: 'path'}, folder),
+      QM.ownerSelect(null, async owner => { if (owner && await payer(folder, owner)) dialog.close(); }, 'Who pays for this folder'),
+      h('div', {class: 'actions end'}, button('Cancel', () => dialog.close()))), 'small');
+    dialog.querySelector('select').focus();
+  });
+
+  function payers() {
+    if (!setup) return '';
+    const {home, owner_rules: rules} = setup;
+    const rest = rules.find(rule => sameFolder(rule.folder, home));
+    const row = ({title, path, folder = title, owner, label, remove}) => h('li', {class: 'owner-row'},
+      h('span', {class: 'key-name'}, h('strong', {class: 'path'}, title), path && h('span', {class: 'muted path'}, path)),
+      QM.ownerSelect(owner, name => payer(folder, name), label),
+      remove);
+    const everything = rest?.folder || home;
+    return h('section', {class: 'card'},
+      h('h2', null, 'Who pays'),
+      h('p', {class: 'muted'}, 'A project takes its payer from the closest folder. A payer you chose yourself is never changed.'),
+      h('ul', {class: 'rows'},
+        row({title: 'Everything else on this computer', path: everything, folder: everything, owner: rest?.owner || null, label: 'Who pays for everything else on this computer'}),
+        rules.filter(rule => rule !== rest).map(rule => row({title: rule.folder, owner: rule.owner, label: `Who pays for ${rule.folder}`,
+          remove: button('Remove', event => payer(rule.folder, null, event.currentTarget), 'quiet', {'aria-label': `Remove the payer of ${rule.folder}`})}))),
+      h('div', {class: 'actions'}, button('Add a folder', addRule)));
+  }
+
+  function agents() {
+    if (!setup) return '';
+    const {demo} = QM.state;
+    const change = (event, agent, on) => QM.act(event.currentTarget, async () => {
+      const result = await QM.api('/api/setup/agents', {agent, on});
+      answered(result);
+      said = result.messages;
+    });
+    const none = !setup.agents.some(agent => agent.on);
+    // Without a choice the server sets up what it finds on this computer, or both.
+    const found = setup.agents.filter(agent => agent.found);
+    const command = `${setup.terminal.command} agent on`;
+    const row = agent => h('li', {class: 'issue'},
+      h('div', {class: 'key-name'}, h('strong', null, agent.name),
+        h('span', {class: 'muted wrap'}, !demo && !agent.on && !agent.found && 'Not found on this computer. ', 'Type ', h('code', null, agent.type), ' in a project.')),
+      h('span', {class: agent.on ? 'status working' : 'status off'}, agent.on ? 'On' : 'Off'),
+      !demo && button(agent.on ? 'Turn off' : 'Turn on', event => change(event, agent.id, !agent.on), '', {'aria-label': `${agent.on ? 'Turn off' : 'Turn on'} ${agent.name}`}));
+    return h('section', {class: 'card'},
+      h('div', {class: 'card-head'},
+        h('div', null, h('h2', null, 'Coding agents'),
+          h('p', {class: 'muted'}, 'Let Claude Code and Codex give your projects their keys, so you never paste a key into a chat.')),
+        !demo && none && h('div', {class: 'actions'}, button(found.length === 1 ? `Set up ${found[0].name}` : 'Set up both', event => change(event, null, true), 'primary'))),
+      demo && h('p', {class: 'notice good'}, 'This is the demo, so your coding agents stay as they are. Run ', h('code', null, 'quotamesh start'), ' to set them up.'),
+      h('ul', {class: 'rows'}, setup.agents.map(row)),
+      said.length > 0 && h('ul', {class: 'notice good'}, said.map(text => h('li', null, text))),
+      h('ul', {class: 'tips muted small'},
+        !said.some(text => text.includes('/hooks')) && h('li', null, 'Codex: open ', h('code', null, '/hooks'), ' once and trust the new hooks.'),
+        h('li', null, 'While this is on, Claude Code’s ', h('code', null, '/plan'), ' opens plan mode instead of its side panel.'),
+        h('li', null, 'In a terminal: ', h('code', null, command), ' ', QM.copyButton('Copy', command, 'small'))));
+  }
+
   // A browser does not say whether a download arrived, so the person does.
   function askSaved(form, dialog, name, snapshot, onsaved) {
     const question = h('p', {tabindex: -1}, h('strong', null, 'Did the file save?'), ` Look for ${name}, usually in your Downloads folder. QuotaMesh counts it only after you say yes.`);
@@ -180,20 +260,29 @@
   function startup() {
     const {autostart} = QM.state.settings;
     if (autostart === null) return '';
-    const how = QM.state.desktop ? QM.quietStart() : 'It runs in the background, without a window. Open it with `quotamesh open` or your bookmark.';
-    return h('section', {class: 'card'}, h('h2', null, QM.state.desktop === 'mac' ? 'Open at login' : 'Start with Windows'), h('label', {class: 'option'},
+    const how = QM.state.desktop ? QM.quietStart() : ['It runs in the background, without a window. Open it with ', h('code', null, 'quotamesh open'), ' or your bookmark.'];
+    return h('section', {class: 'card'}, h('h2', null, 'Keep running'), h('label', {class: 'option'},
       h('input', {type: 'checkbox', name: 'autostart', checked: autostart, onchange: event => QM.act(event.target, () => QM.api('/api/settings', {autostart: event.target.checked}), 'Saved')}),
-      h('span', null, h('strong', null, 'Start QuotaMesh when I sign in'), h('span', {class: 'muted'}, `Connected projects need it. ${how}`))));
+      h('span', null, h('strong', null, 'Start QuotaMesh when I sign in'), h('span', {class: 'muted'}, 'Connected projects need it. ', how))));
   }
 
   // In display order.
-  QM.settingsSections = [folders, places, devices, checks, recovery, startup];
+  QM.settingsSections = [folders, payers, agents, places, devices, checks, recovery, startup];
+
+  function draw() {
+    if (root.isConnected && !QM.busy(root)) QM.fill(root, QM.settingsSections.map(section => section()));
+  }
 
   QM.views['/settings'] = {
     title: 'Settings',
-    mount(area) { root = h('div', {class: 'stack'}); area.append(h('div', {class: 'page-head'}, h('h1', null, 'Settings')), root); },
+    mount(area) {
+      said = [];
+      root = h('div', {class: 'stack'});
+      area.append(h('div', {class: 'page-head'}, h('h1', null, 'Settings')), root);
+    },
     update() {
-      if (!QM.busy(root)) QM.fill(root, QM.settingsSections.map(section => section()));
+      draw();
+      readSetup();
     },
   };
 }
