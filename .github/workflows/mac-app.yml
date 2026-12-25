@@ -2,6 +2,7 @@ name: Mac app
 
 # Builds QuotaMesh.app on real Macs, drives it, and keeps the disk images for 30 days.
 on:
+  workflow_call:
   workflow_dispatch:
   push:
     paths:

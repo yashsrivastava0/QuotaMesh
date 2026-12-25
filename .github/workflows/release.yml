@@ -44,6 +44,43 @@ jobs:
         with:
           name: release-distributions
           path: dist/
+  mac-app:
+    needs: build
+    uses: ./.github/workflows/mac-app.yml
+  windows-app:
+    needs: build
+    uses: ./.github/workflows/windows-app.yml
+  # A draft, so nothing is public until somebody reads it and presses Publish.
+  draft-release:
+    needs: [build, mac-app, windows-app]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-distributions
+          path: release
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: QuotaMesh-*
+          path: release
+          merge-multiple: true
+      - name: Put the installers and packages into a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          cd release
+          rm -f SHA256SUMS.txt
+          sha256sum * > SHA256SUMS.txt
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" * --clobber
+          else
+            gh release create "$RELEASE_TAG" * --draft --verify-tag --title "QuotaMesh ${RELEASE_TAG#v}" \
+              --notes "Mac: the .dmg files. Windows: the -setup.exe. Apps are not signed yet."
+          fi
   publish:
     if: inputs.publish
     needs: build
