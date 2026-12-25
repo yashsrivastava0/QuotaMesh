@@ -26,6 +26,7 @@ ASIDE = frozenset(
 )
 CERTIFICATES = (".crt", ".cer", ".pem")
 MAX_FOLDERS = 60
+LINK = "A link to a file in another place, so it was not followed"
 
 
 def noticed(name: str) -> bool:
@@ -69,7 +70,11 @@ def read(
             try:
                 if checkup.is_template(entry.name) and entry.is_file(follow_symlinks=False):
                     templates.append(Path(entry.path))
-                if file_kind(entry.name, os.path.basename(folder)) != "env" or is_link(entry):
+                if file_kind(entry.name, os.path.basename(folder)) != "env":
+                    continue
+                if is_link(entry):
+                    if not entry.is_dir():
+                        unread[name] = LINK
                     continue
                 if not entry.is_file(follow_symlinks=False):
                     if not entry.is_dir(follow_symlinks=False):
@@ -82,6 +87,15 @@ def read(
             except (OSError, EnvFileError) as exc:
                 unread[name] = str(exc) if isinstance(exc, EnvFileError) else UNREADABLE
     return files, templates
+
+
+def missing(
+    root: Path, files: dict[str, str], templates: list[Path], unread: Iterable[str]
+) -> list[checkup.Missing]:
+    """What the example files ask for in vain, except where a file could not be read."""
+    unknown = {file.rpartition("/")[0] for file in unread if file not in files}
+    gaps = checkup.missing(root, files, templates)
+    return [gap for gap in gaps if not any(_inside(gap.target, folder) for folder in unknown)]
 
 
 def certificate(file: Path) -> str | None:
@@ -125,6 +139,10 @@ def _lost(library, project: dict[str, Any], files: dict[str, str]) -> list[dict[
             at = datetime.fromtimestamp(changed, UTC).isoformat()
             result.append({"file": file, "versions": versions, "accident": accident, "at": at})
     return result
+
+
+def _names(lost: dict[str, Any]) -> list[str]:
+    return [name for version in lost["versions"] for name in version["names"]]
 
 
 def _newer(root: Path, template: str, target: str) -> bool:
@@ -201,8 +219,6 @@ def overview(library, project: dict[str, Any], found: Iterable[Path]) -> dict[st
     folders = folders_of(root, (file for file in found if not file.name.endswith(CERTIFICATES)))
     unread: dict[str, str] = {}
     files, templates = read(root, folders, unread)
-    # What a file says that could not be read is unknown, so nothing is missing for sure there.
-    unknown = {file.rpartition("/")[0] for file in unread if file not in files}
     ends = {
         file.relative_to(root).as_posix(): certificate(file)
         for file in found
@@ -214,8 +230,7 @@ def overview(library, project: dict[str, Any], found: Iterable[Path]) -> dict[st
         "examples": sorted(path.relative_to(root).as_posix() for path in templates),
         "missing": [
             asdict(gap) | {"newer": gap.exists and _newer(root, gap.template, gap.target)}
-            for gap in checkup.missing(root, files, templates)
-            if not any(_inside(gap.target, folder) for folder in unknown)
+            for gap in missing(root, files, templates, unread)
         ],
         "unread": [{"file": file, "why": why} for file, why in sorted(unread.items())],
         "odd": [
@@ -253,9 +268,11 @@ def look(library, project: dict[str, Any], found: Iterable[Path] = ()) -> dict[s
         known |= {root / row["file"] for row in before["certificates"]}
     result = overview(library, project, known)
     if result != before:
-        told = {(row["file"], row["at"]) for row in before["lost"]} if before else set()
+        told = (
+            {(row["file"], n) for row in before["lost"] for n in _names(row)} if before else set()
+        )
         for row in result["lost"]:
-            if row["accident"] and (row["file"], row["at"]) not in told:
+            if row["accident"] and {(row["file"], name) for name in _names(row)} - told:
                 library.event("lost", project_id=project["id"], detail=row["file"])
         with library.store.connection() as conn:
             conn.execute(

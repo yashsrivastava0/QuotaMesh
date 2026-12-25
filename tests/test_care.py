@@ -17,10 +17,12 @@ from cryptography.x509.oid import NameOID
 from test_library import write
 from test_recognize import CLAUDE, OPENAI, fake
 
-from quotamesh import care, fill, wiring
+from quotamesh import care, checkup, fill, launch, review, wiring
 from quotamesh.check import Result
+from quotamesh.exchange import collect_device, join_device
 from quotamesh.library import Library, LibraryError
 from quotamesh.monitor import FileWatch
+from quotamesh.recognize import TOKEN_PREFIX
 from quotamesh.scan import read_pasted
 from quotamesh.store import Store
 
@@ -565,3 +567,291 @@ def test_the_check_up_ignores_what_is_only_an_illustration(library, code):
         "packages/api/.env.example"
     ]
     assert care.folders_of(code / "shop", [code / "elsewhere/.env"]) == [""]
+
+
+# --- What is written and shown ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("value", ["ab'cd\\ef9012", "ab'c\"d-9ef0123", '"unclosed-9ef0123'])
+def test_a_preview_hides_a_value_however_it_is_written(library, code, value):
+    line = "DB_PASSWORD=" + (value if value[0] == '"' else checkup.quoted(value)) + "\n"
+    file = write(code / "shop/.env", f"{line}ANTHROPIC_API_KEY={CLAUDE}\n")
+    scan(library, code)
+    options = {"file": ".env", "values": {"DB_PASSWORD": {"text": "new'\\-value-1"}}}
+    view = fill.prepare(library, project(library)["id"], "fill", options).view(library)
+    shown = view["changes"][0]["lines"][0]
+    assert shown["old"].startswith("DB_PASSWORD=") and shown["new"].startswith("DB_PASSWORD=")
+    assert "9" not in shown["old"] and "value" not in shown["new"]
+    assert file.read_text().startswith(line)
+
+
+def test_lines_come_back_as_programs_read_them(library, code):
+    """The quotes decide whether ``\\n`` is a line break, and a comment is part of the line."""
+    key = "-----BEGIN PRIVATE KEY-----\\n" + fake("", 64) + "\\n-----END PRIVATE KEY-----\\n"
+    text = f"FIREBASE_KEY=\"{key}\"\nexport STRIPE_SECRET_KEY='{STRIPE}'  # ask Anna\n"
+    file = write(code / "shop/.env", text)
+    scan(library, code)
+    file.write_text("PORT=1\n")
+    library.scan_file(str(file))
+    names = ["FIREBASE_KEY", "STRIPE_SECRET_KEY"]
+    view = do(library, project(library)["id"], "restore", file=".env", names=names)
+    assert file.read_text() == "PORT=1\n" + text
+    assert "Anna" not in json.dumps(view) and STRIPE not in json.dumps(view)
+    with pytest.raises(LibraryError, match="there again"):
+        fill.prepare(library, project(library)["id"], "restore", {"file": ".env", "names": names})
+    # A saved key gets such quotes as well, in another project and when it is copied.
+    number = next(k["id"] for k in library.all_keys() if k["variable"] == "FIREBASE_KEY")
+    assert library.as_env([number]) == f'FIREBASE_KEY="{key}"\n'
+
+
+def test_a_file_for_the_shell_gets_lines_for_the_shell(library, code):
+    file = write(
+        code / "shop/.envrc", f"export ANTHROPIC_API_KEY={CLAUDE}\nexport DB_PASS=a1b2c3d4\n"
+    )
+    scan(library, code)
+    values = {"DATABASE_URL": {"text": "postgres://u:p@db.example.com/x?a=1&b=2"}}
+    do(library, project(library)["id"], "fill", file=".envrc", values=values)
+    assert file.read_text().endswith(
+        'export DATABASE_URL="postgres://u:p@db.example.com/x?a=1&b=2"\n'
+    )
+    old = next(k["id"] for k in library.all_keys() if k["variable"] == "DB_PASS")
+    new = library.add_successor(old, "e5&f6;g7h8")
+    wiring.replace(library, old, new, wiring.plan_replace(library, old, new).version(library))
+    assert "export DB_PASS='e5&f6;g7h8'\n" in file.read_text()
+
+
+def test_a_comment_behind_a_value_stays(library, code):
+    file = write(
+        code / "shop/.env",
+        f"ANTHROPIC_API_KEY={CLAUDE}\nSTRIPE_SECRET_KEY=“{STRIPE}”  # ask Anna\nMAIL_KEY=  # soon\n",
+    )
+    scan(library, code)
+    do(library, project(library)["id"], "repair", file=".env")
+    do(library, project(library)["id"], "fill", file=".env", values={"MAIL_KEY": {"text": "x1"}})
+    assert file.read_text() == (
+        f"ANTHROPIC_API_KEY={CLAUDE}\nSTRIPE_SECRET_KEY={STRIPE}  # ask Anna\nMAIL_KEY=x1  # soon\n"
+    )
+
+
+def test_a_comment_in_place_of_a_value_is_no_value(library, code):
+    note = "# from the dashboard"
+    write(code / "shop/.env", f"ANTHROPIC_API_KEY={CLAUDE}\nDB_PASSWORD= {note}\nCOLOR=#fff\n")
+    write(code / "shop/.env.example", f"DB_PASSWORD=\nMAIL_TOKEN=   {note}\nPORT=3000  # any\n")
+    scan(library, code)
+    assert [key["service"] for key in library.all_keys()] == ["anthropic"]
+    gap = project(library)["checkup"]["missing"][0]
+    assert (gap["needed"], gap["preset"]) == (["MAIL_TOKEN"], ["PORT"])
+    assert not project(library)["checkup"]["odd"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs named pipes")
+def test_pipes_and_other_encodings_do_not_stop_a_check_up(library, code):
+    root = code / "shop"
+    write(root / ".env", f"ANTHROPIC_API_KEY={CLAUDE}\n")
+    (root / ".env.example").write_bytes("ANTHROPIC_API_KEY=\nMAIL_TOKEN=\n".encode("utf-16"))
+    for name in ("Dockerfile", ".env.sample"):
+        os.mkfifo(root / name)
+    scan(library, code)
+    assert project(library)["checkup"]["missing"][0]["needed"] == ["MAIL_TOKEN"]
+    assert any("MAIL_TOKEN is missing" in note.text for note in review.folder(root))
+    options = {"file": ".env.local", "values": {"A": {"text": "1"}}}
+    with pytest.raises(LibraryError, match="could not be read"):
+        fill.prepare(library, project(library)["id"], "fill", options | {"template": ".env.sample"})
+    view = do(library, project(library)["id"], "fill", **options, template=".env.example")
+    assert view["changes"][0]["new"]
+    assert (root / ".env.local").read_text() == "ANTHROPIC_API_KEY=\nMAIL_TOKEN=\nA=1\n"
+
+
+# --- Changed keys in a connected project, and back again --------------------------------------------
+
+
+def connected(library, code):
+    """The project ``shop`` with one connected key, and its number."""
+    library.store.set_setting("recovery_saved_at", "2999-01-01T00:00:00+00:00")
+    write(code / "shop/.env", f"PORT=1\nANTHROPIC_API_KEY={CLAUDE}\n")
+    scan(library, code)
+    number, site = project(library)["id"], "http://127.0.0.1:8787"
+    library.update_project(number, {"owner": "Company"})
+    plan = wiring.plan_connect(library, number, site)
+    wiring.connect(library, number, site, plan.version(library))
+    return number
+
+
+def takes_over(library, old, value):
+    new = library.add_successor(old, value)
+    plan = wiring.plan_replace(library, old, new)
+    assert value not in json.dumps(plan.view(library))
+    return new, wiring.replace(library, old, new, plan.version(library), retire=True)
+
+
+def test_a_connected_project_gets_the_new_key_too(library, code):
+    number, file = connected(library, code), code / "shop/.env"
+    before, old = file.read_text(), library.all_keys()[0]["id"]
+    new, result = takes_over(library, old, NEW_CLAUDE)
+    assert result == {"files": 1, "retired": True}  # nothing here needs the old one any more
+    assert file.read_text() == before and TOKEN_PREFIX in before
+    assert [p["connected"] for p in saved(library, "Claude")["places"] if not p["gone"]] == [True]
+    assert [k["id"] for k in library.keys_for(library.project(number), "anthropic")] == [new]
+    started = launch.values(library.store, code / "shop")
+    assert started["ANTHROPIC_API_KEY"].startswith(TOKEN_PREFIX)
+    kept = library.kept_file(project(library)["files"][0]["id"])["content"]
+    assert kept == f"PORT=1\nANTHROPIC_API_KEY={NEW_CLAUDE}\n"
+    library.remove_key(old)  # Undo does not need it either
+    assert wiring.disconnect(library, number) == {"files": 1, "missed": [], "left": []}
+    assert file.read_text() == kept
+
+
+def test_going_back_to_the_earlier_key_puts_it_in_use_again(library, code):
+    write(code / "shop/.env", f"ANTHROPIC_API_KEY={CLAUDE}\n")
+    scan(library, code)
+    library.update_project(project(library)["id"], {"owner": "Company"})
+    first = library.all_keys()[0]["id"]
+    second, _ = takes_over(library, first, NEW_CLAUDE)
+    assert takes_over(library, second, CLAUDE)[0] == first
+    assert saved(library, "Claude")["id"] == first and not library.key(first)["replaced_at"]
+    assert library.key(second)["replaced_at"]
+    shop = library.project(project(library)["id"])
+    assert [key["id"] for key in library.keys_for(shop, "anthropic")] == [first]
+
+
+def test_a_replaced_key_stays_replaced_when_another_clock_is_ahead(library, code, tmp_path):
+    write(code / "shop/.env", f"ANTHROPIC_API_KEY={CLAUDE}\n")
+    scan(library, code)
+    old, ahead = library.all_keys()[0]["id"], "2999-01-01T00:00:00+00:00"
+    with library.store.connection() as conn:
+        conn.execute("UPDATE credentials SET edited_at=? WHERE id=?", (ahead, old))
+    other, device = Library(Store(tmp_path / "other")), {"id": "a" * 16, "name": "A", "system": ""}
+    join_device(other, device, collect_device(library))
+    takes_over(library, old, NEW_CLAUDE)
+    join_device(other, device, collect_device(library))
+    join_device(library, device | {"id": "b" * 16}, collect_device(other))
+    for each in (library, other):
+        assert saved(each, "Claude (old)")["replaced_at"]
+        assert not saved(each, "Claude")["replaced_at"]
+
+
+# --- Links, files that are there already, and news that is told once --------------------------------
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs symbolic links")
+def test_a_worktree_with_a_link_to_the_file_lacks_nothing(library, code):
+    for name in ("shop", "shop-2"):
+        repository(code / name)
+        write(code / name / ".env.example", "ANTHROPIC_API_KEY=\n")
+    write(code / "shop/.env", f"ANTHROPIC_API_KEY={CLAUDE}\n")
+    (code / "shop-2/.env").symlink_to(code / "shop/.env")
+    scan(library, code)
+    assert library.waiting() == []
+    assert not any("no .env" in note.text for note in review.folder(code / "shop-2"))
+    (code / "shop-2/.env").unlink()
+    scan(library, code)
+    assert [row["name"] for row in library.waiting()] == ["shop-2"]
+
+
+def test_a_worktree_with_one_of_the_files_gets_the_others(library, code):
+    for name in ("shop", "shop-2"):
+        repository(code / name)
+    write(code / "shop/.env", f"ANTHROPIC_API_KEY={CLAUDE}\n")
+    write(code / "shop/apps/api/.env", "PORT=1\n")
+    write(code / "shop/apps/web/.env", f"STRIPE_SECRET_KEY={STRIPE}\n")
+    mine = write(code / "shop-2/apps/api/.env", "PORT=2\n")
+    scan(library, code)
+    row = library.waiting()[0]
+    files = [file["id"] for file in row["source"]["files"]]
+    view = do(library, row["id"], "copy", files=files)
+    assert [change["file"] for change in view["changes"]] == [".env", "apps/web/.env"]
+    assert (code / "shop-2/apps/web/.env").exists() and mine.read_text() == "PORT=2\n"
+
+
+def test_lost_lines_are_told_once(library, code):
+    text = f"ANTHROPIC_API_KEY={CLAUDE}\nSTRIPE_SECRET_KEY={STRIPE}\nOPENAI_API_KEY={OPENAI}\n"
+    file = write(code / "shop/.env", text)
+    scan(library, code)
+
+    def told(text, at):
+        file.write_text(text)
+        os.utime(file, (at, at))
+        library.scan_file(str(file))
+        return sum(event["kind"] == "lost" for event in library.events())
+
+    left = f"OPENAI_API_KEY={OPENAI}\n"
+    assert [told(left + f"PORT={n}\n", 1_900_000_000 + n) for n in range(4)] == [1, 1, 1, 1]
+    assert told("PORT=9\n", 1_900_000_010) == 2  # another line went away
+    assert told(text, 1_900_000_020) == 2 and told("PORT=9\n", 1_900_000_030) == 3
+
+
+def test_only_what_surely_fits_is_chosen_beforehand(library, code):
+    """The database of one app, or the address of another client's project, would do harm."""
+    write(
+        code / "shop/.env",
+        f"DATABASE_URL=postgres://u:p4ssw0rd99@db.example.com/shop\nSTRIPE_SECRET_KEY={STRIPE}\n"
+        "NEXT_PUBLIC_SUPABASE_URL=https://abcdefghijklmnopqrst.supabase.co\n",
+    )
+    write(code / "bot/.env", f"ANTHROPIC_API_KEY={CLAUDE}\n")
+    names = ("DATABASE_URL", "STRIPE_SECRET_KEY", "NEXT_PUBLIC_SUPABASE_URL")
+    write(code / "bot/.env.example", "".join(f"{name}=\n" for name in names))
+    scan(library, code)
+    shop, bot = project(library)["id"], project(library, "bot")["id"]
+
+    def sure(owner):
+        library.update_project(bot, {"owner": owner})
+        rows = fill.report(library, bot)["missing"][0]
+        rows = rows["needed"] + rows["preset"]
+        assert all(len(row["keys"]) == 1 for row in rows)  # each is offered anyway
+        return [row["name"] for row in rows if row["keys"][0]["sure"]]
+
+    library.update_project(shop, {"owner": "Company"})
+    assert sure("Company") == ["STRIPE_SECRET_KEY", "NEXT_PUBLIC_SUPABASE_URL"]
+    assert sure("Client") == []
+
+
+def test_a_typed_webhook_is_not_shown_in_full(library, code):
+    write(code / "shop/.env", f"ANTHROPIC_API_KEY={CLAUDE}\n")
+    scan(library, code)
+    values = {
+        "HOOK_A": {"text": "https://hooks.zapier.com/hooks/catch/1234567/abcdefg"},
+        "HOOK_B": {"text": "https://flows.example.com/run/9f8e7d6c5b4a39281706"},
+        "API_URL": {"text": "https://api.example.com/v1/users"},
+    }
+    shown = json.dumps(do(library, project(library)["id"], "fill", file=".env", values=values))
+    assert "1234567" not in shown and "9f8e7d6c" not in shown
+    assert "https://api.example.com/v1/users" in shown
+
+
+@pytest.mark.skipif(not GIT, reason="needs git")
+def test_the_repository_s_own_rules_count_in_its_worktrees(library, code):
+    main = code / "main"
+
+    def git(*command):
+        who = ("-c", "user.name=a", "-c", "user.email=a@example.com")
+        subprocess.run([GIT, *who, *command], cwd=main, check=True, capture_output=True)
+
+    write(main / "a.txt", "x")
+    for command in ("init -q", "add .", "commit -qm x", "worktree add -q ../copy -b copy"):
+        git(*command.split())
+    for root in (main, code / "copy"):
+        write(root / ".env", f"ANTHROPIC_API_KEY={CLAUDE}\n")
+    scan(library, code)
+    assert [p["checkup"]["open"] for p in library.projects()] == [[".env"], [".env"]]
+    write(main / ".git/info/exclude", ".env\n")
+    scan(library, code)
+    assert [p["checkup"]["open"] for p in library.projects()] == [[], []]
+
+
+def test_a_file_that_is_too_long_is_named_and_left_alone(library, code):
+    file = write(code / "shop/.env", f"ANTHROPIC_API_KEY={CLAUDE}\n")
+    scan(library, code)
+    text = f"ANTHROPIC_API_KEY=“{CLAUDE}”\n" + "# a\n" * 1000
+    file.write_text(text)
+    library.scan_file(str(file))
+    number, old = project(library)["id"], library.all_keys()[0]["id"]
+    for action, options in (("fill", {"values": {"A": {"text": "1"}}}), ("repair", {})):
+        with pytest.raises(LibraryError, match="1000 lines"):
+            fill.prepare(library, number, action, {"file": ".env"} | options)
+    with pytest.raises(LibraryError, match="could not be read"):
+        fill.prepare(library, number, "example", {"file": ".env"})
+    # Nobody should delete the old key because of a file that QuotaMesh did not name.
+    plan = wiring.plan_replace(library, old, library.add_successor(old, NEW_CLAUDE))
+    assert [row["name"] for row in plan.kept] == ["ANTHROPIC_API_KEY"] and not plan.changes
+    assert "1000 lines, so change it by hand" in plan.kept[0]["reason"]
+    assert file.read_text() == text

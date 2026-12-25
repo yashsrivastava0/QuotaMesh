@@ -553,8 +553,7 @@ class Store:
                 [*values.values(), row["id"]],
             )
 
-    @staticmethod
-    def _migrate_care(conn: sqlite3.Connection) -> None:
+    def _migrate_care(self, conn: sqlite3.Connection) -> None:
         """Schema v8: the check-up of projects, replaced keys, reminders and what was waved off."""
         for table, column in (
             ("credentials", "replaced_at TEXT"),  # another key took over in the files
@@ -580,6 +579,15 @@ class Store:
                 PRIMARY KEY (credential_id, person)
             )"""
         )
+        # Before, the preview of an address showed all of a webhook.
+        for row in conn.execute(
+            "SELECT c.id,c.kind,s.secret_value FROM credentials c JOIN secrets s "
+            "ON s.credential_id=c.id WHERE c.hint LIKE 'http%' AND s.secret_value IS NOT NULL"
+        ).fetchall():
+            value = self.vault.open(row["secret_value"], f"credential:{row['id']}")
+            conn.execute(
+                "UPDATE credentials SET hint=? WHERE id=?", (mask(value, row["kind"]), row["id"])
+            )
 
     @staticmethod
     def _set(conn: sqlite3.Connection, key: str, value: str | None) -> None:

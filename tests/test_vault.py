@@ -178,6 +178,10 @@ def test_recovery_unlocks_the_same_vault_and_rebuilds_a_new_one(tmp_path):
         ("hunter2", "password", "••••••"),
         ("a-long-application-secret-value", "app", "••••••"),
         ("postgres://app:hunter2@db.example.com/main?x=hunter2", "database", None),
+        ("https://hooks.zapier.com/hooks/catch/123/abc", "ai", "https://hooks.zapier.com/…/abc"),
+        ("https://hook.eu1.make.com/ab3de5gh7jk9", "ai", "https://hook.eu1.make.com/…"),
+        (f"https://{'aB3' * 9}@github.com/acme/shop", "other", "https://…@github.com/acme/shop"),
+        ("https://api.example.com/v1/users", "other", "https://api.example.com/v1/users"),
     ],
 )
 def test_previews_identify_without_revealing(value, kind, expected):

@@ -12,6 +12,7 @@ import re
 from collections.abc import Collection, Iterable
 from contextlib import suppress
 from dataclasses import asdict, dataclass, field
+from dataclasses import replace as changed
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -43,6 +44,8 @@ class Change:
     service: str
     edits: list[Edit] = field(default_factory=list)
     shown: list[dict[str, Any]] = field(default_factory=list)
+    # Rows of ``connections`` with other lines for Undo. The file itself has a token there.
+    behind: dict[int, list[Edit]] = field(default_factory=dict)
 
 
 @dataclass
@@ -52,7 +55,10 @@ class Plan:
     keys: set[int] = field(default_factory=set)
 
     def version(self, library: Library) -> str:
-        content = [[c.file, c.service, [asdict(e) for e in c.edits]] for c in self.changes]
+        content = [
+            [c.file, c.service, [asdict(e) for e in sum(c.behind.values(), c.edits)]]
+            for c in self.changes
+        ]
         return library.store.vault.digest(json.dumps(content))[:32]
 
     def view(self, library: Library, root: str | None = None) -> dict[str, Any]:
@@ -101,6 +107,9 @@ def _show(line: int, old: str | None, new: str, secrets: Iterable[tuple[str, str
         name, sign, rest = text.partition("=")
         value = envwrite.pair(text)[1]
         value = next((secret for secret, _ in secrets if secret in rest), value)
+        if value not in rest or not value and rest.strip(" \t\"'"):
+            # Written with escapes, or not readable at all: nothing of it may be shown.
+            return name + sign + dict(secrets).get(value, "…")
         before, value, after = rest.partition(value) if value else ("", "", rest)
         comment = re.search(r"\s*(?:#|;|//)\s*\S.*", after)
         after = after[: comment.start()] + "  # …" if comment else after
@@ -261,7 +270,8 @@ def _write(changes: list[Change]) -> None:
     """Apply the edits to every file, or to none of them."""
     by_file: dict[str, list[Edit]] = {}
     for change in changes:
-        by_file.setdefault(change.file, []).extend(change.edits)
+        if change.edits:
+            by_file.setdefault(change.file, []).extend(change.edits)
     before = {file: envwrite.read(Path(file)) for file in by_file}
     after = {file: envwrite.apply(before[file], edits) for file, edits in by_file.items()}
     written = []
@@ -354,7 +364,9 @@ def _undo(path: Path, rows: dict[int, list[Edit]], connected: Collection[str]) -
         stuck = [e for e in rest if any(envwrite.holds(t, e, others) for t in after.values())]
         lost = path not in texts and any(TOKEN_PREFIX in edit.new for edit in rest)
         if stuck or lost:
-            result.left += [(edit, _line_of(texts.get(path, []), edit)) for edit in stuck or rest]
+            # The whole pair stays, so the address is named as well.
+            stay = [e for e in edits if any(envwrite.holds(t, e, others) for t in texts.values())]
+            result.left += [(edit, _line_of(texts.get(path, []), edit)) for edit in stay or rest]
             result.why = result.why or "It is not clear which line is which."
             continue
         texts = after
@@ -433,7 +445,10 @@ def _by_hand(library: Library, edit: Edit, line: int | None) -> dict[str, Any]:
 
 
 def plan_replace(library: Library, old_id: int, new_id: int) -> Plan:
-    """Write one saved key over another in every file that uses it directly."""
+    """Write one saved key over another in every file that uses it.
+
+    A connected file holds a token, so there the key changes in the lines that Undo puts back.
+    """
     old_key, new_key, plan = library.key(old_id), library.key(new_id), Plan()
     if old_id == new_id or old_key["provider_id"] != new_key["provider_id"]:
         raise LibraryError("Choose another key of the same service.")
@@ -446,9 +461,15 @@ def plan_replace(library: Library, old_id: int, new_id: int) -> Plan:
     hints = [(old_value, old_key["hint"]), (new_value, new_key["hint"])]
     for file in library.key_files(old_id):
         path = Path(file)
-        found = [
-            f for f in library.read(path).found if not f.commented and f.value.reveal() == old_value
-        ]
+        if behind := _behind(library, file, old_value, new_value, hints):
+            behind.service = old_key["provider_id"]
+            plan.changes.append(behind)
+        scan = library.read(path)
+        found = [f for f in scan.found if not f.commented and f.value.reveal() == old_value]
+        if scan.problem and os.path.lexists(path):
+            name = old_key["variable"] or old_key["label"]
+            row = {"file": file, "name": name, "label": old_key["label"]}
+            plan.kept.append(row | {"reason": f"{scan.problem}, so change it by hand."})
         if not found:
             continue
         row = {"file": file, "name": found[0].name, "label": old_key["label"]}
@@ -488,6 +509,22 @@ def plan_replace(library: Library, old_id: int, new_id: int) -> Plan:
     return plan
 
 
+def _behind(library: Library, file: str, old: str, new: str, hints) -> Change | None:
+    """The same key in the lines that a connected file had before."""
+    project, change = library.project_of_file(file), None
+    rows = library.connected_edits(project).get(file, {}) if project else {}
+    for number, edits in rows.items():
+        for place, edit in enumerate(edits):
+            name, value = envwrite.pair(edit.old or "")
+            line = value == old and _with_value("env", edit.old, name, old, new)
+            if line:
+                change = change or Change(file, "")
+                after = change.behind.setdefault(number, list(edits))
+                after[place] = changed(edit, old=line)
+                change.shown.append(_show(edit.line, edit.old, line, hints))
+    return change
+
+
 def _rows(kind: str, lines: list[str]) -> list[tuple[str, str, int]]:
     """(variable, value, line) of every setting that counts."""
     text = "".join(lines).lstrip(envwrite.BOM)
@@ -504,7 +541,8 @@ def _with_value(kind: str, line: str, name: str, before: str, after: str) -> str
     plain = rest.replace(before, after, 1)
     quoted = rest.replace(before, f"'{after}'", 1)
     bare = rest.lstrip()[:1] not in {'"', "'", "`"}
-    if kind == "env" and bare and re.search(r"[\s#'\"\\$`]", after):
+    special = r"[^\w./:@%+,=^-]" if _prefix(line).strip() else r"[\s#'\"\\$`]"
+    if kind == "env" and bare and re.search(special, after):
         plain = quoted
     for new in (plain, quoted):
         found = _rows(kind, [start + separator + new])
@@ -525,9 +563,30 @@ def replace(
         except EnvFileError as exc:
             raise LibraryError(str(exc)) from None
         projects = {library.project_of_file(change.file) for change in plan.changes}
+        for change in plan.changes:
+            if change.behind:
+                _change_behind(library, change, old_id, new_id)
         for project in projects - {None}:
             library.event("replaced", new_id, project)
-        for change in plan.changes:
-            library.scan_file(change.file)
+        files = {change.file for change in plan.changes}
+        for file in files:
+            library.scan_file(file)
         retired = retire and library.retire(old_id, new_id)
-    return {"files": len(plan.changes), "retired": retired}
+    return {"files": len(files), "retired": retired}
+
+
+def _change_behind(library: Library, change: Change, old_id: int, new_id: int) -> None:
+    project, vault = library.project_of_file(change.file), library.store.vault
+    with library.store.connection() as conn:
+        for row, edits in change.behind.items():
+            text = json.dumps([asdict(edit) for edit in edits])
+            conn.execute(
+                "UPDATE connections SET edits=? WHERE id=?",
+                (vault.seal(text, f"connection:{project}"), row),
+            )
+        # The key behind the token in this file is the new one now.
+        conn.execute(
+            "UPDATE OR REPLACE sightings SET credential_id=? "
+            "WHERE credential_id=? AND file=? AND linked=1",
+            (new_id, old_id, change.file),
+        )

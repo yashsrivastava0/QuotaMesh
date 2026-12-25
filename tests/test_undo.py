@@ -89,6 +89,33 @@ def test_undo_can_be_given_up(library, connected):  # noqa: F811
     assert library.projects()[0]["connected_at"] is None
 
 
+@pytest.mark.parametrize("repair", [True, False])
+def test_a_project_undone_in_part_can_be_finished(library, tmp_path, repair):  # noqa: F811
+    claude = f"ANTHROPIC_API_KEY={CLAUDES[0]}\n"
+    identifier = project_with(library, tmp_path / "work", {".env": ENV, "api/.env": claude})
+    connect(library, identifier)
+    done, path = tmp_path / "work/app/.env", tmp_path / "work/app/api/.env"
+    text, token = path.read_text(), library.project_token(identifier)
+    path.write_text(text.replace("ANTHROPIC_API_KEY=", "FIRST=") + f"SECOND={token}\n")
+    first = wiring.disconnect(library, identifier)
+    assert first["files"] == 1 and done.read_text() == ENV
+    # Its address stays with it, so somebody who changes the lines by hand has to know both.
+    lines = {line["name"]: line["line"] for line in first["left"][0]["lines"]}
+    assert lines == {"ANTHROPIC_BASE_URL": 1, "ANTHROPIC_API_KEY": None}
+    shown = library.projects()[0]
+    assert shown["connected_at"] and [c["file"] for c in shown["connections"]] == ["api/.env"]
+    assert wiring.disconnect(library, identifier) == first | {"files": 0}  # nothing changed yet
+    if repair:
+        path.write_text(text)
+        assert wiring.disconnect(library, identifier) == {"files": 1, "missed": [], "left": []}
+        assert path.read_text() == claude
+    else:
+        assert wiring.disconnect(library, identifier, leave=True)["left"] == first["left"]
+        assert token in path.read_text()  # left as it is, for the person to change
+    shown = library.projects()[0]
+    assert not shown["connected_at"] and not shown["connections"] and done.read_text() == ENV
+
+
 def test_two_services_share_a_token_but_not_a_line(library, tmp_path):  # noqa: F811
     identifier = project_with(library, tmp_path / "work", {".env": BOTH})
     connect(library, identifier)

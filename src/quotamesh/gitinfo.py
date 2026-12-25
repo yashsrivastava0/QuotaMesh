@@ -35,6 +35,14 @@ def _folder(root: Path) -> Path | None:
         return None
 
 
+def exclude(root: Path) -> Path | None:
+    """The repository's own list of files to ignore, which all of its worktrees share."""
+    folder = _folder(root)
+    if folder and (folder / "commondir").is_file():
+        folder = folder.parent.parent
+    return folder and folder / "info" / "exclude"
+
+
 def _setting(root: Path, section: str, name: str) -> str | None:
     folder = _folder(root)
     if folder is None:

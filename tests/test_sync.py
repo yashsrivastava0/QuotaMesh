@@ -45,6 +45,9 @@ class Device:
         return by_service(self.library)
 
 
+DEVICE = {"id": "a" * 16, "name": "Other", "system": ""}
+
+
 @pytest.fixture
 def cloud(tmp_path):
     path = tmp_path / "OneDrive"
@@ -153,6 +156,34 @@ def test_the_latest_change_wins_and_new_keys_flow_both_ways(cloud, windows, mac)
     rounds(windows, mac)
     assert not windows.sync.run() and not mac.sync.run()
     assert {f.name: f.stat().st_mtime_ns for f in (cloud / FOLDER).iterdir()} == before
+
+
+def test_a_device_with_an_older_version_does_not_wipe_what_it_does_not_know(windows, mac):
+    """0.4.0 knows no replaced keys, reminders, credit dates or ways to sign in."""
+    known = {"replaced": True, "renew": "2030-01-01", "credit_ends": "2030-02-01"}
+    windows.library.add_pasted(read_pasted(CLAUDE))
+    windows.library.update_key(1, known | {"sign_in": "Google"})
+    before = windows.library.key(1)
+    package = exchange.collect_device(windows.library)
+    exchange.join_device(mac.library, DEVICE, package)
+    mac.library.update_key(1, {"note": "from the Mac"})
+
+    def back(old):
+        package = exchange.collect_device(mac.library)
+        for key in package["keys"] if old else []:
+            for name in ("replaced_at", "renew_at", "credit_ends_at", "sign_in"):
+                key.pop(name)
+        if old:
+            package.pop("schema", None)
+        exchange.join_device(windows.library, DEVICE, package)
+        return windows.library.key(1)
+
+    after = back(old=True)
+    assert after["note"] == "from the Mac"
+    for name in ("replaced_at", "renew_at", "credit_ends_at", "sign_in"):
+        assert after[name] == before[name] is not None
+    mac.library.update_key(1, {"replaced": False})  # said on a device that knows
+    assert back(old=False)["replaced_at"] is None
 
 
 def test_a_changed_password_replaces_the_old_one_everywhere(cloud, windows, mac):

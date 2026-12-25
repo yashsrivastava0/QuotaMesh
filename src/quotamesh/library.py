@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from quotamesh import care, envwrite, gitinfo, tools
-from quotamesh.checkup import mode
+from quotamesh.checkup import mode, quoted
 from quotamesh.config import registry
 from quotamesh.engine.select import quota_key
 from quotamesh.envfile import MAX_VALUE, Secret, suggested_plan
@@ -915,9 +915,12 @@ class Library:
             return row["id"], False
         known, now = service(match.service), utc_now()
         label, number = found.label, 1
-        while conn.execute(
-            "SELECT 1 FROM credentials WHERE label=? AND deleted_at IS NULL", (label,)
-        ).fetchone():
+        rows = conn.execute(
+            "SELECT label FROM credentials WHERE substr(label,1,?)=? AND deleted_at IS NULL",
+            (len(label), label),
+        )
+        taken = {row["label"] for row in rows}
+        while label in taken:
             number += 1
             label = f"{found.label} ({number})"
         legacy = registry().get(known.id)
@@ -1423,21 +1426,24 @@ class Library:
     def retire(self, old_id: int, new_id: int) -> bool:
         """The new key takes over. True when no file here uses the old one any more."""
         old, new, now = self.key(old_id), self.key(new_id), utc_now()
-        values = {"replaced_at": now, "renew_at": None, "edited_at": now, "updated_at": now}
-        if old["next_check_at"]:
-            values["next_check_at"] = now
+        values = {"replaced_at": now, "renew_at": None}
+        # Somebody may go back to an earlier key, which then is in use again.
+        fresh = {"replaced_at": None} if new["replaced_at"] else {}
+        if new["label"].startswith(old["label"] + " ("):
+            # "Stripe" stays the name of the key that is in use.
+            values["label"], fresh["label"] = f"{old['label'][:90]} (old)", old["label"]
         with self.store.connection() as conn:
-            if new["label"].startswith(old["label"] + " ("):
-                # "Stripe" stays the name of the key that is in use.
-                values["label"] = f"{old['label'][:90]} (old)"
+            for key, changes in ((old, values), (new, fresh)):
+                if not changes:
+                    continue
+                changes["edited_at"] = later(key["edited_at"], key["created_at"])
+                changes["updated_at"] = now
+                if key is old and old["next_check_at"]:
+                    changes["next_check_at"] = now
                 conn.execute(
-                    "UPDATE credentials SET label=?,edited_at=? WHERE id=?",
-                    (old["label"], now, new_id),
+                    "UPDATE credentials SET " + ",".join(k + "=?" for k in changes) + " WHERE id=?",
+                    [*changes.values(), key["id"]],
                 )
-            conn.execute(
-                "UPDATE credentials SET " + ",".join(k + "=?" for k in values) + " WHERE id=?",
-                [*values.values(), old_id],
-            )
             return not conn.execute(
                 "SELECT 1 FROM sightings WHERE credential_id=? AND gone_at IS NULL AND commented=0",
                 (old_id,),
@@ -1626,10 +1632,7 @@ class Library:
                     pairs.insert(0, (known.username, key["username"]))
                 for variable, text in pairs:
                     used.add(variable)
-                    if re.search(r"[\s#'\"\\$`]", text):
-                        escaped = text.replace("\\", "\\\\").replace('"', '\\"')
-                        text = f'"{escaped}"' if "'" in text or "\n" in text else f"'{text}'"
-                    lines.append(f"{variable}={text}")
+                    lines.append(f"{variable}={quoted(text)}")
         return "\n".join(lines) + "\n"
 
     def remove_key(self, identifier: int, at: str | None = None) -> None:

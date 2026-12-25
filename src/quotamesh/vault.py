@@ -159,6 +159,10 @@ def load_master(data_dir: Path, vault_id: str, location: str) -> bytes:
         raise VaultError(MISSING_KEY) from None
 
 
+# A path of plain words, such as /api/v1/users. Anything else in an address may be a secret.
+WORDS = r"(?:/(?:[a-z_-]{1,20}|v\d\w{0,8}))*/?"
+
+
 def mask(value: str, kind: str = "ai") -> str:
     """A recognisable but useless preview, such as ``sk-ant-…x9Qz``. IDs are shown as they are."""
     if kind == "id" and not re.search(r"//[^/@]*:[^/@]*@", value):
@@ -169,8 +173,13 @@ def mask(value: str, kind: str = "ai") -> str:
             host = url.hostname or ""
         except ValueError:
             return "••••••"
-        user = f"{url.username}@" if url.username else ""
-        return f"{url.scheme}://{user}{host}{url.path}"[:80]
+        user, path = url.username or "", url.path
+        if url.scheme.lower() in {"http", "https"}:
+            # A webhook's path is its secret, and a token may stand where the user name belongs.
+            user = "…" if len(user) > 15 else user
+            if not re.fullmatch(WORDS, path):
+                path = "/…" + (path[-4:] if len(path) > 16 else "")
+        return f"{url.scheme}://{user and user + '@'}{host}{path}"[:80]
     if value.startswith("-----BEGIN"):
         return value.split("-----")[1].removeprefix("BEGIN ").capitalize()[:40]
     if kind in {"password", "app"} or len(value) < 16:

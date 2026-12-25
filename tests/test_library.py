@@ -257,3 +257,23 @@ def test_cli_scan_and_list_never_print_values(projects, tmp_path, monkeypatch):
     assert "Claude" in listed.output and "Not checked" in listed.output
     for secret in (CLAUDE, GOOGLE, SERPER, OPENAI):
         assert secret not in result.output + listed.output
+
+
+def test_free_names_are_found_with_one_question_each(library, tmp_path):
+    def values(start, end):
+        lines = (f"OPENAI_API_KEY={fake('sk-proj-', 90)}{n:06}" for n in range(start, end))
+        return "\n".join(lines)
+
+    library.add_pasted(read_pasted(values(0, 12)))
+    asked = []
+    with library.store.connection() as conn:
+        library.update_key(3, {"label": "Mine (OpenAI)"})
+        library.remove_key(5)
+        conn.set_trace_callback(asked.append)
+        library.add_pasted(read_pasted(values(12, 15)))
+        conn.set_trace_callback(None)
+    names = {key["id"]: key["label"] for key in library.all_keys()}
+    # The free numbers come first, as always, and then the next one.
+    assert [names[n] for n in (1, 2, 12)] == ["OpenAI", "OpenAI (2)", "OpenAI (12)"]
+    assert [names[n] for n in (13, 14, 15)] == ["OpenAI (3)", "OpenAI (5)", "OpenAI (13)"]
+    assert len([text for text in asked if text.startswith("SELECT label")]) == 3

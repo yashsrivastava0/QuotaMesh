@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -137,3 +138,22 @@ async def test_only_the_signed_in_person_changes_files(app, shop):  # noqa: F811
 async def test_nothing_secret_is_in_the_state(browser, shop):  # noqa: F811
     text = json.dumps(await state(browser))
     assert OPENAI not in text and OPENAI[10:40] not in text
+
+
+async def test_a_new_key_waits_for_a_check_that_already_runs(app, browser, shop, monkeypatch):  # noqa: F811
+    old = (await state(browser))["keys"][0]["id"]
+
+    async def busy(app, identifier, *, manual=False):
+        library = app.state.library
+        app.state.checking.add(identifier)
+
+        def refused():
+            library.set_state(identifier, library.key(identifier)["digest"], "rejected", "auth")
+            app.state.checking.discard(identifier)
+
+        asyncio.get_running_loop().call_later(0.1, refused)
+
+    monkeypatch.setattr("quotamesh.routes.care.run_check", busy)
+    fresh = fake("sk-" + "proj-", 90, "Zz9Yy8Xx7Ww6")
+    made = await browser.post(f"/api/keys/{old}/successor", json={"value": fresh})
+    assert made.json()["state"] == "rejected"

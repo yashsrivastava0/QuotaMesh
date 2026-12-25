@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePath, PurePosixPath
 
 from quotamesh import care, checkup, gitinfo
+from quotamesh.envfile import text_of
 from quotamesh.scan import MAX_CODE, Found, file_kind, is_code, read_content, read_file, walk
 from quotamesh.services import service
 
@@ -238,9 +239,9 @@ def _listing(names: list[str]) -> str:
     return " and ".join(filter(None, (", ".join(names[:-1]), names[-1])))
 
 
-def _missing(root: Path, files: dict[str, str], examples: list[Path]) -> Iterator[Note]:
-    for gap in checkup.missing(root, files, examples):
-        text = (root / gap.template).read_text(encoding="utf-8-sig")
+def _missing(root: Path, gaps: list[checkup.Missing]) -> Iterator[Note]:
+    for gap in gaps:
+        text = text_of(root / gap.template)
         lines = {item.name: item.line for item in checkup.parse(text)}
         # A variable that is already set reaches the program without a file.
         needed = [name for name in gap.needed if name not in os.environ]
@@ -289,7 +290,8 @@ def folder(root: Path, code: bool = False) -> list[Note]:
         if file not in shared and not is_code(file.name) and file not in examples:
             continue  # it stays on this computer, which is where keys belong
         notes += _leaks(inside, _content(file), shared.get(file, ""))
-    files, templates = care.read(root, care.folders_of(root, [*envs, *examples]))
+    unread: dict[str, str] = {}
+    files, templates = care.read(root, care.folders_of(root, [*envs, *examples]), unread)
     for file in envs:
         name = file.relative_to(root)
         if name.as_posix() not in files and not _aside(name):
@@ -299,7 +301,7 @@ def folder(root: Path, code: bool = False) -> list[Note]:
         for odd in checkup.odd_values(text) if is_env(PurePosixPath(name)) else ():
             text = f"{odd.name}: {odd.text}." if odd.name else f"{odd.text}."
             notes.append(Note(name, odd.line, text, hint=odd.kind == "twice"))
-    notes += _missing(root, files, templates)
+    notes += _missing(root, care.missing(root, files, templates, unread))
     if code:
         read = checkup.read_code(root)
         for row in checkup.undefined(read, files, templates):
