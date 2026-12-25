@@ -999,6 +999,11 @@ class Library:
             (OWN_ADDRESS, utc_now(), identifier, OWN_ADDRESS),
         )
 
+    def keep_home(self, identifier: int) -> None:
+        """A key that was typed beside an address of its own is never sent anywhere."""
+        with self.store.connection() as conn:
+            self._stay_home(conn, identifier)
+
     def _come_home(self, identifier: int, file: str) -> None:
         """A key that no file gives an address of its own any more is checked again."""
         with self.store.connection() as conn:

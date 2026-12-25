@@ -15,7 +15,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from quotamesh import care, checkup, envwrite, fill, gitinfo, review, wiring
+from quotamesh import care, checkup, destination, envwrite, fill, gitinfo, review, wiring
 from quotamesh.envfile import EnvFileError, is_placeholder, text_of
 from quotamesh.launch import FILES
 from quotamesh.library import Library, LibraryError
@@ -201,6 +201,8 @@ class Variable:
     service_id: str | None = None
     choice: dict | None = None  # what fill writes; never shown
     secret: bool = False
+    blocked: bool = False  # held back because of an address, so nobody is asked to add it
+    trusted: frozenset = frozenset()  # (value, host) pairs that another copy of the project uses
 
     def view(self) -> dict[str, Any]:
         shown = ("name", "file", "status", "source", "state", "service", "key", "get_url", "note")
@@ -310,6 +312,134 @@ def _copied(copies: Mapping[str, Mapping[str, str]], file: str, folder: str, nam
     return ""
 
 
+@dataclass
+class _Secret:
+    """A secret that the files have or would get, to judge the addresses that come in."""
+
+    folder: str
+    name: str
+    value: str
+    service: str
+    kind: str
+    key: dict | None = None
+
+
+@dataclass
+class _Around:
+    """What the variables of a project's folders say, now and after filling."""
+
+    present: dict[str, list[tuple[str, str]]]  # folder -> what its local files set
+    planned: dict[tuple[str, str], tuple[str, bool]]  # value, and whether an example said it
+    trusted: set[tuple[str, str]]  # (value, host) that another copy of the project uses
+    secrets: list[_Secret] = field(default_factory=list)
+
+    def has(self, place: str, name: str) -> bool:
+        return (place, name) in self.planned or any(
+            n == name for n, _ in self.present.get(place, ())
+        )
+
+    def variables(self, folder: str, name: str) -> list[tuple[str, str, bool]]:
+        """Those that can apply to the secret called ``name`` in ``folder``."""
+        found = [
+            (n, v, False)
+            for place, rows in sorted(self.present.items())
+            if destination.reaches(place, folder, self.has(place, name))
+            for n, v in rows
+        ]
+        found += [
+            (n, v, example)
+            for (place, n), (v, example) in self.planned.items()
+            if destination.reaches(place, folder, self.has(place, name))
+        ]
+        return found
+
+    def lookup(self, folder: str, name: str) -> dict[str, str]:
+        return {other: value for other, value, _ in self.variables(folder, name)}
+
+    def holds_back(self, library: Library, secret: _Secret) -> destination.Stray | None:
+        self.secrets.append(secret)
+        return destination.away(
+            library,
+            secret.name,
+            secret.value,
+            secret.service,
+            secret.kind,
+            self.variables(secret.folder, secret.name),
+            self.lookup(secret.folder, secret.name),
+            self.trusted,
+            secret.key,
+        )
+
+
+def _around(
+    files: Mapping[str, str],
+    copies: Mapping[str, Mapping[str, str]],
+    wanted: Mapping[tuple[str, str], Want],
+) -> _Around:
+    present: dict[str, list[tuple[str, str]]] = {}
+    for file in sorted(files, key=_order):
+        if checkup.mode(file) == "local":
+            rows = present.setdefault(file.rpartition("/")[0], [])
+            rows += [(n, v) for n, v in checkup.values(files[file]).items() if v]
+    planned = {}
+    for (folder, name), want in wanted.items():
+        copied = _copied(copies, want.file, folder, name)
+        if value := copied or want.example:
+            planned[folder, name] = (value, not copied)
+    together: dict[str, list[tuple[str, str]]] = {}
+    for file, values in copies.items():
+        together.setdefault(file.rpartition("/")[0], []).extend(values.items())
+    trusted = set().union(*map(destination.pairs, together.values()))
+    return _Around(present, planned, trusted)
+
+
+def _what(name: str, value: str) -> tuple[str, str]:
+    """The service and kind of a value that is not saved yet."""
+    if match := recognize(name, value):
+        return match.service, match.kind
+    known = service_for_name(name)
+    return (known.id, known.category) if known else ("unknown", "other")
+
+
+def _held_back(row: Variable, stray: destination.Stray, identifier: str) -> Variable:
+    row.status, row.source, row.choice, row.blocked = "missing", None, None, True
+    row.note = destination.why_not_written(stray, identifier)
+    row.key = row.state = row.key_id = None
+    row.secret = False
+    return row
+
+
+def _hold_back_addresses(library: Library, report: Report, around: _Around) -> None:
+    """An address is not copied when it would send a key of this project somewhere else."""
+    for row in report.variables:
+        value = (row.choice or {}).get("text", "")
+        if row.status != "fill" or not destination.is_address(row.name, value):
+            continue
+        folder, example = row.file.rpartition("/")[0], row.source == "example"
+        lookup = around.lookup(folder, row.name)
+        stray = destination.unknown_api(row.name, value, lookup) if example else None
+        identifier = service_for_name(row.name).id if stray else ""
+        for secret in around.secrets:
+            own = around.has(folder, secret.name)
+            if stray or not destination.reaches(folder, secret.folder, own):
+                continue
+            stray = destination.away(
+                library,
+                secret.name,
+                secret.value,
+                secret.service,
+                secret.kind,
+                [(row.name, value, example)],
+                lookup,
+                around.trusted,
+                secret.key,
+            )
+            identifier = secret.service
+        if stray:
+            row.status, row.source, row.choice, row.blocked = "missing", None, None, True
+            row.note = destination.why_not_copied(stray, identifier)
+
+
 def _existing(
     library: Library, keys: dict, report: Report, name: str, file: str, value: str, example: str
 ) -> Variable:
@@ -395,7 +525,14 @@ def _why_not(report: Report, keys: dict, candidates: Iterable[dict]) -> str | No
 
 
 def _absent(
-    library: Library, keys: dict, report: Report, copies: dict, folder: str, name: str, want: Want
+    library: Library,
+    keys: dict,
+    report: Report,
+    copies: dict,
+    folder: str,
+    name: str,
+    want: Want,
+    around: _Around,
 ) -> Variable:
     known = service_for_name(name)
     named = known.name if known else None
@@ -408,7 +545,13 @@ def _absent(
         # A key that somebody else pays for stays where it is.
         others = view and report.owner and view["owner"] not in {None, report.owner}
         if not view or view["state"] not in BROKEN and not others:
+            identifier, kind = (view["service"], view["kind"]) if view else _what(name, copied)
+            if (view or checkup.is_secret_name(name)) and kind != "id":
+                secret = _Secret(folder, name, copied, identifier, kind, view)
+                if stray := around.holds_back(library, secret):
+                    return _held_back(row, stray, identifier)
             row.source, row.choice = "other_copy", {"text": copied}
+            row.trusted = frozenset(around.trusted)
             row.secret = bool(view) or checkup.is_secret_name(name)
             if view:
                 row.key, row.state, row.key_id = view["label"], view["state"], view["id"]
@@ -416,6 +559,11 @@ def _absent(
     candidates = fill.candidates(name, keys.values(), report.owner)
     if sure := next((item for item in candidates if item["sure"]), None):
         view = keys[sure["id"]]
+        if view["kind"] != "id" and not sure["user"]:
+            value = library.reveal(view["id"])
+            secret = _Secret(folder, name, value, view["service"], view["kind"], view)
+            if stray := around.holds_back(library, secret):
+                return _held_back(row, stray, view["service"])
         row.source, row.secret = "saved_key", view["kind"] != "id"
         row.choice = {"key": view["id"], "user": sure["user"]}
         row.key, row.state, row.key_id = view["label"], view["state"], view["id"]
@@ -528,12 +676,19 @@ def inspect(
                 wanted.setdefault((folder, name), Want(file, examples_by.get((folder, name))))
 
     keys = {key["id"]: key for key in library.all_keys()}
+    around = _around(files, copies, wanted)
     for (folder, name), (file, value) in present.items():
         example = examples_by.get((folder, name), "")
         report.variables.append(_existing(library, keys, report, name, file, value, example))
+        saved = library.key_for_value(value) if value else None
+        if saved and saved["kind"] != "id":
+            identifier, kind = saved["provider_id"], saved["kind"]
+            around.secrets.append(_Secret(folder, name, value, identifier, kind, saved))
     for (folder, name), want in wanted.items():
         if (folder, name) not in present:
-            report.variables.append(_absent(library, keys, report, copies, folder, name, want))
+            row = _absent(library, keys, report, copies, folder, name, want, around)
+            report.variables.append(row)
+    _hold_back_addresses(library, report, around)
     tracked = _tracked(root)
     for row in report.variables:
         if row.status == "fill" and row.secret and row.file in tracked:
@@ -558,9 +713,16 @@ def _set_names(path: Path) -> set[str]:
     return {item.name for item in checkup.parse(text) if item.name and not item.commented}
 
 
-def _write(library: Library, project: dict, file: str, values: dict[str, dict]) -> bool:
+def _write(
+    library: Library,
+    project: dict,
+    file: str,
+    values: dict[str, dict],
+    trusted: Iterable[tuple[str, str]] = (),
+) -> bool:
+    options = {"file": file, "values": values, "trusted": trusted}
     try:
-        prepared = fill.prepare(library, project["id"], "fill", {"file": file, "values": values})
+        prepared = fill.prepare(library, project["id"], "fill", options)
         prepared.apply(library, prepared.version(library))
     except (LibraryError, OSError):
         return False
@@ -595,13 +757,13 @@ def apply(library: Library, project: dict, rows: list[Variable]) -> dict[str, An
         group = [row for row in rows if row.file == file and row.name not in present]
         if not group:
             continue
-        if _write(library, project, file, {row.name: row.choice for row in group}):
+        trusted = frozenset().union(*(row.trusted for row in group))
+        if _write(library, project, file, {row.name: row.choice for row in group}, trusted):
             added += group
             continue
         for row in group:  # one value that has to be typed by hand must not stop the others
-            (added if _write(library, project, file, {row.name: row.choice}) else failed).append(
-                row
-            )
+            one = {row.name: row.choice}
+            (added if _write(library, project, file, one, trusted) else failed).append(row)
     ignored = _keep_out(library, project) if exposed and added else []
     return {
         "added": [{"name": row.name, "file": row.file, "source": row.source} for row in added],
@@ -648,13 +810,38 @@ def add(library: Library, project: dict | None, name: str, value: str) -> dict[s
     if file in _tracked(root):
         result["note"] = f"{file} is in Git, so the key was not written there."
         return result
+    stray, trusted = _away_from_home(library, root, file, name, value, identifier), ()
+    if stray:
+        match = recognize(name, value)
+        if result["saved"] == "new" and not (match and match.certain):
+            library.keep_home(identifier)  # never send it to the service that its name says
+        if result["saved"] == "new" and not expected and found in {"unknown", "password"}:
+            trusted = {(value, stray.host)}  # typed for this project, and of no known service
+        else:
+            result["note"] = destination.why_not_written(stray, found)
+            result["note"] += " It is saved. If the address is right, add the line by hand."
+            return result
     exposed = care.exposed(root, [file])
-    if not _write(library, project, file, {name: {"key": identifier}}):
+    if not _write(library, project, file, {name: {"key": identifier}}, trusted):
         result["note"] = f"{file} could not be changed. Add the line by hand."
         return result
     result["wrote"] = file
     result["gitignore"] = _keep_out(library, project) if exposed else []
     return result
+
+
+def _away_from_home(
+    library: Library, root: Path, file: str, name: str, value: str, identifier: int
+) -> destination.Stray | None:
+    """An address in the project's files that would send a typed key somewhere else."""
+    key = library.key(identifier)
+    if key["kind"] == "id":
+        return None
+    files, _ = care.read(root, care.folders_of(root, [root / file, *files_of(root)[0]]))
+    around = _around(files, {}, {})
+    folder = file.rpartition("/")[0]
+    secret = _Secret(folder, name, value, key["provider_id"], key["kind"], key)
+    return around.holds_back(library, secret)
 
 
 def _default_file(root: Path) -> str:
@@ -740,12 +927,15 @@ def why(library: Library, root: Path, project: dict | None) -> dict[str, Any]:
             }
         )
     missing = [row.name for row in report.variables if row.status in {"missing", "fill"}]
+    held = next((row for row in report.variables if row.blocked), None)
     broken = [row for row in report.variables if row.status == "broken"]
     failures = _failures(library, project)
     if problems:
         step = problems[0]["next"]
     elif fill := report.of("fill"):
         step = f"{fill[0].name} is missing. Run `quotamesh keys` in this project."
+    elif held:
+        step = f"{held.name} is missing. {held.note}"
     elif missing:
         step = f"{missing[0]} is missing. Add it with `quotamesh add {missing[0]}`."
     elif broken:

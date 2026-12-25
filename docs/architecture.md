@@ -178,6 +178,12 @@ carries: OneDrive, iCloud Drive, Dropbox, a network folder or a USB stick.
   company's gateway) is saved with `testable=0` and `status_reason='own_address'`, so nothing sends
   it or switches to it. A value whose format proves its service is exempt, except for services that
   are also self-hosted. A scan lifts it once no file says so any more.
+- `destination.py`: before a saved key is written (`keys`, `add`, the check-up, Change this key),
+  the address variables that can apply to it are read, also those an example would bring. One that
+  leads neither to the key's service nor to QuotaMesh keeps the key and the address out. Trusted
+  are the pairs that already stand together in the files copied from and, for a key that QuotaMesh
+  sends nowhere itself, in your own files. Passwords and database secrets have no service of their
+  own, so only a public address that an example names counts.
 
 | State | Shown as | Next check |
 | --- | --- | --- |

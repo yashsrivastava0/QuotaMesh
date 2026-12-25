@@ -37,6 +37,7 @@ running apps on a Claude subscription, and AI identification of keys.
 - `src/quotamesh/cli_agent.py`, `assist.py`, `routes/setup.py`: the commands made for coding agents (`keys`, `add`, `why`, `connect`, `status`, `owner`, `service`, `agent`), what they work out about a project, and the dashboard's setup API.
 - `src/quotamesh/agents.py`, `hooks.py`: the `keys` skill and hooks for Claude Code and Codex. `hooks.py` loads only light modules.
 - `src/quotamesh/checkup.py`, `care.py`, `fill.py`, `routes/care.py`: the check-up of a project's files (pure functions, names only), what is remembered of it, and the changes it offers.
+- `src/quotamesh/destination.py`: where the address variables beside a key would send it. Every command that writes a saved key asks it first.
 - `src/quotamesh/registry/pages.toml`: where the keys and the credit of a service are, how long credit lasts, and what a service is about to switch off.
 - `src/quotamesh/leftovers.py`: copies of saved keys in chats with AI assistants, command histories and old commits; looks only after a press, and names places, never values.
 - `src/quotamesh/lists.py`, `routes/lists.py`: the calendar file, the list of accounts and keys without secrets, and the readable export of everything.
@@ -67,6 +68,7 @@ running apps on a Claude subscription, and AI identification of keys.
 - Switch keys only between keys of the same owner, and only before any part of a reply has been passed on. A project without an owner gets no key.
 - Paid keys work without a separate permission, within their owner. Spending limits per project are optional.
 - A key is sent only to its own service. An address read from a scanned file is never used to send it.
+- A saved key is never written beside an address variable that would send it elsewhere, and such an address is never copied from an example file. QuotaMesh's own `/px/` address is fine.
 - Background checks run while QuotaMesh is open. The one-token paid check for Claude and OpenAI can be turned off in Settings.
 - Forward requests unchanged apart from the key. The one exception is documented in the README.
 - Keep redirects disabled. Validate custom remote endpoints as HTTPS and allow HTTP only for loopback.

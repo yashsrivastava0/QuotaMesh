@@ -14,7 +14,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from quotamesh import care, checkup, envwrite
+from quotamesh import care, checkup, destination, envwrite
 from quotamesh.envfile import Assignment, EnvFileError, assignments, decode, text_of
 from quotamesh.envwrite import Edit
 from quotamesh.library import Library, LibraryError
@@ -38,6 +38,10 @@ class Prepared:
     project: dict[str, Any]
     changes: list[Change] = field(default_factory=list)
     created: list[tuple[Path, str, list[dict]]] = field(default_factory=list)
+    # For the check of where keys would go: (value, host) pairs of the files that are copied
+    # from, and variables whose value an example file said.
+    trusted: set[tuple[str, str]] = field(default_factory=set)
+    examples: set[str] = field(default_factory=set)
 
     def version(self, library: Library) -> str:
         content = [[c.file, [asdict(edit) for edit in c.edits]] for c in self.changes]
@@ -181,15 +185,13 @@ def report(library: Library, identifier: int) -> dict[str, Any]:
     def with_keys(name: str) -> dict[str, Any]:
         return {"name": name, "keys": candidates(name, keys, project["owner"])}
 
+    missing = [_gap(library, root, files, row, keys, project["owner"]) for row in found["missing"]]
     return found | {
         "id": identifier,
         "name": project["name"],
         "path": project["path"],
         "owner": project["owner"],
-        "missing": [
-            row | {part: [with_keys(name) for name in row[part]] for part in ("needed", "preset")}
-            for row in found["missing"]
-        ],
+        "missing": missing,
         "undefined": [
             row | with_keys(row["name"]) for row in checkup.undefined(code, files, templates)
         ],
@@ -197,6 +199,59 @@ def report(library: Library, identifier: int) -> dict[str, Any]:
         "compare": checkup.compare(files),
         "complete": code.complete,
         "git": (root / ".git/HEAD").exists() or (root / ".git").is_file(),
+    }
+
+
+def _gap(
+    library: Library,
+    root: Path,
+    files: dict[str, str],
+    row: dict[str, Any],
+    keys: list[dict[str, Any]],
+    owner: str | None,
+) -> dict[str, Any]:
+    """What one example asks for, with the saved keys for each name. A key is not chosen
+    beforehand where an address would send it away, and such an address is no preset."""
+    try:
+        template = checkup.values(text_of(root / row["template"]))
+    except (OSError, EnvFileError):
+        template = {}
+    folder = row["target"].rpartition("/")[0]
+    there = {
+        name: value
+        for file, text in files.items()
+        if file.rpartition("/")[0] in {"", folder} and checkup.mode(file) == "local"
+        for name, value in checkup.values(text).items()
+        if value
+    }
+    lookup = template | there
+    variables = [(n, v, False) for n, v in there.items()]
+    variables += [(n, v, True) for n, v in template.items() if n not in there and v]
+    by_id = {key["id"]: key for key in keys}
+    held: set[str] = set()  # addresses that would send one of the offered keys away
+
+    def offered(name: str) -> dict[str, Any]:
+        found = candidates(name, keys, owner)
+        for item in found:
+            key = by_id[item["id"]]
+            if item["sure"] and key["kind"] != "id" and not item["user"]:
+                value = library.reveal(key["id"])
+                about = (name, value, key["service"], key["kind"], variables, lookup)
+                if stray := destination.away(library, *about, key=key):
+                    item["sure"] = False
+                    held.add(stray.variable)
+        return {"name": name, "keys": found}
+
+    needed = [offered(name) for name in row["needed"]]
+    preset = [offered(name) for name in row["preset"]]
+    held |= {
+        item["name"]
+        for item in preset
+        if destination.unknown_api(item["name"], template.get(item["name"], ""), lookup)
+    }
+    return row | {
+        "needed": needed + [item for item in preset if item["name"] in held],
+        "preset": [item for item in preset if item["name"] not in held],
     }
 
 
@@ -286,15 +341,24 @@ def _set(target: Path, wanted: dict[str, str], whole: dict[str, str] | None = No
     return [change] if change.edits else []
 
 
-def _from_example(example: str, wanted: dict[str, str]) -> tuple[str, list[dict]]:
-    """The text of a new file made from an example, and how its filled lines are shown."""
+def _from_example(
+    example: str, wanted: dict[str, str], blank: set[str] = frozenset()
+) -> tuple[str, list[dict]]:
+    """The text of a new file made from an example, and how its filled lines are shown.
+
+    ``blank`` are variables of the example whose value is left out.
+    """
     lines, shown, written = example.lstrip(envwrite.BOM).splitlines(keepends=True), [], set()
     end = next((envwrite.ending(line) for line in lines if envwrite.ending(line)), os.linesep)
     for item in assignments("".join(lines)):
-        if item.commented or item.name not in wanted or item.end_line != item.line:
+        if item.commented or item.end_line != item.line or item.name not in {*wanted, *blank}:
             continue
-        old, value = lines[item.line - 1], wanted[item.name]
+        old = lines[item.line - 1]
         prefix = re.match(r"(\s*(?:export\s+)?)", old).group(1)
+        if item.name not in wanted:
+            lines[item.line - 1] = f"{prefix}{item.name}={envwrite.ending(old) or end}"
+            continue
+        value = wanted[item.name]
         lines[item.line - 1] = _line(prefix, item.name, value, envwrite.ending(old) or end)
         hints = [(value, _hint(item.name, value))]
         shown.append(_show(item.line, None, lines[item.line - 1], hints))
@@ -336,8 +400,42 @@ def _values(library: Library, choices: dict[str, dict], example: dict[str, str])
     return wanted
 
 
+def _not_from_example(library: Library, text: str, choices: dict[str, dict]) -> set[str]:
+    """Addresses of an example that a new file does not take along with these keys."""
+    example, blank = checkup.values(text), set()
+    keys = [
+        (name, library.key(choice["key"]))
+        for name, choice in choices.items()
+        if choice.get("key") and not choice.get("user")
+    ]
+    for address, value in example.items():
+        if address in choices or not destination.is_address(address, value):
+            continue
+        if destination.unknown_api(address, value, example):
+            blank.add(address)
+        for name, key in keys:
+            if key["kind"] != "id" and destination.away(
+                library,
+                name,
+                library.reveal(key["id"]),
+                key["provider_id"],
+                key["kind"],
+                [(address, value, True)],
+                example,
+                key=key,
+            ):
+                blank.add(address)
+    return blank
+
+
 def fill(
-    library: Library, project: dict, *, file: str, values: dict[str, dict], template: str = ""
+    library: Library,
+    project: dict,
+    *,
+    file: str,
+    values: dict[str, dict],
+    template: str = "",
+    trusted: Iterable[tuple[str, str]] = (),
 ) -> Prepared:
     """Set missing variables, in a new file made from the example when there is none yet."""
     target, text = _env(project, file), ""
@@ -350,18 +448,24 @@ def fill(
         except (OSError, EnvFileError):
             raise LibraryError(f"{path.name} could not be read.") from None
     wanted = _values(library, values, checkup.values(text))
+    examples = {name for name, choice in values.items() if choice.get("example")}
+    prepared = Prepared(project, trusted=set(trusted), examples=examples)
     if target.exists():
-        return Prepared(project, _set(target, wanted))
-    return Prepared(project, created=[(target, *_from_example(text, wanted))])
+        prepared.changes = _set(target, wanted)
+    else:
+        blank = _not_from_example(library, text, values) if text else set()
+        prepared.created = [(target, *_from_example(text, wanted, blank))]
+    return prepared
 
 
 def restore(library: Library, project: dict, *, file: str, names: list[str]) -> Prepared:
     """Bring lines back that an earlier version of a file had."""
     found = care.look(library, project)
     rows = next((row["versions"] for row in found["lost"] if row["file"] == file), [])
-    wanted, whole, names = {}, {}, set(names)
+    wanted, whole, names, trusted = {}, {}, set(names), set()
     for row in rows:
         text = library.kept_file(row["id"])["content"]
+        trusted |= destination.pairs(checkup.values(text).items())
         lines = text.splitlines(keepends=True)
         for item in checkup.parse(text):
             if item.value is None or item.commented or item.name not in names & set(row["names"]):
@@ -372,7 +476,7 @@ def restore(library: Library, project: dict, *, file: str, names: list[str]) -> 
             whole[item.name] = line.lstrip(envwrite.BOM).rstrip("\r\n")
     if not wanted:
         raise LibraryError("These lines are there again.")
-    return Prepared(project, _set(_env(project, file), wanted, whole))
+    return Prepared(project, _set(_env(project, file), wanted, whole), trusted=trusted)
 
 
 def repair(library: Library, project: dict, *, file: str) -> Prepared:
@@ -385,7 +489,9 @@ def repair(library: Library, project: dict, *, file: str) -> Prepared:
     values = checkup.values(text)
     odd = {row.name for row in checkup.odd_values(text) if row.kind in checkup.FIXABLE}
     wanted = {name: checkup.mended(name, values[name]) for name in values if name in odd}
-    return Prepared(project, _set(target, wanted))
+    # Mending a line sends its value nowhere new.
+    trusted = destination.pairs([*values.items(), *wanted.items()])
+    return Prepared(project, _set(target, wanted), trusted=trusted)
 
 
 def ignore(library: Library, project: dict, *, docker: bool = False) -> Prepared:
@@ -456,7 +562,97 @@ def copy(library: Library, project: dict, *, files: list[int]) -> Prepared:
         if target.exists():
             continue  # it stays as it is, and the others are still wanted
         prepared.created.append((target, kept["content"], _listing(kept["content"])))
+    together: dict[Path, list[tuple[str, str]]] = {}
+    for path, text, _ in prepared.created:
+        together.setdefault(path.parent, []).extend(checkup.values(text).items())
+    prepared.trusted = set().union(*map(destination.pairs, together.values()))
     return prepared
+
+
+def _set_in(text: str) -> set[tuple[str, str]]:
+    return {
+        (item.name, value)
+        for item in checkup.parse(text)
+        if not item.commented and item.value is not None and (value := item.value.reveal())
+    }
+
+
+def _guard(library: Library, prepared: Prepared) -> None:
+    """No change may leave a saved key where an address beside it sends it somewhere else."""
+    root = Path(prepared.project["path"]).resolve()
+    before, after = {}, {}
+    try:
+        for change in prepared.changes:
+            path = Path(change.file)
+            lines = envwrite.read(path)
+            before[path] = "".join(lines)
+            after[path] = "".join(envwrite.apply(lines, change.edits))
+    except EnvFileError as exc:
+        raise LibraryError(str(exc)) from None
+    after |= {path: text for path, text, _ in prepared.created}
+    after = {p: t for p, t in after.items() if file_kind(p.name, p.parent.name) == "env"}
+    if not after:
+        return
+    written = {
+        (path.relative_to(root).as_posix(), name, value)
+        for path, text in after.items()
+        for name, value in _set_in(text) - _set_in(before.get(path, ""))
+    }
+    found = care.look(library, prepared.project) or {}
+    folders = {*found.get("folders", ()), *care.folders_of(root, after)}
+    for path in after:
+        inside = [above for above in path.parents if above.is_relative_to(root)]
+        folders |= {above.relative_to(root).as_posix() for above in inside}
+    files = care.read(root, sorted("" if f == "." else f for f in folders))[0]
+    files |= {path.relative_to(root).as_posix(): text for path, text in after.items()}
+    present: dict[str, list[tuple[str, str]]] = {}
+    for file, text in sorted(files.items()):
+        if checkup.mode(file) == "local":
+            present.setdefault(file.rpartition("/")[0], []).extend(_set_in(text))
+
+    def has(place: str, name: str) -> bool:
+        return any(other == name for other, _ in present.get(place, ()))
+
+    def around(folder: str, name: str) -> list[tuple[str, str]]:
+        return [
+            pair
+            for place, rows in sorted(present.items())
+            if destination.reaches(place, folder, has(place, name))
+            for pair in rows
+        ]
+
+    def check(folder: str, name: str, value: str, address: tuple | None = None) -> None:
+        saved = library.key_for_value(value)
+        if not saved or saved["kind"] == "id":
+            return
+        rows = around(folder, name)
+        variables = [(n, v, n in prepared.examples) for n, v in rows]
+        if stray := destination.away(
+            library,
+            name,
+            value,
+            saved["provider_id"],
+            saved["kind"],
+            [address] if address else variables,
+            dict(rows),
+            prepared.trusted,
+            saved,
+        ):
+            reason = destination.why_not_written(stray, saved["provider_id"])
+            raise LibraryError(f"{reason} Nothing was changed.")
+
+    for file, name, value in sorted(written):
+        folder, example = file.rpartition("/")[0], name in prepared.examples
+        check(folder, name, value)
+        if not destination.is_address(name, value):
+            continue
+        if example and (stray := destination.unknown_api(name, value, dict(around(folder, name)))):
+            reason = destination.why_not_copied(stray, service_for_name(name).id)
+            raise LibraryError(f"{name}: {reason} Nothing was changed.")
+        for place, rows in present.items():
+            for other, secret in rows:
+                if destination.reaches(folder, place, has(folder, other)):
+                    check(place, other, secret, (name, value, example))
 
 
 ACTIONS = {
@@ -474,6 +670,8 @@ def prepare(library: Library, identifier: int, action: str, options: dict[str, A
     if not os.path.isdir(project["path"]):
         raise LibraryError("This folder is missing.")
     try:
-        return ACTIONS[action](library, project, **options)
+        prepared = ACTIONS[action](library, project, **options)
     except TypeError:
         raise LibraryError("Something is missing in this request.") from None
+    _guard(library, prepared)
+    return prepared

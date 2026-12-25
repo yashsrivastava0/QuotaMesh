@@ -227,7 +227,12 @@ def _suggestions(report, *, short: bool = False, nobody: bool = False) -> list[s
     result = []
     if fill := report.of("fill"):
         result.append(f"Run `quotamesh keys --yes` to add {_lines(len(fill))}.")
-    missing = report.of("missing")
+    missing = [row for row in report.of("missing") if not row.blocked]
+    if any(row.blocked for row in report.variables):
+        result.append(
+            "Look at the addresses named above. A key is written only where it stays with its "
+            "own service; if an address is right, add those lines by hand."
+        )
     if _wants_owner(report):
         where = "~" if nobody else _here(report.root)
         result.append(f"Say who pays: quotamesh owner {where} <name>")

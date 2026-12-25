@@ -347,6 +347,9 @@ subscriptions are left out.
 
 - Checking a key sends it to that key's own service, and nowhere else. An address found in a
   scanned file is used to name a service, never to send a key to.
+- Filling a project never writes a saved key beside an address that would send it to somebody
+  else, such as an `OPENAI_BASE_URL` in an example file that names another server. Neither line is
+  written, and QuotaMesh names the server.
 - A key whose file gives it an address of its own, such as a company's AI gateway, is not checked,
   switched to or sent anywhere. A key in a service's own format is still checked there, unless
   companies also run that service themselves, such as GitLab or GitHub.

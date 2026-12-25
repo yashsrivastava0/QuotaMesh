@@ -17,8 +17,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from quotamesh import envwrite, formats
-from quotamesh.envfile import Assignment, EnvFileError, assignments, contents
+from quotamesh import checkup, destination, envwrite, formats
+from quotamesh.envfile import Assignment, EnvFileError, assignments, contents, text_of
 from quotamesh.envwrite import Edit
 from quotamesh.library import Library, LibraryError
 from quotamesh.recognize import TOKEN_PREFIX, service_for_url, username_for, words
@@ -449,6 +449,21 @@ def _by_hand(library: Library, edit: Edit, line: int | None) -> dict[str, Any]:
 # --- Replace -------------------------------------------------------------------------------
 
 
+def _sends_away(library: Library, path: Path, name: str, value: str, key: dict) -> str | None:
+    """Why a saved key may not be written beside the addresses in a file's folder."""
+    variables = {}
+    with suppress(OSError):
+        for other in sorted(path.parent.iterdir(), key=lambda other: other == path):
+            if file_kind(other.name, other.parent.name) == "env":
+                with suppress(OSError, EnvFileError):
+                    variables |= checkup.values(text_of(other))
+    rows = [(variable, text, False) for variable, text in variables.items()]
+    about = (name, value, key["provider_id"], key["kind"], rows, variables)
+    if stray := destination.away(library, *about, key=key):
+        return destination.why_not_written(stray, key["provider_id"])
+    return None
+
+
 def plan_replace(library: Library, old_id: int, new_id: int) -> Plan:
     """Write one saved key over another in every file that uses it.
 
@@ -480,6 +495,9 @@ def plan_replace(library: Library, old_id: int, new_id: int) -> Plan:
         if not found:
             continue
         row = {"file": file, "name": found[0].name, "label": old_key["label"]}
+        if reason := _sends_away(library, path, found[0].name, new_value, new_key):
+            plan.kept.append(row | {"reason": reason})
+            continue
         row["reason"] = "This file has to be changed by hand."
         kind = file_kind(path.name, path.parent.name)
         if kind not in LINE_BY_LINE or library.is_tool(file) or "\n" in old_value:
