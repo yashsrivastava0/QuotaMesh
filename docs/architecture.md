@@ -265,7 +265,9 @@ SQLite runs in WAL mode with `synchronous=NORMAL`. One running QuotaMesh owns a 
 
 ## Dashboard API
 
-All on `127.0.0.1`, with the browser session or the local key (`quotamesh key`) as bearer token.
+All on `127.0.0.1`, with the browser session or, for the command line, the `cli-key` file of the
+data folder as bearer token. No command prints that key. The key that `quotamesh key` prints works
+for `/v1` only.
 
 | Address | Purpose |
 | --- | --- |

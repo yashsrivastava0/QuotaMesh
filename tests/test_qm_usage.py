@@ -23,6 +23,11 @@ from quotamesh.store import Store
 TARGET = {"provider_id": "custom", "model": "model", "input_price": 1, "output_price": 1}
 
 
+def manage(app):
+    """The command line's header; the one from ``setup`` is for ``/v1`` only."""
+    return {"Authorization": "Bearer " + app.state.cli_key}
+
+
 def ok(_request):
     return httpx.Response(
         200,
@@ -196,7 +201,7 @@ async def test_implausible_cost_stays_unknown_and_pauses_a_limited_route(tmp_pat
     )
     async with client:
         assert (await call(client, auth)).status_code == 200
-        assert (await client.get("/api/state", headers=auth)).status_code == 200
+        assert (await client.get("/api/state", headers=manage(app))).status_code == 200
         assert totals(app.state.store)["unknown_cost"] == 1
         assert (await call(client, auth)).status_code == 503
 
@@ -232,7 +237,7 @@ def test_pruning_removes_old_requests_but_keeps_the_daily_totals(tmp_path):
 async def test_removing_a_key_also_removes_it_from_old_routes(tmp_path):
     app, client, auth = await setup(tmp_path, ok, targets=[{"credential_id": 1}, {"model": "b"}])
     async with client:
-        assert (await client.delete("/api/keys/1", headers=auth)).status_code == 200
+        assert (await client.delete("/api/keys/1", headers=manage(app))).status_code == 200
         assert [d["credential_id"] for d in decisions(app)] == [2]
         response = await call(client, auth)
         assert response.status_code == 200 and response.headers["x-quotamesh-model"] == "b"

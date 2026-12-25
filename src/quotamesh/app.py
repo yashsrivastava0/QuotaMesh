@@ -109,7 +109,8 @@ def create_app(
         title="QuotaMesh", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan
     )
     app.state.store = store
-    app.state.local_key = store.gateway_key()
+    app.state.local_key = store.gateway_key()  # apps that call /v1
+    app.state.cli_key = store.cli_key()  # `quotamesh open` and other commands
     # The printed one-time link never expires until used; CLI/browser links expire (security.py).
     app.state.bootstrap_token = secrets.token_urlsafe(32)
     app.state.bootstrap_tokens = {app.state.bootstrap_token: None}

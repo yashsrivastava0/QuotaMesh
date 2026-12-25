@@ -694,7 +694,16 @@ class Store:
             raise DuplicateCredential("This key is already saved.")
 
     def gateway_key(self) -> str:
-        path = self.data_dir / "gateway-key"
+        """For apps that call ``/v1``; `quotamesh key` prints it."""
+        return self._local_key("gateway-key")
+
+    def cli_key(self) -> str:
+        """For the command line to manage the running app. No command prints it."""
+        return self._local_key("cli-key")
+
+    def _local_key(self, name: str) -> str:
+        """A secret of this data folder, made on first use and readable by its owner only."""
+        path = self.data_dir / name
         if not path.exists():
             key = secrets.token_urlsafe(32)
             try:

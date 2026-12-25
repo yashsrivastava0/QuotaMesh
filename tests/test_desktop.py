@@ -215,7 +215,7 @@ async def test_native_actions_need_the_app_and_its_signed_in_window(tmp_path):
     app = create_app(tmp_path, allow_test_host=True)
     async with client_for(app) as client:
         app.state.desktop = FakeShell(folder="/somewhere")
-        key = {"Authorization": "Bearer " + app.state.local_key}
+        key = {"Authorization": "Bearer " + app.state.cli_key}
         assert (await client.post("/api/desktop/folder", headers=key)).status_code == 401
         await client.get("/bootstrap", params={"token": app.state.bootstrap_token})
         assert (await client.post("/api/desktop/folder")).json() == {"path": "/somewhere"}

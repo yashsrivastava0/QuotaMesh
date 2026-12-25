@@ -95,7 +95,7 @@ def run_server(server, port, browser):
 def local_client(port):
     import httpx
 
-    path = data_directory() / "gateway-key"
+    path = data_directory() / "cli-key"
     if not path.exists():
         console.print("Start QuotaMesh first with `quotamesh start`.", markup=False)
         raise typer.Exit(1)

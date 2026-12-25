@@ -146,7 +146,11 @@ def own_projects(installed):
     client = httpx.Client(base_url=f"http://127.0.0.1:{port}", trust_env=False, timeout=5)
     with client:
         wait_ready(client, server)
-        client.headers["Authorization"] = "Bearer " + installed.run("key")
+        printed = {"Authorization": "Bearer " + installed.run("key")}
+        assert client.get("/v1/models", headers=printed).status_code == 200
+        assert client.get("/api/state", headers=printed).status_code == 401
+        own = (installed.directory / "data" / "cli-key").read_text(encoding="utf-8").strip()
+        client.headers["Authorization"] = "Bearer " + own
         state = client.get("/api/state")
         assert len(state.json()["keys"]) == 3 and state.json()["projects"][0]["name"] == "shop"
         text += state.text

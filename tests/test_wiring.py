@@ -337,7 +337,7 @@ async def test_start_with_windows_is_a_switch(tmp_path, monkeypatch):
     monkeypatch.setattr(autostart, "enabled", lambda: bool(calls and calls[-1][0]))
     monkeypatch.setattr(autostart, "switch", lambda on, port: calls.append((on, port)))
     async with client_for(app) as client:
-        client.headers["Authorization"] = "Bearer " + app.state.local_key
+        client.headers["Authorization"] = "Bearer " + app.state.cli_key
         assert (await client.post("/api/settings", json={"autostart": True})).status_code == 200
         assert (await client.get("/api/state")).json()["settings"]["autostart"] is True
         await client.post("/api/settings", json={"autostart": False})

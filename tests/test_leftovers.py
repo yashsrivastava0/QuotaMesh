@@ -490,7 +490,7 @@ async def test_only_the_dashboard_may_look(app, browser, home, shop, library):  
     for reply in replies:
         assert reply.headers["cache-control"] == "no-store" and CLAUDE not in reply.text
     async with client_for(app) as program:
-        program.headers["Authorization"] = "Bearer " + app.state.local_key
+        program.headers["Authorization"] = "Bearer " + app.state.cli_key
         assert [(await program.post(p, json={})).status_code for p in paths] == [401, 401]
     assert (await browser.post("/api/projects/999/history", json={})).status_code == 404
     # The demo reads its own sample folder instead of the home.

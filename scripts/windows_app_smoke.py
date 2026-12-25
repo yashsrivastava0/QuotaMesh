@@ -255,7 +255,7 @@ def main():
             return client.get("/api/state").json()
 
         def sign_in():
-            key = (data / "gateway-key").read_text().strip()
+            key = (data / "cli-key").read_text().strip()
             bearer = {"Authorization": "Bearer " + key}
             link = client.post("/api/session/link", headers=bearer).json()["url"]
             client.get(link).raise_for_status()

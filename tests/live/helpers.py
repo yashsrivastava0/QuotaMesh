@@ -384,7 +384,7 @@ class LiveGateway:
         self.client = client
         self.transport = transport
         self.data_dir = Path(data_dir)
-        self.auth = {"Authorization": "Bearer " + app.state.local_key}
+        self.auth = {"Authorization": "Bearer " + app.state.cli_key}
         self.replies: list[str] = []  # everything QuotaMesh sent back, for the leak check
 
     def _keep(self, response: httpx.Response) -> httpx.Response:
@@ -392,7 +392,7 @@ class LiveGateway:
         return response
 
     async def api(self, method: str, path: str, *, json=None) -> Any:
-        """A dashboard request, signed with the local key."""
+        """A dashboard request, signed with the command line's key."""
         response = self._keep(
             await self.client.request(method, path, json=json, headers=self.auth)
         )

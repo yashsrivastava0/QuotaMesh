@@ -528,7 +528,7 @@ async def test_readable_values_need_the_browser_and_a_clear_yes(app, filled):  #
     assert OPENAI in reply.text and reply.headers["cache-control"] == "no-store"
     assert reply.headers["content-disposition"].endswith('"quotamesh-passwords.csv"')
     async with client_for(app) as program:
-        program.headers["Authorization"] = f"Bearer {app.state.local_key}"
+        program.headers["Authorization"] = f"Bearer {app.state.cli_key}"
         assert (await program.get("/api/calendar")).status_code == 200
         refused = await program.post("/api/passwords", json={"understood": True})
         assert refused.status_code == 401 and OPENAI not in refused.text
@@ -566,5 +566,5 @@ async def test_the_desktop_app_saves_the_files_itself(app, filled, tmp_path):  #
             assert stat.S_IMODE(shell.save.stat().st_mode) == 0o600
     assert {os.path.splitext(name)[1] for name in shell.asked} <= SAVED_FILES.keys()
     async with client_for(app) as program:
-        program.headers["Authorization"] = f"Bearer {app.state.local_key}"
+        program.headers["Authorization"] = f"Bearer {app.state.cli_key}"
         assert (await program.post(path, json={"understood": True})).status_code == 401

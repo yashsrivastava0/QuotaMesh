@@ -49,9 +49,19 @@ def browser_authorized(request: Request) -> bool:
     )
 
 
-def bearer_authorized(request: Request) -> bool:
+def bearer_matches(request: Request, expected: str) -> bool:
     scheme, _, value = request.headers.get("authorization", "").partition(" ")
-    return scheme.lower() == "bearer" and secret_matches(value, request.app.state.local_key)
+    return scheme.lower() == "bearer" and secret_matches(value, expected)
+
+
+def bearer_authorized(request: Request) -> bool:
+    """The key `quotamesh key` prints. It is for ``/v1`` and nothing else."""
+    return bearer_matches(request, request.app.state.local_key)
+
+
+def cli_authorized(request: Request) -> bool:
+    """The command line's own key, which manages the app as the dashboard does."""
+    return bearer_matches(request, request.app.state.cli_key)
 
 
 def mint_bootstrap_token(app, ttl: float | None = SESSION_LINK_TTL) -> str:
@@ -86,7 +96,7 @@ def consume_bootstrap_token(app, supplied: str | None) -> bool:
 
 
 def management_authorized(request: Request) -> bool:
-    return browser_authorized(request) or bearer_authorized(request)
+    return browser_authorized(request) or cli_authorized(request)
 
 
 def local_host_guard(

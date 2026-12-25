@@ -133,7 +133,7 @@ def main():
             wait(web_view_connected, "the window did not show the dashboard")
             passed("the window is signed in and follows changes")
 
-            bearer = {"Authorization": "Bearer " + (data / "gateway-key").read_text().strip()}
+            bearer = {"Authorization": "Bearer " + (data / "cli-key").read_text().strip()}
             client = httpx.Client(base_url=ORIGIN, follow_redirects=True, trust_env=False)
             link = client.post("/api/session/link", headers=bearer).json()["url"]
             client.get(link).raise_for_status()

@@ -253,7 +253,7 @@ searchable and copyable, but not checked. The checks were tried with made-up key
 | `quotamesh backup FILE` | Write a recovery file, protected by a passphrase |
 | `quotamesh restore FILE` | Unlock or rebuild your keys from a recovery file (stop QuotaMesh first) |
 | `quotamesh demo [--port 8788]` | Sample projects and made-up keys, deleted when you stop it |
-| `quotamesh key` | The local key for apps that still use `qm/<name>` models |
+| `quotamesh key` | The local key for apps that still use `qm/<name>` models. It works for `/v1` only |
 
 Set `QUOTAMESH_DATA_DIR` to use another data folder.
 

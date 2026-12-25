@@ -71,7 +71,7 @@ async def test_values_leave_only_through_the_signed_in_browser(app, browser):  #
     """The local API key can manage, but Reveal, .env lines, shares and codes need the page."""
     await post(browser, "/api/keys", text=OPENAI)
     async with client_for(app) as script:
-        script.headers["Authorization"] = f"Bearer {app.state.local_key}"
+        script.headers["Authorization"] = f"Bearer {app.state.cli_key}"
         assert (await script.get("/api/state")).status_code == 200
         for path in ("/api/keys/env", "/api/keys/share"):
             assert (await post(script, path, ids=[1])).status_code == 401, path

@@ -329,7 +329,7 @@ async def test_new_keys_are_checked_and_a_recharge_is_noticed(app, world):
 async def test_switching_checks_off_is_respected(app, world):
     claude = add(app, CLAUDE)
     async with client_for(app) as client:
-        client.headers["Authorization"] = "Bearer " + app.state.local_key
+        client.headers["Authorization"] = "Bearer " + app.state.cli_key
         await client.post("/api/settings", json={"checks_enabled": False, "paid_checks": False})
         assert await monitor.check_due(app) == 0 and not world.requests
         # A click still works, without the paid part.
