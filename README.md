@@ -6,7 +6,7 @@
 
 ### A local manager for the API keys in your projects
 
-[Quick start](#quick-start) · [How it works](#how-it-works) · [Check-up](#check-up-of-a-project) · [Connect](#connect-a-project) · [Commands](#commands) · [Privacy](#data-and-privacy) · [Limits](#limits) · [Troubleshooting](#troubleshooting) · [Development](#development)
+[Quick start](#quick-start) · [Claude Code and Codex](#claude-code-and-codex) · [How it works](#how-it-works) · [Check-up](#check-up-of-a-project) · [Connect](#connect-a-project) · [Commands](#commands) · [Privacy](#data-and-privacy) · [Limits](#limits) · [Troubleshooting](#troubleshooting) · [Development](#development)
 
 </div>
 
@@ -15,6 +15,7 @@ It says which service and account each one belongs to, and whether it works, is 
 It names what is wrong in your `.env` files and repairs it, and changes a leaked key everywhere.
 It keeps a connected project on a working key, using only keys paid by the same owner.
 It shares everything with your other computers, encrypted, through a folder you already have.
+In Claude Code or Codex, one command gets a project its keys.
 It runs on your computer. No account, no server, no telemetry.
 
 <img src="docs/assets/home.png" alt="The Home page: a Gemini key that visitors of a website can take, a file that lost three lines, a Claude key without credit and a GitHub key that expires in five days. All keys are made up." width="100%">
@@ -26,7 +27,13 @@ see [the Mac app](docs/mac-app.md) and [the Windows app](docs/windows-app.md). T
 section is for the command-line version.
 
 You need Python 3.11 or newer. The version on PyPI is older and does not have what is described
-here, so install from a copy of this repository:
+here. With [uv](https://docs.astral.sh/uv/), one line installs from this repository:
+
+```sh
+uv tool install git+https://github.com/yashsrivastava0/QuotaMesh
+```
+
+Or install from a copy of it:
 
 ```sh
 git clone https://github.com/yashsrivastava0/QuotaMesh.git
@@ -49,6 +56,37 @@ running. If you need a new link later, run `quotamesh open`.
 
 To look around first, run `quotamesh demo`. It shows sample projects with made-up keys and contacts
 no service.
+
+## Claude Code and Codex
+
+```sh
+quotamesh scan ~/code     # once: read the keys you already have
+quotamesh agent on        # once: teach Claude Code and Codex
+```
+
+Then, in any project, type **`/keys`** in Claude Code or **`$keys`** in Codex. The agent asks
+QuotaMesh what the project needs, fills what it can from your saved keys, makes new random values
+for app secrets, and lists what is missing with the page to get it. You type a missing key in your
+own terminal (`quotamesh add NAME`), never into the chat.
+
+`agent on` also adds three checks that run by themselves:
+
+| When | What happens |
+| --- | --- |
+| A session starts | One short note if a key is missing or has no credit |
+| A plan is finished | Which services the plan needs, and which of them you have a key for |
+| `git commit` | Stopped when a key would go into Git |
+
+- The first time, QuotaMesh asks who pays. A saved key is only copied between projects of the same
+  payer.
+- Codex asks you to trust new hooks: open `/hooks` in Codex once.
+- With the plan hook, Claude Code's `/plan` opens plan mode instead of its side panel.
+- Filled keys are written into `.env`, which the agent can read. For Claude, OpenAI and Gemini,
+  `quotamesh connect` puts a stand-in there instead of the real key.
+- Agents that run in the cloud cannot reach your computer.
+- `quotamesh agent off` removes everything it added.
+
+The Mac and Windows apps do the same from **Settings, Coding agents**.
 
 ## How it works
 
@@ -244,6 +282,14 @@ searchable and copyable, but not checked. The checks were tried with made-up key
 
 | Command | What it does |
 | --- | --- |
+| `quotamesh keys [FOLDER] [--check] [--yes] [--json]` | What a project needs, then fill it. Only missing lines are added |
+| `quotamesh add NAME` | Add a missing key. You type it, and it is never shown |
+| `quotamesh why [--json]` | Why a project's AI calls fail, and what to do |
+| `quotamesh connect [--yes]` / `quotamesh undo` | Put a stand-in in place of the real AI key, or take it back |
+| `quotamesh status [--json]` | Everything at a glance |
+| `quotamesh owner [FOLDER NAME]` | Who pays for every project under a folder |
+| `quotamesh service on`, `off`, `status` | Start at sign-in and keep running |
+| `quotamesh agent on`, `off`, `status` | Set up Claude Code and Codex |
 | `quotamesh start [--port 8787] [--no-browser]` | Run QuotaMesh and open the dashboard |
 | `quotamesh open [--port 8787] [--print]` | A new one-time link to a running QuotaMesh (valid for 2 minutes) |
 | `quotamesh scan [FOLDER]` | Add a folder and find the keys in it. Without a folder, scan the saved ones |
@@ -323,14 +369,14 @@ Anyone who can use your user account on this computer can read your keys.
    usage, QuotaMesh adds `"stream_options":{"include_usage":true}` and removes the extra usage
    event from the reply. Without it the cost of that call would be unknown.
 2. A connected project fails while QuotaMesh is closed. Running it on another port also breaks
-   connected files. On Windows and in the Mac app, Settings can start QuotaMesh when you sign in.
-   Otherwise you start it yourself.
+   connected files. `quotamesh service on`, or Keep running in Settings, starts it when you sign
+   in.
 3. Apps that set their own API address in code, or run in Docker, need a manual change. Vercel's
    AI SDK for Google and older Gemini packages have no address setting.
 4. Usage counts connected projects only. What a colleague spends on the same key is invisible
    unless the service reports a balance.
 5. Dollar amounts use a dated price list. Models not in it show tokens only, except under a
-   spending limit.
+   spending limit, where they count at the highest listed price of the service.
 6. Some services have no check that could be confirmed, such as Serper and NVIDIA. Their keys stay
    "Not checked".
 7. Switching to a key of another Claude organization can break an open Claude Code session. Start
@@ -342,6 +388,16 @@ Anyone who can use your user account on this computer can read your keys.
 11. Sign-in tokens of a Claude or ChatGPT subscription are ignored on purpose. Use an API key.
 12. Whoever has the shared folder **and** the code of your devices has your keys. If the code got
     out, stop sharing on every device, delete the `QuotaMesh Sync` folder and start again.
+
+13. Spending limits count Claude, OpenAI and Gemini only. While calls are still running their cost
+    is an estimate, so a limit can be passed by a little, or by more for very long answers.
+14. A key that a file sends to an address of its own, such as a company gateway, is not checked and
+    never sent anywhere by QuotaMesh.
+
+## Upgrading from 0.5
+
+The database stays as it is. If QuotaMesh is running, restart it once, so `quotamesh open` works.
+The key printed by `quotamesh key` now works for `/v1` only.
 
 ## Upgrading from 0.4
 

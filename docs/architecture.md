@@ -22,7 +22,9 @@ When this document and the code differ, the code is right.
 | `library.py` | Keys, projects, owners, folders, credit, events: what the dashboard shows |
 | `check.py`, `monitor.py` | One check per service, balances, and when to repeat them |
 | `routes/proxy.py`, `metering.py`, `registry/prices.toml` | Connected projects: choose, switch, forward, count tokens and dollars |
-| `wiring.py`, `envwrite.py`, `autostart.py` | Connect, Undo, Change this key, start with Windows |
+| `wiring.py`, `envwrite.py`, `autostart.py` | Connect, Undo, Change this key, start at sign-in and in the background |
+| `cli_agent.py`, `assist.py` | The commands for people and coding agents: `keys`, `add`, `why`, `connect`, `status`, `owner`, `service`, `agent` |
+| `agents.py`, `hooks.py`, `routes/setup.py` | The `keys` skill and hooks for Claude Code and Codex, and their setup from the dashboard |
 | `routes/library.py`, `routes/dashboard.py`, `routes/session.py`, `security.py`, `ui/` | Dashboard API, page shell, sign-in |
 | `routes/gateway.py`, `routing.py`, `engine/` | The older `/v1/chat/completions` with `qm/<name>` models |
 | `desktop.py`, `macos.py`, `windows.py`, `instance.py`, `routes/desktop.py` | The [Mac](mac-app.md) and [Windows](windows-app.md) apps: window, native dialogs and clipboard |
@@ -315,3 +317,17 @@ call cannot be recorded, paid use pauses.
 - No telemetry. The only outside calls are key checks and the calls of connected projects.
 - Whoever has both the shared folder and the devices' code has the keys. One without the other is
   not enough.
+
+## Coding agents
+
+`quotamesh agent on` writes one skill and three hooks into each agent's own settings. Both agents
+run the same commands.
+
+- The skill tells the agent to run `keys --check --json`, fill with `keys --yes`, ask `why` after a
+  401, 402 or 429, and leave typing a key to the person (`add`).
+- `hook session-start` adds one short note when the project lacks a key. `hook plan` names the
+  services a finished plan needs. `hook commit` stops a commit that would take a key along.
+- The hooks read the database directly, need no server, add nothing to it, and stay silent on any
+  error.
+- The first answer to "who pays" covers the whole computer, because the keys to copy sit in other
+  projects. A project never gets another owner's key.
