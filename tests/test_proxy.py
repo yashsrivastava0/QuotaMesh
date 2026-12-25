@@ -597,3 +597,26 @@ async def test_scanned_projects_are_not_gateway_models(app, call):
     headers = {"authorization": "Bearer " + app.state.local_key}
     assert (await call.client.get("/v1/models", headers=headers)).json()["data"] == []
     assert GOOGLE  # shared synthetic values stay importable
+
+
+@pytest.mark.parametrize(
+    ("status", "error"),
+    [
+        (400, {"message": "Invalid schema for function 'get_billing_info': required is missing"}),
+        (400, {"message": "prompt cache key has expired"}),
+        (401, {"message": "Missing scopes: model.request", "code": "missing_scope"}),
+    ],
+    ids=["schema", "cache key", "scope"],
+)
+async def test_a_mistake_in_one_request_leaves_the_keys_alone(
+    library, call, upstream, status, error
+):
+    first, second = library.all_keys()[0]["id"], add(library, CLAUDES[1])
+    upstream.answers[CLAUDES[0]] = (status, {"error": error})
+    response = await call()
+    assert response.status_code == status and response.json() == {"error": error}
+    assert upstream.used == [CLAUDES[0]]
+    assert {state(library, first), state(library, second)} <= {"working", "unchecked"}
+    assert not {"rejected", "empty"} & set(kinds(library))
+    upstream.answers.clear()
+    assert (await call()).status_code == 200 and upstream.used == [CLAUDES[0]] * 2

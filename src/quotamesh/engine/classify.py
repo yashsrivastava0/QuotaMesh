@@ -15,6 +15,31 @@ from quotamesh.config import registry
 MAX_DETAILS = 20  # bounded inspection of Google error details and quota violations
 MAX_TEXT = 2048  # every inspected string is truncated to 2 KB
 URL = re.compile(r"https?://\S+")
+# What an error quotes or names belongs to the request: a tool, a field, a value.
+QUOTED = re.compile(r"""(?<!\w)(['"`]).*?\1(?!\w)|‘[^’]*’|“[^”]*”""")
+NAMES = re.compile(r"\S*\w[._]\w\S*|\b\w*[a-z][A-Z]\w*")  # snake_case, dotted.path, camelCase
+# "key" alone is too weak in a complaint about a request: there are cache and idempotency keys.
+OWN_KEY = re.compile(
+    r"(?:\bapi[ _-]?key|\b(?:your|this) key|\A\s*key)\b[^.!?;]{0,40}?\b(?:revoked|leaked|expired)\b"
+)
+# A 401 with one of these refuses what this call asked for, not the key.
+ONE_CALL_CODES = frozenset(
+    {
+        "missing_scope",
+        "insufficient_permissions",
+        "mismatched_organization",
+        "mismatched_project",
+        "invalid_organization",
+        "invalid_project",
+    }
+)
+ONE_CALL_PHRASES = (
+    "missing scope",
+    "insufficient permissions for this operation",
+    "header should match",  # OpenAI-Organization and OpenAI-Project
+    "no such organization",
+    "no such project",
+)
 GOOGLE_STATUS = {
     "RESOURCE_EXHAUSTED": 429,
     "UNAUTHENTICATED": 401,
@@ -151,7 +176,8 @@ def extract_error(body):
     Accepts OpenAI-style objects, Google root arrays (``[{"error": {...}}]``), string errors,
     and top-level ``message``/``detail`` strings. ``error`` is True only when the body carried
     a non-empty ``error`` member. ``text`` is the lowercased message without URLs, plus the
-    code, type, Google status, ErrorInfo reasons and quota ids.
+    code, type, Google status, ErrorInfo reasons and quota ids. ``plain`` is the same with
+    quoted strings and names taken out of the message; ``param`` says a field was blamed.
     """
     facts = {
         "error": False,
@@ -162,7 +188,9 @@ def extract_error(body):
         "reasons": [],
         "quota_ids": [],
         "retry_delay_s": None,
+        "param": False,
         "text": "",
+        "plain": "",
     }
     try:
         root = json.loads(body)
@@ -181,6 +209,7 @@ def extract_error(body):
         numeric = _integer(code)
         facts["numeric"] = numeric if numeric is not None else _integer(error.get("status"))
         facts["type"] = _text(error.get("type")).lower()
+        facts["param"] = bool(error.get("param"))
         facts["google_status"] = _text(error.get("status")).upper()
         message = _text(error.get("message"))
         details = error.get("details")
@@ -209,15 +238,17 @@ def extract_error(body):
     else:
         # No usable "error" member: only a failing status makes these strings evidence.
         message = _text(root.get("message")) or _text(root.get("detail"))
-    parts = [
-        URL.sub(" ", message).lower(),
+    message = URL.sub(" ", message)
+    codes = [
         facts["code"],
         facts["type"],
         facts["google_status"].lower(),
         *(reason.lower() for reason in facts["reasons"]),
         *(quota_id.lower() for quota_id in facts["quota_ids"]),
     ]
-    facts["text"] = " ".join(part for part in parts if part)
+    plain = NAMES.sub(" ", QUOTED.sub(" ", message))
+    for name, sentence in (("text", message), ("plain", plain)):
+        facts[name] = " ".join(part for part in [sentence.lower(), *codes] if part)
     return facts
 
 
@@ -260,8 +291,11 @@ def _quota_outcome(provider, headers, facts, now):
 def classify(provider, status, headers, body, now):
     """Classify one upstream result. Rules are ordered and the first match wins:
 
-    auth, structured funds, region, account/service, quota/rate, weak billing wording,
-    context length, model access, provider failure, then terminal request errors.
+    a 401 about one call, auth, structured funds, region, account/service, quota/rate, weak
+    billing wording, context length, model access, provider failure, then terminal request errors.
+
+    When the complaint is about the request itself (400, 422), what it quotes or names says
+    nothing about the key, and once it blames a field only codes do.
     """
     headers = {key.lower(): value for key, value in headers.items()}
     facts = extract_error(body)
@@ -271,23 +305,35 @@ def classify(provider, status, headers, body, now):
         return Outcome("ok", False)
     code, kind, google, text = facts["code"], facts["type"], facts["google_status"], facts["text"]
     reasons = set(facts["reasons"])
+    # 502 is what an error inside a stream gets when it names no status.
+    about_request = status in (400, 422) or (status == 502 and kind == "invalid_request_error")
+    if about_request:
+        wording = "" if facts["param"] else facts["plain"]
+        spent_key = OWN_KEY.search(wording) is not None
+    else:
+        wording = text
+        spent_key = "key" in text and any(w in text for w in ("revoked", "leaked", "expired"))
+    wrong_key = (
+        code == "invalid_api_key"
+        or "API_KEY_INVALID" in reasons
+        or any(phrase in wording for phrase in AUTH_PHRASES)
+    )
     if (
         status == 401
-        or google == "UNAUTHENTICATED"
-        or code == "invalid_api_key"
-        or "API_KEY_INVALID" in reasons
-        or any(phrase in text for phrase in AUTH_PHRASES)
-        or ("key" in text and any(word in text for word in ("revoked", "leaked", "expired")))
+        and not wrong_key
+        and (code in ONE_CALL_CODES or any(phrase in text for phrase in ONE_CALL_PHRASES))
     ):
+        return Outcome("request_error", False)
+    if wrong_key or status == 401 or google == "UNAUTHENTICATED" or spent_key:
         return Outcome("auth", True, "credential", "INVALID")
     # OpenAI reports insufficient_quota with HTTP 429, so funds precede rate limits.
     if status == 402 or code in FUNDS_CODES or kind in FUNDS_CODES:
         return Outcome("funds_or_account", True, "credential", "UNUSABLE")
     if code == "unsupported_country_region_territory" or any(
-        phrase in text for phrase in REGION_PHRASES
+        phrase in wording for phrase in REGION_PHRASES
     ):
         return Outcome("region_blocked", True, "credential", "UNUSABLE")
-    if reasons & ACCOUNT_REASONS or any(phrase in text for phrase in ACCOUNT_PHRASES):
+    if reasons & ACCOUNT_REASONS or any(phrase in wording for phrase in ACCOUNT_PHRASES):
         return Outcome("funds_or_account", True, "credential", "UNUSABLE")
     if (
         status == 429
@@ -298,7 +344,7 @@ def classify(provider, status, headers, body, now):
         return _quota_outcome(provider, headers, facts, now)
     # Weak billing wording only after quota evidence: "check your plan and billing details"
     # on a 429 is a throttle, never a sticky unusable key.
-    if any(phrase in text for phrase in WEAK_FUNDS_PHRASES):
+    if any(phrase in wording for phrase in WEAK_FUNDS_PHRASES):
         return Outcome("funds_or_account", True, "credential", "UNUSABLE")
     if (
         status == 413

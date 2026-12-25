@@ -290,3 +290,126 @@ def test_thinking_tokens_are_reported_as_output():
     for total in (True, -1, "40", 2**64, None):
         assert usage(prompt_tokens=8, completion_tokens=1, total_tokens=total)["output_tokens"] == 1
     assert usage(prompt_tokens=8, total_tokens=40)["output_tokens"] is None
+
+
+@pytest.mark.parametrize(
+    ("status", "error"),
+    [
+        pytest.param(
+            400,
+            {
+                "message": "Invalid schema for function 'get_billing_info': required is missing",
+                "type": "invalid_request_error",
+                "param": "tools[0].function.parameters",
+                "code": "invalid_function_parameters",
+            },
+            id="quoted function name",
+        ),
+        pytest.param(
+            400,
+            {"message": "Invalid schema for function `get_billing_info`: required is missing"},
+            id="no param",
+        ),
+        pytest.param(400, {"message": "prompt cache key has expired"}, id="another kind of key"),
+        pytest.param(
+            400, {"message": "This idempotency key was revoked"}, id="another revoked key"
+        ),
+        pytest.param(
+            400,
+            {"message": "tools.0.custom.input_schema: get_billing_info needs a type"},
+            id="snake case",
+        ),
+        pytest.param(
+            400, {"message": "messages.0.billing.amount: must be a number"}, id="dotted name"
+        ),
+        pytest.param(400, {"message": "getBillingInfo: required is missing"}, id="camel case"),
+        pytest.param(400, {"message": 'Invalid value: "invalid api key".'}, id="quoted key words"),
+        pytest.param(400, {"message": "Unknown value: 'unsupported country'"}, id="quoted region"),
+        pytest.param(422, {"message": "“account suspended” is not allowed"}, id="quoted account"),
+        pytest.param(
+            400, {"message": "Expected a number for billing", "param": "billing"}, id="param"
+        ),
+        pytest.param(
+            400,
+            {"message": "Invalid account_suspended flag: payment required", "param": "metadata"},
+            id="param and weak words",
+        ),
+        pytest.param(
+            502,
+            {
+                "message": "Invalid schema for function 'get_billing_info'",
+                "type": "invalid_request_error",
+            },
+            id="first stream event",
+        ),
+        pytest.param(
+            401,
+            {
+                "message": "You have insufficient permissions for this operation. Missing scopes: "
+                "model.request. Check that you have the correct role in your organization.",
+                "type": "invalid_request_error",
+                "code": "missing_scope",
+            },
+            id="missing scope",
+        ),
+        pytest.param(
+            401,
+            {"message": "You have insufficient permissions for this operation."},
+            id="missing permission",
+        ),
+        pytest.param(
+            401,
+            {
+                "message": "OpenAI-Organization header should match organization for API key",
+                "code": "mismatched_organization",
+            },
+            id="wrong organization header",
+        ),
+        pytest.param(
+            401,
+            {"message": "OpenAI-Project header should match project for API key"},
+            id="wrong project header",
+        ),
+        pytest.param(
+            401,
+            {"message": "No such organization: org-abc.", "code": "invalid_organization"},
+            id="unknown organization",
+        ),
+    ],
+)
+def test_a_complaint_about_the_request_is_not_a_dead_key(status, error):
+    result = classify("openai", status, {}, json.dumps({"error": error}).encode(), NOW)
+    assert result.kind == ("provider_failure" if status == 502 else "request_error")
+
+
+@pytest.mark.parametrize(
+    ("status", "error", "kind"),
+    [
+        (400, {"message": "Your credit balance is too low to access the API."}, "funds_or_account"),
+        (
+            400,
+            {"message": "You can't go on: your account's billing isn't set up"},
+            "funds_or_account",
+        ),
+        (400, {"message": "Not enough money", "type": "billing_error"}, "funds_or_account"),
+        (
+            400,
+            {"message": "x", "code": "billing_hard_limit_reached", "param": "n"},
+            "funds_or_account",
+        ),
+        (400, {"message": "API key expired. Please renew the API key."}, "auth"),
+        (400, {"message": "Your API key was reported as leaked."}, "auth"),
+        (400, {"message": "The API key you sent has been revoked"}, "auth"),
+        (400, {"message": "Key reported leaked"}, "auth"),
+        (
+            401,
+            {"message": "Incorrect API key provided: sk-abc.", "code": "invalid_api_key"},
+            "auth",
+        ),
+        (401, {"message": "You must be a member of an organization to use the API"}, "auth"),
+        (401, {"message": "Insufficient permissions", "code": "invalid_api_key"}, "auth"),
+    ],
+)
+def test_real_key_problems_still_count(status, error, kind):
+    result = classify("openai", status, {}, json.dumps({"error": error}).encode(), NOW)
+    assert result.kind == kind
