@@ -66,6 +66,38 @@ def serve(app, port):
         thread.join(timeout=10)
 
 
+@contextmanager
+def own_home(folder):
+    """A home folder of its own, so that nothing here reads or changes the real one."""
+    moved = {
+        "HOME": folder,
+        "USERPROFILE": folder,
+        "CLAUDE_CONFIG_DIR": folder / ".claude",
+        "CODEX_HOME": folder / ".codex",
+    }
+    before = {name: os.environ.get(name) for name in moved}
+    for agent in (".claude", ".codex"):  # both agents count as installed on this computer
+        (folder / agent).mkdir(parents=True, exist_ok=True)
+    os.environ.update({name: str(path) for name, path in moved.items()})
+    try:
+        yield folder
+    finally:
+        for name, value in before.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+
+
+# A status that reaches beyond its column, or that its column cuts off.
+CLIPPED = """() => [...document.querySelectorAll('main .cell.state')].filter(cell => {
+  const status = cell.querySelector('.status');
+  if (!status || !cell.offsetParent) return false;
+  return cell.scrollWidth > cell.clientWidth + 1
+    || status.getBoundingClientRect().right > cell.getBoundingClientRect().right + 1;
+}).map(cell => cell.textContent)"""
+
+
 def values(path):
     return {
         name: entry.value.reveal() for name, entry in parse_env(path.read_bytes()).entries.items()
@@ -110,6 +142,30 @@ class Walk:
     def says(self, text):
         expect(self.page.locator("#toast")).to_contain_text(text)
 
+    def filters(self):
+        """The lists to filter with wait behind one button."""
+        if not self.page.get_by_label("Any status").is_visible():
+            self.button(re.compile("^Filter")).click()
+
+    def card(self, heading):
+        return self.page.locator("section.card").filter(
+            has=self.page.get_by_role("heading", name=heading, exact=True)
+        )
+
+    def recent_changes(self):
+        """History is folded away until its heading is pressed."""
+        history = self.page.locator(".fold-card details")
+        expect(history.locator("ul")).to_be_hidden()
+        history.locator("summary").click()
+        return history
+
+
+def counters_add_up(page):
+    """The chips on Home and the line above them count the same keys."""
+    line = page.get_by_text(re.compile(r"^\d+ keys? in \d+ projects?$")).inner_text()
+    chips = page.locator(".stat strong").all_inner_texts()
+    assert sum(map(int, chips)) == int(line.split()[0]), (line, chips)
+
 
 def find_keys(walk, folder):
     """First run: choose a folder, see what is in it, say who pays."""
@@ -143,9 +199,16 @@ def find_keys(walk, folder):
     page.keyboard.press("Enter")
     expect(page.get_by_label("Who pays for research-agent")).to_have_count(0)
     expect(page.get_by_label("Who pays for blog")).to_be_focused()  # the next one in the list
+    # One list, with what others can read already at the top of it.
+    needs = walk.card("Needs you").locator("li.issue")
+    expect(needs.first).to_contain_text("visitors can take this key")
+    more = walk.button(re.compile("^Show all"), walk.card("Needs you"))
+    if more.count():
+        more.click()
     expect(page.get_by_text(re.compile("Claude.* has no credit")).first).to_be_visible()
-    expect(page.get_by_text("client-site: GitHub key expires in 5 days")).to_be_visible()
-    expect(page.get_by_text("Written in code: 1 key")).to_be_visible()
+    expect(page.get_by_text("GitHub · client-site · Company expires in 5 days")).to_be_visible()
+    expect(walk.card("When you have time")).to_contain_text("Written in code: 1 key")
+    counters_add_up(page)
     walk.shot("02-home")
     walk.button("No, thanks").click()
     expect(page.get_by_text("Look at this computer’s tools too?")).to_have_count(0)
@@ -196,6 +259,15 @@ def connect_and_undo(walk, project, env):
     assert response.status_code == 200, response.text
     expect(card).to_contain_text("1 request")
     walk.shot("05-connected")
+    # Where a limit is set, the person reads what it counts.
+    counted = "Limits are counted for Claude, OpenAI and Gemini only, and are close estimates"
+    walk.button(f"Spending limit for {project}").click()
+    expect(walk.dialog).to_contain_text(counted)
+    walk.dialog.get_by_label("Dollars per day").fill("5")
+    walk.button("Save", walk.dialog).click()
+    expect(page.locator("dialog[open]")).to_have_count(0)
+    expect(card).to_contain_text("Limit: $5.00 per day")
+    expect(card).to_contain_text(counted)
     walk.button(f"Undo Connect for {project}").click()
     walk.button("Undo Connect", walk.dialog).click()
     expect(card.locator(".linked")).to_have_count(0)
@@ -205,7 +277,9 @@ def connect_and_undo(walk, project, env):
 def recharge(walk, services):
     """An empty key works again as soon as a check sees its credit."""
     walk.go("Keys")
+    walk.filters()
     walk.page.get_by_label("Any status").select_option("no_credit")
+    expect(walk.button("Filter (1)")).to_be_visible()
     row = walk.page.locator(".key-row .key-main")
     expect(row).to_have_count(1)
     row.click()
@@ -215,13 +289,14 @@ def recharge(walk, services):
     walk.says("works")
     walk.button("Close", walk.dialog).click()
     walk.go("Home")
-    expect(walk.page.get_by_text(re.compile("Claude.* has credit again"))).to_be_visible()
+    expect(walk.recent_changes()).to_contain_text(re.compile("Claude.* has credit again"))
 
 
 def look_after_keys(walk, secret):
     """Search, reveal, credit, add a password, and an error that says what happened."""
     page = walk.page
     walk.go("Keys")
+    walk.filters()
     page.get_by_label("Any status").select_option("")
     page.locator("h1").click()
     page.keyboard.press("/")
@@ -299,16 +374,18 @@ def small_mishaps(walk):
     ends = walk.dialog.locator("input[name=expires]")
     for days, text in ((3, "Expires in 3 days."), (1, "Expires tomorrow."), (0, "Expires today.")):
         ends.fill(f"{date.today() + timedelta(days):%Y-%m-%d}")
-        ends.press("Tab")
+        # Enter saves at once. Tab only moves on to the month or the year inside the field, and
+        # a redraw between the two keys then left the date unsaved now and then.
+        ends.press("Enter")
         expect(walk.dialog.get_by_text(text, exact=True)).to_be_visible()
     past = date.today() - timedelta(1)
     ends.fill(f"{past:%Y-%m-%d}")
-    ends.press("Tab")
+    ends.press("Enter")
     expect(
         walk.dialog.get_by_text(f"Expired on {past:%b} {past.day}, {past.year}.")
     ).to_be_visible()
     ends.fill("")
-    ends.press("Tab")
+    ends.press("Enter")
     expect(walk.dialog.get_by_text("Expire", exact=False).locator("css=p.notice")).to_have_count(0)
     page.keyboard.press("Escape")
 
@@ -345,6 +422,7 @@ def small_mishaps(walk):
     page.get_by_label("Search keys").fill("github")
     expect(page.locator(".bar")).to_contain_text("2 selected, 2 not shown")
     walk.button("Done").click()
+    walk.filters()
     page.get_by_label("Any type").select_option(label="Developer")
     page.locator("h1").click()
     walk.button("Clear filters").click()
@@ -357,6 +435,7 @@ def several_at_once(walk):
     page = walk.page
     walk.go("Keys")
     page.get_by_label("Search keys").fill("")
+    walk.filters()
     page.get_by_label("Any status").select_option("")
     for name in ("By project", "By account", "By owner", "By tag", "By device"):
         page.get_by_label("Group").select_option(label=name)
@@ -439,6 +518,51 @@ def lose_and_share_files(walk, env, cloud):
     assert {"Tavily", "Hosting login", "GitHub"} <= saved, saved
 
 
+def look_after_settings(walk, home, folder):
+    """Say who pays by folder, and turn the coding agents on and off again."""
+    page = walk.page
+    walk.go("Settings")
+    expect(walk.card("Keep running").get_by_label("Start QuotaMesh when I sign in")).to_be_visible()
+    who = walk.card("Who pays")
+    expect(who).to_contain_text("A project takes its payer from the closest folder.")
+    everything = who.get_by_label("Who pays for everything else on this computer")
+    everything.select_option("Mine")
+    walk.says("Saved")
+    expect(everything).to_have_value("Mine")
+    walk.button("Add a folder", who).click()
+    page.get_by_label("Folder path").fill(str(folder))
+    walk.button("Go").click()
+    expect(page.get_by_label("Folder path")).to_have_value(str(folder))
+    walk.button("Use this folder").click()
+    page.get_by_role("combobox", name="Who pays for this folder").select_option("Company")
+    expect(page.locator("dialog[open]")).to_have_count(0)
+    rule = who.get_by_label(f"Who pays for {folder}")
+    expect(rule).to_have_value("Company")
+    walk.shot("16-who-pays")
+    walk.button(f"Remove the payer of {folder}", who).click()
+    expect(rule).to_have_count(0)
+
+    agents = walk.card("Coding agents")
+    expect(agents).to_contain_text("you never paste a key into a chat")
+    expect(agents).to_contain_text("open /hooks once and trust the new hooks")
+    expect(agents).to_contain_text("/plan opens plan mode instead of its side panel")
+    expect(agents).to_contain_text("agent on")
+    expect(agents.locator(".status.off")).to_have_count(2)
+    walk.button("Set up both", agents).click()
+    expect(agents.locator(".status.working")).to_have_count(2)
+    expect(agents).to_contain_text("Claude Code: on. Type /keys in a project.")
+    expect(agents).to_contain_text("open /hooks in Codex once")
+    expect(walk.button("Set up both", agents)).to_have_count(0)
+    assert (home / ".claude/skills/keys/SKILL.md").is_file()
+    assert (home / ".agents/skills/keys/SKILL.md").is_file()
+    walk.shot("17-coding-agents")
+    walk.button("Turn off Claude Code", agents).click()
+    expect(agents).to_contain_text("Claude Code: removed.")
+    walk.button("Turn off Codex", agents).click()
+    expect(agents.locator(".status.off")).to_have_count(2)
+    assert not list(home.rglob("SKILL.md"))
+
+
 def check_pages(walk, label):
     """Every page fits the window and has one heading, at desktop and phone width."""
     for size, (width, height) in SIZES.items():
@@ -448,8 +572,10 @@ def check_pages(walk, label):
             assert walk.page.locator("h1").count() == 1
             sizes = walk.page.evaluate("[document.documentElement.scrollWidth, innerWidth]")
             assert sizes[0] <= sizes[1], (name, size, sizes)
+            assert walk.page.evaluate(CLIPPED) == [], (name, size)
             walk.shot(f"{label}-{size}-{name.lower()}")
-    # On a phone the lists to filter with wait behind one button.
+    # The lists to filter with wait behind one button.
+    walk.page.reload()
     walk.go("Keys")
     expect(walk.page.get_by_label("Any status")).to_be_hidden()
     walk.button("Filter").click()
@@ -467,7 +593,10 @@ def check_pages(walk, label):
 
 def first_run_journey(browser, shots, pause=0.0, **options):
     services = StandIns()
-    with TemporaryDirectory(prefix="quotamesh-browser-", ignore_cleanup_errors=True) as directory:
+    with (
+        TemporaryDirectory(prefix="quotamesh-browser-", ignore_cleanup_errors=True) as directory,
+        own_home(Path(directory).resolve() / "home") as home,
+    ):
         root = Path(directory).resolve()
         folder = root / "Projects"
         write_projects(folder, services)
@@ -494,6 +623,7 @@ def first_run_journey(browser, shots, pause=0.0, **options):
             (root / "cloud").mkdir()
             lose_and_share_files(walk, folder / "research-agent/.env", root / "cloud")
             if not pause:
+                look_after_settings(walk, home, folder)
                 check_pages(walk, "own")
             assert not walk.problems, walk.problems
             video = walk.page.video
@@ -536,7 +666,7 @@ def desktop_journey(browser, shots):
         assert app.state.library.add_usual_folders(home) == 2
         env = home / "Developer/online-shop/backend/.env"
         before = env.read_bytes()
-        with serve(app, free_port()) as link:
+        with own_home(home), serve(app, free_port()) as link:
             context = browser.new_context(viewport={"width": 1180, "height": 800})
             walk = Walk(context.new_page(), shots)
             page = walk.page
@@ -570,6 +700,11 @@ def desktop_journey(browser, shots):
             (root / "elsewhere").mkdir()
             walk.button("Add folder").click()
             expect(page.get_by_text(dialogs.folder, exact=True)).to_be_visible()
+            # A folder rule is chosen with the dialog of the system.
+            walk.button("Add a folder").click()
+            page.get_by_role("combobox", name="Who pays for this folder").select_option("Company")
+            rule = page.get_by_label(f"Who pays for {dialogs.folder}")
+            expect(rule).to_have_value("Company")
             walk.button("Restore from a file").click()
             expect(page.locator("[aria-busy]")).to_have_count(0)
             assert dialogs.asked
@@ -687,13 +822,13 @@ def care_journey(browser, app, port, shots):
         walk.button("Close", walk.dialog).click()
         walk.go("Home")
         walk.button("Show all", exact=False).first.click()
-        expect(page.get_by_text("The old Resend key still works")).to_be_visible()
+        expect(page.get_by_text(re.compile("Resend.*: the old key still works"))).to_be_visible()
 
         # Hide a notice, and show it again.
-        row = page.locator("li.issue", has_text="The old Tavily key still works")
+        row = page.locator("li.issue", has_text=re.compile("Tavily.*: the old key still works"))
         walk.button("Hide", row, exact=False).click()
         expect(row).to_have_count(0)
-        leak = walk.button(re.compile("Hide: .*visitors can take the Gemini key"))
+        leak = walk.button(re.compile("Hide: Gemini.*visitors can take this key"))
         leak.click()
         expect(leak).to_have_count(0)
         expect(page.get_by_text("Sent to browsers", exact=False)).to_have_count(0)
@@ -788,6 +923,14 @@ def care_journey(browser, app, port, shots):
         assert claude["paid_at"]
         walk.shot("26-key-dates", full=False)
         walk.button("Close", walk.dialog).click()
+
+        # The longest status is shown whole, also where there is little room.
+        page.get_by_label("Search keys").fill("")
+        expect(page.get_by_text("Replaced, still works").first).to_be_visible()
+        for width in (1280, 900, 390):
+            page.set_viewport_size({"width": width, "height": 860})
+            assert page.evaluate(CLIPPED) == [], width
+        walk.shot("31-replaced-phone", full=False)
         assert not walk.problems, walk.problems
         context.close()
 
@@ -797,7 +940,26 @@ def demo_journey(browser, app, port, shots):
         context = browser.new_context(color_scheme="dark")
         walk = Walk(context.new_page(), shots)
         walk.page.goto(link)
-        expect(walk.page.get_by_text("research-agent switched to")).to_be_visible()
+        expect(walk.recent_changes()).to_contain_text("research-agent switched to")
+        counters_add_up(walk.page)
+
+        # Keys are told apart by what they are for, not by a number.
+        walk.go("Keys")
+        rows = walk.page.locator(".group .key-main strong")
+        expect(rows.first).to_be_visible()
+        names = rows.all_text_contents()  # the folded group of IDs included
+        assert len(set(names)) == len(names), names
+        assert not [name for name in names if re.search(r"\(\d+\)$", name)], names
+        assert "Claude · client-site · Company" in names, names
+
+        # The demo shows the cards of Settings, and changes nothing outside itself.
+        walk.go("Settings")
+        agents = walk.card("Coding agents")
+        expect(agents).to_contain_text("This is the demo")
+        expect(agents.locator(".status.off")).to_have_count(2)
+        expect(agents.get_by_role("button", name=re.compile("Set up|Turn o"))).to_have_count(0)
+        who = walk.card("Who pays")
+        expect(who.get_by_label("Who pays for everything else on this computer")).to_be_visible()
         check_pages(walk, "demo-dark")
         assert not walk.problems, walk.problems
         context.close()
