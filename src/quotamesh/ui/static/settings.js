@@ -31,6 +31,19 @@
         }, 'quiet')))) : h('p', {class: 'muted'}, 'No folders yet.'));
   }
 
+  // A browser does not say whether a download arrived, so the person does.
+  function askSaved(form, dialog, name, snapshot, onsaved) {
+    const question = h('p', {tabindex: -1}, h('strong', null, 'Did the file save?'), ` Look for ${name}, usually in your Downloads folder. QuotaMesh counts it only after you say yes.`);
+    form.replaceWith(h('div', {class: 'stack'}, question, h('div', {class: 'actions end'},
+      button('Not yet', () => dialog.close()),
+      button('Yes, it is saved', async event => {
+        if (!await QM.act(event.currentTarget, () => QM.api('/api/recovery/saved', {snapshot}), 'Recovery file saved')) return;
+        dialog.close();
+        onsaved?.();
+      }, 'primary'))));
+    question.focus();
+  }
+
   QM.recoveryDialog = onsaved => {
     const {min_passphrase: least} = QM.state.settings;
     const first = h('input', {type: 'password', autocomplete: 'new-password', required: true, minlength: least});
@@ -45,13 +58,16 @@
         onsaved?.();
         return;
       }
-      const file = await QM.act(event.submitter, async () => (await QM.request('/api/recovery', {passphrase: first.value})).blob(), 'Recovery file saved to your downloads');
+      const file = await QM.act(event.submitter, async () => {
+        const response = await QM.request('/api/recovery', {passphrase: first.value});
+        return {content: await response.blob(), snapshot: response.headers.get('X-Recovery-Snapshot')};
+      });
       if (!file) return;
-      const url = URL.createObjectURL(file);
-      h('a', {href: url, download: `quotamesh-recovery-${new Date().toISOString().slice(0, 10)}.qmr`}).click();
+      const name = `quotamesh-recovery-${new Date().toISOString().slice(0, 10)}.qmr`;
+      const url = URL.createObjectURL(file.content);
+      h('a', {href: url, download: name}).click();
       setTimeout(() => URL.revokeObjectURL(url), 10000);
-      dialog.close();
-      onsaved?.();
+      askSaved(event.target, dialog, name, file.snapshot, onsaved);
     }},
     h('p', null, 'One encrypted file with all your keys. Keep it somewhere other than this computer, such as a USB stick or your cloud drive.'),
     QM.field('Passphrase', first, `At least ${least} characters. Nobody can open the file without it, so write it down.`),

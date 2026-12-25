@@ -178,6 +178,10 @@ def connect_and_undo(walk, project, env):
     with page.expect_download() as download:
         walk.button("Save file").click()
     assert download.value.suggested_filename.endswith(".qmr")
+    expect(walk.dialog).to_contain_text("Did the file save?")
+    walk.shot("04b-did-it-save", full=False)
+    assert env.read_bytes() == before, "Connect waits until the person saw the file"
+    walk.button("Yes, it is saved").click()
     walk.says(f"{project} is connected")
     card = page.locator(".project").filter(has=page.get_by_role("heading", name=project))
     expect(card.locator(".linked")).to_be_visible()

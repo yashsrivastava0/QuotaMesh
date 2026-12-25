@@ -283,6 +283,21 @@ async def test_a_recovery_file_counts_only_once_it_is_on_disk(tmp_path):
     assert restore(tmp_path / "other", content, "correct horse")["added"] == 1
 
 
+async def test_an_older_recovery_file_survives_a_save_that_fails(tmp_path, monkeypatch):
+    app = create_app(tmp_path / "data", allow_test_host=True)
+    shell = app.state.desktop = FakeShell(save=tmp_path / "file.qmr")
+    shell.save.write_bytes(b"the older file")
+
+    async with client_for(app) as client:
+        await client.get("/bootstrap", params={"token": app.state.bootstrap_token})
+        monkeypatch.setattr(os, "fsync", lambda _: (_ for _ in ()).throw(OSError("disk is full")))
+        url, body = "/api/desktop/recovery", {"passphrase": "correct horse"}
+        assert (await client.post(url, json=body)).status_code == 400
+        state = (await client.get("/api/state")).json()
+    assert state["settings"]["recovery_saved_at"] is None
+    assert shell.save.read_bytes() == b"the older file" and not list(tmp_path.glob("*.tmp"))
+
+
 def test_open_at_login_in_the_mac_app(tmp_path, monkeypatch):
     monkeypatch.setattr(autostart, "in_mac_app", lambda: True)
     monkeypatch.setattr(autostart.Path, "home", lambda: tmp_path)

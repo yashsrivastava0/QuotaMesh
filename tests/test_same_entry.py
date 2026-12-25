@@ -16,7 +16,7 @@ from test_sync import Device, pair, rounds
 
 from quotamesh import exchange, gitinfo, store, wiring
 from quotamesh.library import LibraryError
-from quotamesh.recovery import export
+from quotamesh.recovery import mark_saved
 from quotamesh.scan import read_pasted
 from quotamesh.sync import FOLDER, HEADER, this_device
 
@@ -143,13 +143,13 @@ def test_a_key_that_just_arrived_is_not_in_an_older_recovery_file(cloud, one, tw
     ahead(days=-3)
     one.library.add_pasted(read_pasted(f"OPENAI_API_KEY={OPENAI}"))
     ahead()
-    export(two.library.store, "long passphrase")
+    mark_saved(two.library.store, store.utc_now())
     pair(cloud, one, two)
     rounds(one, two)
     two.project("app", f"OPENAI_API_KEY={OPENAI}\n")
     key = two.saved()["openai"]
     assert key["id"] and wiring.needs_recovery(two.library, [key["id"]])
-    export(two.library.store, "long passphrase")
+    mark_saved(two.library.store, store.utc_now())
     assert not wiring.needs_recovery(two.library, [key["id"]])
 
 

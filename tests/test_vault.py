@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
+import os
 import sqlite3
+import stat
 import sys
 import types
 from pathlib import Path
@@ -10,8 +13,10 @@ from pathlib import Path
 import pytest
 from conftest import REAL_SCRYPT
 from qm_routes import rotate, rows
+from typer.testing import CliRunner
 
 from quotamesh import vault as vault_module
+from quotamesh.cli import app as cli
 from quotamesh.recovery import export, restore
 from quotamesh.store import SCHEMA_VERSION, Store
 from quotamesh.vault import KEY_FILE, Vault, VaultError, mask, read_recovery, write_recovery
@@ -157,7 +162,7 @@ def test_recovery_unlocks_the_same_vault_and_rebuilds_a_new_one(tmp_path):
     v5_database(old)
     store = Store(old)
     content = export(store, "correct horse")
-    assert store.setting("recovery_saved_at")
+    assert store.setting("recovery_saved_at") is None  # nothing is on disk yet
     store.close()
     (old / KEY_FILE).unlink()  # the master key is lost, the database is not
     with pytest.raises(VaultError):
@@ -168,6 +173,32 @@ def test_recovery_unlocks_the_same_vault_and_rebuilds_a_new_one(tmp_path):
     assert restore(new, content, "correct horse") == {"unlocked": False, "added": 2, "total": 2}
     rebuilt = Store(new)
     assert {rebuilt.reveal(1), rebuilt.reveal(2)} == {GEMINI, CLAUDE}
+
+
+def test_a_failed_backup_counts_for_nothing_and_leaves_the_old_file(tmp_path, monkeypatch):
+    monkeypatch.setenv("QUOTAMESH_DATA_DIR", str(tmp_path / "data"))
+    file = tmp_path / "file.qmr"
+
+    def backup(target):
+        answers = "correct horse\ncorrect horse\n"
+        return CliRunner().invoke(cli, ["backup", str(target)], input=answers)
+
+    def saved_at():
+        with contextlib.closing(Store(tmp_path / "data")) as store:
+            return store.setting("recovery_saved_at")
+
+    assert backup(tmp_path / "absent" / "file.qmr").exit_code == 1 and saved_at() is None
+    monkeypatch.setattr(os, "fsync", lambda _: (_ for _ in ()).throw(OSError("disk is full")))
+    result = backup(file)
+    assert result.exit_code == 1 and "Could not write" in result.output
+    assert saved_at() is None and not file.exists() and not list(tmp_path.glob("*.tmp"))
+    monkeypatch.undo()
+    monkeypatch.setenv("QUOTAMESH_DATA_DIR", str(tmp_path / "data"))
+    assert backup(file).exit_code == 0 and saved_at()
+    assert read_recovery(file.read_bytes(), "correct horse")["keys"] == []
+    if os.name != "nt":
+        assert stat.S_IMODE(file.stat().st_mode) == 0o600
+    assert not list(tmp_path.glob("*.tmp"))
 
 
 @pytest.mark.parametrize(

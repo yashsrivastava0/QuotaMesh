@@ -6,15 +6,14 @@ window can call them, and in the browser version they do not exist.
 
 from __future__ import annotations
 
-import os
 from collections.abc import Callable
-from contextlib import suppress
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, Request
 
 from quotamesh import lists
 from quotamesh.library import LibraryError, NotFound
-from quotamesh.recovery import export
+from quotamesh.recovery import export, mark_saved, write_private
 from quotamesh.routes.library import Passphrase, Shown, Some, in_browser
 from quotamesh.routes.lists import Handover, Understood
 from quotamesh.store import utc_now
@@ -67,14 +66,7 @@ def save_as(request: Request, name: str, content: Callable[[], bytes]) -> dict[s
     if path is None:
         return {"saved": False}
     try:
-        data = content()
-        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(descriptor, "wb") as stream:
-            with suppress(OSError, AttributeError):  # some drives and Windows have no such modes
-                os.fchmod(stream.fileno(), 0o600)  # an older file keeps its own mode otherwise
-            stream.write(data)
-            stream.flush()
-            os.fsync(stream.fileno())
+        write_private(Path(path), content())
     except OSError:
         raise LibraryError("The file could not be saved there.") from None
     return {"saved": True}
@@ -112,14 +104,12 @@ def save_recovery(request: Request, body: Passphrase):
     """
     if len(body.passphrase) < MIN_PASSPHRASE:
         raise LibraryError(f"Use at least {MIN_PASSPHRASE} characters.")
-    store, name = request.app.state.store, f"quotamesh-recovery-{utc_now()[:10]}.qmr"
-    before = store.setting("recovery_saved_at")
-    try:
-        result = save_as(request, name, lambda: export(store, body.passphrase))
-    except LibraryError:
-        store.set_setting("recovery_saved_at", before)
-        raise
-    request.app.state.activity.changed()
+    store, taken = request.app.state.store, utc_now()
+    name = f"quotamesh-recovery-{taken[:10]}.qmr"
+    result = save_as(request, name, lambda: export(store, body.passphrase))
+    if result["saved"]:
+        mark_saved(store, taken)
+        request.app.state.activity.changed()
     return result
 
 

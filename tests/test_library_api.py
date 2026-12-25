@@ -100,6 +100,7 @@ async def test_values_leave_only_through_reveal_and_only_to_the_browser(app, bro
         for path, body in (
             (f"/api/keys/{key}/reveal", {}),
             ("/api/recovery", {"passphrase": "correct horse"}),
+            ("/api/recovery/saved", {"snapshot": "2999-01-01T00:00:00+00:00"}),
         ):
             assert (await program.post(path, json=body)).status_code == 401
     foreign = await browser.post(
@@ -136,7 +137,15 @@ async def test_recovery_file_downloads_and_restores(app, browser, tmp_path):
     response = await browser.post("/api/recovery", json={"passphrase": "correct horse"})
     assert response.status_code == 200 and CLAUDE.encode() not in response.content
     assert "attachment" in response.headers["content-disposition"]
-    assert (await state(browser))["settings"]["recovery_saved_at"]
+    # The server cannot know whether the download arrived, so the person says so.
+    assert (await state(browser))["settings"]["recovery_saved_at"] is None
+    url = "/api/recovery/saved"
+    wrong = await browser.post(url, json={"snapshot": "2999-01-01T00:00:00+00:00"})
+    assert wrong.status_code == 400
+    assert (await state(browser))["settings"]["recovery_saved_at"] is None
+    snapshot = {"snapshot": response.headers["x-recovery-snapshot"]}
+    assert (await browser.post(url, json=snapshot)).status_code == 200
+    assert (await state(browser))["settings"]["recovery_saved_at"] == snapshot["snapshot"]
     result = restore(tmp_path / "other", response.content, "correct horse")
     assert result["added"] == 1 and Store(tmp_path / "other").reveal(1) == CLAUDE
 

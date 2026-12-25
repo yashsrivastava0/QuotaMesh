@@ -314,7 +314,10 @@ async def test_connecting_from_the_dashboard(tmp_path):
         assert plan["needs_recovery"] and len(plan["changes"][0]["lines"]) == 2
         refused = await client.post(url, json={"version": plan["version"]})
         assert refused.status_code == 400 and path.read_text() == text
-        await client.post("/api/recovery", json={"passphrase": "correct horse"})
+        download = await client.post("/api/recovery", json={"passphrase": "correct horse"})
+        assert (await client.get(url)).json()["needs_recovery"]  # not confirmed yet
+        snapshot = download.headers["x-recovery-snapshot"]
+        await client.post("/api/recovery/saved", json={"snapshot": snapshot})
         assert not (await client.get(url)).json()["needs_recovery"]
         assert (await client.post(url, json={"version": plan["version"]})).json() == {"files": 1}
         env = values(path)

@@ -235,7 +235,8 @@ before the service says what it used.
   together or not at all. What cannot be put back is named (`left`) and stays saved, so Undo works
   again later; `{"leave": true}` gives it up.
 - Use another key changes only the variables that hold the key and its user name.
-- Connect refuses until a recovery file exists that contains the keys.
+- Connect refuses until a recovery file exists that contains the keys. It counts only once it is
+  complete on disk; for a browser download the person confirms that it arrived.
 - Only Claude, OpenAI and Gemini have a standard address variable. Other switchable services need
   an address line that is already in the file.
 - Left alone, with the reason shown: files for deployed versions, variables that end up in the
@@ -276,7 +277,7 @@ for `/v1` only.
 | `POST /api/keys`, `POST /api/secrets`, `PATCH` and `DELETE /api/keys/{id}` | Paste keys, save a password, change, remove |
 | `POST /api/keys/change`, `POST /api/keys/remove` | The same for several keys |
 | `POST /api/keys/{id}/check`, `POST /api/check` | Check one or all |
-| `POST /api/keys/{id}/reveal`, `/api/keys/env`, `/api/keys/share`, `/api/files/{id}/reveal`, `/api/recovery` | Values and shares. Browser session only |
+| `POST /api/keys/{id}/reveal`, `/api/keys/env`, `/api/keys/share`, `/api/files/{id}/reveal`, `/api/recovery`, `/api/recovery/saved` | Values and shares. Browser session only |
 | `GET /api/files/{id}/versions`, `POST /api/files/{id}/create` | Kept `.env` files |
 | `GET /api/devices/places`, `POST` and `DELETE /api/devices`, `POST /api/devices/sync`, `code`, `name` | Other devices. Starting and the code need the browser session |
 | `GET` and `POST /api/keys/{id}/replace` | Show, then write another key |

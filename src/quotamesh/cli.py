@@ -257,7 +257,8 @@ def open_store() -> Store:
 @app.command()
 def backup(file: Path) -> None:
     """Write a passphrase-protected recovery file with every saved key."""
-    from quotamesh.recovery import export
+    from quotamesh.recovery import export, mark_saved, write_private
+    from quotamesh.store import utc_now
 
     if file.exists():
         console.print(f"{file} already exists. Choose a new file name.", markup=False)
@@ -268,8 +269,9 @@ def backup(file: Path) -> None:
         confirmation_prompt=True,
     )
     try:
-        content = export(open_store(), passphrase)
-        file.write_bytes(content)
+        store, taken = open_store(), utc_now()
+        write_private(file, export(store, passphrase))
+        mark_saved(store, taken)
     except (ValueError, OSError) as exc:
         console.print(f"Could not write the recovery file: {exc}", markup=False)
         raise typer.Exit(1) from None

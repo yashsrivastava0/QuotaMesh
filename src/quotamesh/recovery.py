@@ -8,7 +8,10 @@ saved keys in a new one.
 from __future__ import annotations
 
 import base64
+import os
+import secrets
 import sqlite3
+from contextlib import suppress
 from pathlib import Path
 
 from quotamesh.exchange import RECOVERED, collect, collect_files, join, join_device
@@ -27,20 +30,43 @@ PROJECT_FIELDS = ("name", "slug", "path", "owner", "connected_at")
 
 
 def export(store: Store, passphrase: str) -> bytes:
-    library, now = Library(store), utc_now()
-    content = write_recovery(
+    """The content of a recovery file. It counts as saved only after :func:`mark_saved`."""
+    library = Library(store)
+    return write_recovery(
         {
             "projects": _connected_projects(store),
             "vault_id": store.setting("vault_id"),
             "master": base64.b64encode(store.vault.master_key()).decode("ascii"),
-            "created_at": now,
+            "created_at": utc_now(),
             "files": collect_files(library),
             **collect(library),
         },
         passphrase,
     )
-    store.set_setting("recovery_saved_at", now)
-    return content
+
+
+def mark_saved(store: Store, taken: str) -> None:
+    """A file with everything up to ``taken`` is safely stored.
+
+    Connect takes real keys out of project files on the strength of this.
+    """
+    store.set_setting("recovery_saved_at", taken)
+
+
+def write_private(path: Path, content: bytes) -> None:
+    """Put a complete file that only this person can read in place, or leave what was there."""
+    path = Path(os.path.realpath(path))  # a link stays a link
+    temporary = path.with_name(f".quotamesh-{secrets.token_hex(6)}.tmp")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    try:
+        with os.fdopen(os.open(temporary, flags, 0o600), "wb") as stream:
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    finally:
+        with suppress(OSError):
+            temporary.unlink()  # gone already when all went well
 
 
 def _connected_projects(store: Store) -> list[dict]:

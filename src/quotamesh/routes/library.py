@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+from collections import deque
 from pathlib import Path
 from typing import Annotated
 
@@ -20,10 +21,11 @@ from starlette.concurrency import run_in_threadpool
 from quotamesh import autostart, leftovers, monitor, wiring
 from quotamesh.check import run_all, run_check
 from quotamesh.library import LibraryError
-from quotamesh.recovery import export
+from quotamesh.recovery import export, mark_saved
 from quotamesh.scan import SKIPPED, read_pasted
 from quotamesh.security import api_error, browser_authorized, management_authorized
 from quotamesh.services import CATEGORIES, services
+from quotamesh.store import utc_now
 from quotamesh.sync import SHARED, CodeNeeded, likely_places, make_share, open_share
 from quotamesh.vault import MIN_PASSPHRASE
 
@@ -639,10 +641,35 @@ def recovery_file(request: Request, body: Passphrase):
     """Download every key in one passphrase-protected file."""
     if len(body.passphrase) < MIN_PASSPHRASE:
         raise LibraryError(f"Use at least {MIN_PASSPHRASE} characters.")
+    taken = utc_now()
     content = export(request.app.state.store, body.passphrase)
-    request.app.state.activity.changed()
+    _offered(request).append(taken)
     return Response(
         content,
         media_type="application/octet-stream",
-        headers=NO_STORE | {"Content-Disposition": 'attachment; filename="quotamesh-recovery.qmr"'},
+        headers=NO_STORE
+        | {"Content-Disposition": 'attachment; filename="quotamesh-recovery.qmr"'}
+        | {"X-Recovery-Snapshot": taken},
     )
+
+
+def _offered(request: Request) -> deque[str]:
+    """When the downloads of this run were taken, the last few of them."""
+    state = request.app.state
+    if not hasattr(state, "recovery_downloads"):
+        state.recovery_downloads = deque(maxlen=20)
+    return state.recovery_downloads
+
+
+class Snapshot(Body):
+    snapshot: str = Field(max_length=100)
+
+
+@router.post("/api/recovery/saved", dependencies=[Depends(in_browser)])
+def recovery_saved(request: Request, body: Snapshot):
+    """The person saw the download arrive, which only they can know."""
+    if body.snapshot not in _offered(request):
+        raise LibraryError("Save the recovery file again.")
+    mark_saved(request.app.state.store, body.snapshot)
+    request.app.state.activity.changed()
+    return {"saved": True}
