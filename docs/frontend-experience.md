@@ -27,10 +27,12 @@ folders and scan at once.
 "Needs attention" is ordered by weight, in `QM.attention` (`core.js`) and `QM.careIssues` (`care.js`):
 a missing folder; a key visitors of a website can take; a broken key that no working key can replace;
 a file that lost its lines; rejected or expired; no credit; blocked; ending soon (the soonest first);
-a problem with the shared folder; credit that ends or runs low; unknown services; a replaced key that
-still works; missing variables. Each row names the project first and offers one step (Use another key,
-Bring them back, Add credit, Get a new key, Name it) and **Details** or **Hide**. What was hidden comes
-back from Settings, or by itself when it changes. The number in the menu leaves out what can wait.
+a problem with the shared folder; credit that ends or runs low; a replaced key that still works; a key
+to change today. What can wait has its own list, **When you have time**, and is not in the number of
+the menu: unknown services, new variables, copies of a project without a `.env` file. Each row names
+the project first and offers one step (Use another key, Bring them back, Add credit, Get a new key,
+Name it) and **Details** or **Hide**. What was hidden comes back from Settings, or by itself when it
+changes.
 
 ## Dialogs
 

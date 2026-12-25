@@ -223,6 +223,7 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
   // Passwords and similar have nothing to test, so they show no status at all.
   QM.status = key => {
     if (QM.state.checking.includes(key.id)) return h('span', {class: 'status checking'}, 'Checking…');
+    if (key.replaced_at && key.state === 'working') return h('span', {class: 'status no_credit'}, 'Replaced, still works');
     return key.state !== 'stored' && h('span', {class: 'status ' + key.state, title: key.reason || undefined}, key.state_name);
   };
   // A page of the service itself. It opens beside QuotaMesh.
@@ -445,12 +446,13 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
       broken.map(item => ({...item, weight: item.rank < 0 ? 2 : 3})),
       ending.length > 0 && {kind: 'ending', keys: ending, weight: 5},
       state.sync.problem && {kind: 'sync', weight: 5},
-      unknown.length > 0 && {kind: 'unknown', keys: unknown, weight: 6},
+      unknown.length > 0 && {kind: 'unknown', keys: unknown, weight: 7},
       QM.careIssues(state),
     ]).sort((a, b) => a.weight - b.weight);
   };
   // What can wait never shows as a number in the menu.
-  QM.urgent = state => QM.attention(state).filter(item => item.weight < 7).length;
+  // Some of it can wait. That has a list of its own on Home and is not in the number of the menu.
+  QM.canWait = item => item.weight >= 7;
 
   // Habits that make a leak likely. Nothing is broken, so these never show as a number in the menu.
   QM.RISKS = {

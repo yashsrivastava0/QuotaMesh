@@ -81,8 +81,9 @@
             h('p', null, codes(names)),
             h('div', {class: 'actions'}, button('Bring them back', event => propose({action: 'restore', file: row.file, names}, event.currentTarget), 'primary'), fine('lost', project.id, row.file, ...names)));
         }),
-        found.missing.map(gap => part(gap.exists ? `Missing in ${gap.target}` : `${gap.target} does not exist yet`, `${gap.template} asks for ${gap.needed.length + gap.preset.length === 1 ? 'this variable' : 'these variables'}.`,
-          asking([...gap.needed, ...gap.preset.map(row => ({...row, example: true}))], {action: 'fill', file: gap.target, template: gap.exists ? undefined : gap.template}, 'Show the lines'))),
+        // With files to take over, filling in an example by hand is the second choice.
+        (found.source ? parts => parts.length > 0 && h('details', null, h('summary', null, 'Or fill in the example file yourself'), parts) : parts => parts)(found.missing.map(gap => part(gap.exists ? `Missing in ${gap.target}` : `${gap.target} does not exist yet`, `${gap.template} asks for ${gap.needed.length + gap.preset.length === 1 ? 'this variable' : 'these variables'}.`,
+          asking([...gap.needed, ...gap.preset.map(row => ({...row, example: true}))], {action: 'fill', file: gap.target, template: gap.exists ? undefined : gap.template}, 'Show the lines')))),
         found.odd.length > 0 && part('Values that will not work', '',
           h('ul', {class: 'places'}, found.odd.map(row => h('li', null, h('strong', null, row.name), h('span', null, `${row.file}:${row.line}`), h('span', null, `${row.text}.`)))),
           h('div', {class: 'actions'}, fixable.map(file => button(`Repair ${file}`, event => propose({action: 'repair', file}, event.currentTarget), 'primary')))),

@@ -62,7 +62,7 @@ There are three ideas: a **key** (any secret), a **project** (a folder) and an *
 3. **Say who pays** for each project: Company, Mine or any name. The project's keys take that owner.
 4. **Connect** the projects that should switch keys by themselves.
 
-The dashboard has four pages: **Home** (what needs you, and recent changes), **Keys** (search,
+The dashboard has four pages: **Home** (what needs you, what can wait, and recent changes), **Keys** (search,
 reveal, copy, check, tag, share), **Projects** (which key each one uses, kept `.env` files, Connect
 and Undo) and **Settings** (folders, your devices, checks, recovery file).
 

@@ -172,7 +172,7 @@
     const chip = (name, label, filterBy = name) => tally(name) > 0 && h('button', {type: 'button', class: 'stat ' + name, onclick: () => QM.showKeys({state: filterBy})},
       h('strong', null, String(tally(name))), h('span', null, label));
     const money = QM.moneyLeft();
-    const items = QM.attention(state), projects = QM.projects(), unowned = projects.filter(project => !project.owner);
+    const items = QM.attention(state), urgent = items.filter(item => !QM.canWait(item)), later = items.filter(QM.canWait), projects = QM.projects(), unowned = projects.filter(project => !project.owner);
     QM.fill(root,
       h('div', {class: 'page-head'}, h('div', null, h('h1', null, 'Home'),
         h('p', {class: 'muted'}, `${QM.count(secrets.length, 'key')} in ${QM.count(projects.length, 'project')}`),
@@ -181,7 +181,8 @@
       h('div', {class: 'stats'}, chip('working', 'working'), chip('no_credit', 'no credit'), chip('limited', 'rate limited'), chip('rejected', 'rejected'), chip('expired', 'expired'), chip('blocked', 'blocked'), chip('unchecked', 'not checked')),
       scanning(),
       h('section', {class: 'card'}, h('h2', null, 'Needs attention'),
-        items.length ? rows('issues', items.map(issue)) : h('p', {class: 'muted'}, 'Nothing right now.')),
+        urgent.length ? rows('issues', urgent.map(issue)) : h('p', {class: 'muted'}, 'Nothing right now.')),
+      later.length > 0 && h('section', {class: 'card'}, h('h2', null, 'When you have time'), rows('later', later.map(issue))),
       !state.folders.length && folderCard(),
       state.settings.tool_files === null && !state.demo && toolsCard(),
       unowned.length > 0 && ownerCard(unowned),

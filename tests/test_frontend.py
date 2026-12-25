@@ -197,12 +197,14 @@ def test_what_needs_attention_comes_in_order_of_urgency():
         ["sync", None],
         ["credit", 14],
         ["low", 17],
-        ["unknown", 1],
         ["old", 12],
+        ["unknown", 1],
         ["missing", None],
     ]
     # What can wait is not in the number of the menu, and what was hidden is gone.
-    assert in_node(f"({show}, QM.urgent(QM.state))") == 14
+    assert (
+        in_node(f"({show}, QM.attention(QM.state).filter(item => !QM.canWait(item)).length)") == 13
+    )
     hide = "QM.state.waved_off = QM.attention(QM.state).map(item => item.subject).filter(Boolean)"
     left = in_node(f"({show}, {hide}, QM.attention(QM.state).map(item => item.kind))")
     assert "missing" not in left and "leak" not in left and left.count("key") == 5
