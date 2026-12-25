@@ -213,7 +213,7 @@ def _show_report(report) -> None:
 
 def _show_plan(rows, ignored: list[str]) -> None:
     say()
-    say("These lines will be added. Lines that are there already stay as they are.")
+    say("These lines will be added or filled in. Lines that have a value stay as they are.")
     table = [(row.file, row.name, _source(row)) for row in rows]
     table += [(".gitignore", name, "so that keys never go into Git") for name in ignored]
     _table(table)
@@ -253,10 +253,12 @@ def _suggestions(report, *, short: bool = False, nobody: bool = False) -> list[s
 def keys(
     folder: Folder = None,
     check: Annotated[bool, typer.Option("--check", help="Only look. No file is changed")] = False,
-    yes: Annotated[bool, typer.Option("--yes", "-y", help="Add the lines without asking")] = False,
+    yes: Annotated[
+        bool, typer.Option("--yes", "-y", help="Write the lines without asking")
+    ] = False,
     as_json: Json = False,
 ) -> None:
-    """Get a project's keys ready: find them, add what is missing, say what is broken.
+    """Get a project's keys ready: add missing lines, fill empty ones, say what is broken.
 
     Exit code: 0 all is ready, 1 something is missing or broken, 2 it did not work.
     With --json it is 0 whenever there is an answer; read ``ok``.

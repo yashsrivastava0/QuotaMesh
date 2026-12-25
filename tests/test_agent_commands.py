@@ -10,7 +10,7 @@ import pytest
 from agent_world import ANOTHER_OPENAI, GROQ, RESEND, git, write
 from test_recognize import CLAUDE, HEX, OPENAI, fake
 
-from quotamesh import autostart, cli_agent, fill
+from quotamesh import assist, autostart, cli_agent, fill
 from quotamesh.envfile import parse_env
 
 world = agent_world.world
@@ -136,6 +136,85 @@ def test_a_fresh_worktree_gets_what_the_main_checkout_has(world, tmp_path):
     found = world.json("keys", "--yes", "--json", folder=second)
     assert world.statuses(found)["OPENAI_API_KEY"] == ("missing", None)
     assert OPENAI not in (second / ".env").read_text()
+
+
+def test_keys_fills_the_lines_of_a_copied_example(world):
+    write(world.shop / ".env", (world.shop / ".env.example").read_text())
+    write(world.shop / ".gitignore", ".env\n")
+    result = world.run("keys", "--yes")
+    lines = (world.shop / ".env").read_text().splitlines()
+    names = [line.split("=")[0] for line in lines]
+    assert names[:5] == ["PORT", "OPENAI_API_KEY", "RESEND_API_KEY", "JWT_SECRET", "DATABASE_URL"]
+    assert len(names) == len(set(names))  # filled where they stand
+    values = env(world.shop / ".env")
+    assert values["OPENAI_API_KEY"] == OPENAI
+    assert values["JWT_SECRET"] != "changeme" and len(values["JWT_SECRET"]) > 30
+    assert values["PORT"] == "3000" and values["RESEND_API_KEY"] == "your_key_here"
+    assert "Lines that have a value stay as they are." in result.output
+    missing = world.json("keys", "--check", "--json")
+    assert world.statuses(missing)["RESEND_API_KEY"] == ("missing", None)
+
+
+@pytest.mark.parametrize(
+    ("line", "filled"),
+    [
+        ("OPENAI_API_KEY=", "OPENAI_API_KEY={key}"),
+        ('OPENAI_API_KEY=""  # ask Anna', "OPENAI_API_KEY={key}  # ask Anna"),
+        ("export OPENAI_API_KEY=''", "export OPENAI_API_KEY={key}"),
+        ("OPENAI_API_KEY=your-api-key", "OPENAI_API_KEY={key}"),
+        ("OPENAI_API_KEY=sk-...", "OPENAI_API_KEY={key}"),
+    ],
+)
+def test_keys_fills_a_line_without_a_value_in_place(world, line, filled):
+    write(world.shop / ".env", f"# mine\n{line}\nAPP_NAME=shop\n")
+    world.run("keys", "--yes")
+    lines = (world.shop / ".env").read_text().splitlines()
+    assert lines[:3] == ["# mine", filled.format(key=OPENAI), "APP_NAME=shop"]
+    assert sum("OPENAI_API_KEY" in each for each in lines) == 1
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"OPENAI_API_KEY={ANOTHER_OPENAI}\n",
+        "OPENAI_API_KEY=my-own-local-value\n",
+        "OPENAI_API_KEY=EMPTY\n",  # said on purpose, as to a model on this computer
+        f'OPENAI_API_KEY="{ANOTHER_OPENAI}\n',  # a quote that was never closed
+    ],
+)
+def test_keys_never_changes_a_line_with_a_value(world, text):
+    write(world.shop / ".env", text)
+    world.run("keys", "--yes")
+    assert (world.shop / ".env").read_text().startswith(text)
+    assert OPENAI not in (world.shop / ".env").read_text()
+
+
+def test_keys_fills_the_file_that_counts_and_keeps_settings_empty(world):
+    write(world.shop / ".env", "OPENAI_API_KEY=\nPORT=\n")
+    write(world.shop / ".env.local", "OPENAI_API_KEY=\n")
+    write(world.shop / ".gitignore", ".env*\n!.env.example\n")
+    world.run("keys", "--yes")
+    assert env(world.shop / ".env.local") == {"OPENAI_API_KEY": OPENAI}
+    values = env(world.shop / ".env")
+    # A setting that was emptied may be meant so, whatever the example says.
+    assert values["PORT"] == "" and values["OPENAI_API_KEY"] == ""
+
+
+def test_keys_writes_no_key_into_an_empty_line_of_a_file_in_git(world):
+    write(world.shop / ".env", "OPENAI_API_KEY=\n")
+    git(world.shop, "add", "-f", ".env")
+    world.run("keys", "--yes")
+    assert env(world.shop / ".env")["OPENAI_API_KEY"] == ""
+
+
+def test_a_line_that_got_a_value_in_the_meantime_is_left(world):
+    write(world.shop / ".env", "OPENAI_API_KEY=\n")
+    library = world.library()
+    project = assist.open_project(library, world.shop)
+    report = assist.inspect(library, world.shop, project)
+    write(world.shop / ".env", "OPENAI_API_KEY=typed-while-you-looked\n")
+    assist.apply(library, project, report.of("fill"))
+    assert env(world.shop / ".env")["OPENAI_API_KEY"] == "typed-while-you-looked"
 
 
 REFERRING = (

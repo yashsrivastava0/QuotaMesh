@@ -282,7 +282,7 @@ searchable and copyable, but not checked. The checks were tried with made-up key
 
 | Command | What it does |
 | --- | --- |
-| `quotamesh keys [FOLDER] [--check] [--yes] [--json]` | What a project needs, then fill it. Only missing lines are added |
+| `quotamesh keys [FOLDER] [--check] [--yes] [--json]` | What a project needs, then fill it. Adds missing lines and fills empty ones |
 | `quotamesh add NAME` | Add a missing key. You type it, and it is never shown |
 | `quotamesh why [--json]` | Why a project's AI calls fail, and what to do |
 | `quotamesh connect [--yes]` / `quotamesh undo` | Put a stand-in in place of the real AI key, or take it back |

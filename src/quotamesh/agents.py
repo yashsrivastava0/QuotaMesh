@@ -231,7 +231,8 @@ def _with_ours(agent: str, data: dict) -> dict:
 def skill_text() -> str:
     run = shell_command()
     powershell = "\nIn PowerShell, put `&` before the command.\n" if _windows() else ""
-    # Looking and adding missing lines need no question. Changing a line or typing a key does.
+    # Looking, adding lines and filling empty ones need no question. Changing a value or typing a
+    # key does.
     allowed = "\n".join(
         "  - 'Bash(" + f"{run} {command}".replace("'", "''") + " *)'"
         for command in ("keys", "why", "status")

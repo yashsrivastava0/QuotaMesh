@@ -203,6 +203,7 @@ class Variable:
     secret: bool = False
     blocked: bool = False  # held back because of an address, so nobody is asked to add it
     trusted: frozenset = frozenset()  # (value, host) pairs that another copy of the project uses
+    was: str | None = None  # what the line to fill in holds now; None when there is no line
 
     def view(self) -> dict[str, Any]:
         shown = ("name", "file", "status", "source", "state", "service", "key", "get_url", "note")
@@ -242,6 +243,7 @@ class Want:
     file: str
     example: str | None = None
     written: str = ""  # how the example file writes it
+    was: str | None = None  # the line is there already, without a value
 
 
 def _plain_name(name: str) -> bool:
@@ -268,9 +270,28 @@ def _present(files: Mapping[str, str]) -> dict[tuple[str, str], tuple[str, str]]
             if not item.name or item.commented or not _plain_name(item.name):
                 continue
             value = item.value.reveal() if item.value is not None else ""
-            if value and not is_placeholder(value) or (folder, item.name) not in found:
+            # Without a value anywhere, the file that wins over the others is the one.
+            before = found.get((folder, item.name))
+            if value and not is_placeholder(value) or not before or is_placeholder(before[1]):
                 found[folder, item.name] = (file, value)
     return found
+
+
+def _blank(value: str, example: str) -> bool:
+    """Whether a line has no value yet: empty, or still what stands in for one."""
+    if value.strip().lower() in {"none", "null", "empty"}:  # said on purpose, as to a local model
+        return False
+    return is_placeholder(value) or value == example and checkup._unset(value)
+
+
+def _last_blank(text: str, name: str, example: str) -> str | None:
+    """What the line that counts holds, when that is no value yet. None for any other line."""
+    items = [item for item in checkup.parse(text) if item.name == name and not item.commented]
+    item = items[-1] if items else None
+    if not item or item.value is None or item.end_line != item.line:
+        return None
+    value = item.value.reveal()
+    return value if _blank(value, example) else None
 
 
 def _values_of(path: Path) -> dict[str, str]:
@@ -401,7 +422,8 @@ def _around(
     planned = {}
     for (folder, name), want in wanted.items():
         copied, _ = _copied(copies, want.file, folder, name)
-        if value := copied or want.example:
+        # A setting that was emptied does not take the value of the example.
+        if value := copied or (want.example if want.was != "" else None):
             planned[folder, name] = (value, not copied)
     together: dict[str, list[tuple[str, str]]] = {}
     for file, values in copies.items():
@@ -557,6 +579,7 @@ def _absent(
     if os.environ.get(name):
         return Variable(name, want.file, "ready", "shell", "set", named)
     row = Variable(name, want.file, "fill", service=named, service_id=known and known.id)
+    row.was = want.was
     copied, other = _copied(copies, want.file, folder, name)
     if copied:
         saved = library.key_for_value(copied)
@@ -593,12 +616,14 @@ def _absent(
         row.source, row.secret = "new_secret", True
         row.choice = {"text": secrets.token_urlsafe(48)}
         return row
-    if want.example is not None and _preset(name, want.example):
+    if want.example is not None and want.was != "" and _preset(name, want.example):
         row.source, row.choice = "example", {"text": want.example, "written": want.written}
         return row
     row.status = "missing"
     row.get_url = known.manage_url or None if known else None
     row.note = _why_not(report, keys, candidates)
+    if want.was is not None:
+        row.note = row.note or f"The line in {want.file} has no real value yet."
     return row
 
 
@@ -702,9 +727,17 @@ def inspect(
                 want = Want(file, examples_by.get(key), written_by.get(key, ""))
                 wanted.setdefault(key, want)
 
+    for (folder, name), (file, _) in present.items():
+        key = (folder, name)
+        was = _last_blank(files[file], name, examples_by.get(key, ""))
+        if was is not None:
+            wanted[key] = Want(file, examples_by.get(key), written_by.get(key, ""), was)
+
     keys = {key["id"]: key for key in library.all_keys()}
     around = _around(files, copies, wanted)
     for (folder, name), (file, value) in present.items():
+        if (folder, name) in wanted:
+            continue
         example = examples_by.get((folder, name), "")
         report.variables.append(_existing(library, keys, report, name, file, value, example))
         saved = library.key_for_value(value) if value else None
@@ -712,7 +745,7 @@ def inspect(
             identifier, kind = saved["provider_id"], saved["kind"]
             around.secrets.append(_Secret(folder, name, value, identifier, kind, saved))
     for (folder, name), want in wanted.items():
-        if (folder, name) not in present:
+        if want.was is not None or (folder, name) not in present:
             row = _absent(library, keys, report, copies, copy_sides, folder, name, want, around)
             report.variables.append(row)
     _hold_back_addresses(library, report, around)
@@ -729,15 +762,20 @@ def inspect(
 # --- Adding lines ------------------------------------------------------------------------------
 
 
-def _set_names(path: Path) -> set[str]:
-    """Variables a file has already, also without a value. Comments do not count."""
-    if not os.path.exists(path):
-        return set()
+def _as_looked(path: Path, rows: list[Variable]) -> list[Variable]:
+    """Those whose line is still missing, or still holds what it held when it was looked at."""
     try:
-        text = "".join(envwrite.read(path))
+        text = "".join(envwrite.read(path)) if os.path.exists(path) else ""
     except EnvFileError:
-        return set()
-    return {item.name for item in checkup.parse(text) if item.name and not item.commented}
+        return rows  # writing says what is wrong
+    lines = {item.name: item for item in checkup.parse(text) if item.name and not item.commented}
+    return [
+        row
+        for row in rows
+        if row.name not in lines
+        or (item := lines[row.name]).value is not None
+        and item.value.reveal() == row.was
+    ]
 
 
 def _write(
@@ -775,13 +813,12 @@ def will_ignore(root: Path, rows: Iterable[Variable]) -> list[str]:
 
 
 def apply(library: Library, project: dict, rows: list[Variable]) -> dict[str, Any]:
-    """Add the missing lines. A line that is there, even an empty one, is never changed."""
+    """Add missing lines and fill those without a value. A line with a value is never changed."""
     root = Path(project["path"])
     exposed = will_ignore(root, rows)
     added, failed = [], []
     for file in sorted({row.file for row in rows}):
-        present = _set_names(root / file)
-        group = [row for row in rows if row.file == file and row.name not in present]
+        group = _as_looked(root / file, [row for row in rows if row.file == file])
         if not group:
             continue
         trusted = frozenset().union(*(row.trusted for row in group))
