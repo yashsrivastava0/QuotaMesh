@@ -350,3 +350,12 @@ def test_in_a_terminal_connect_offers_to_make_the_recovery_file(world):
     assert result.exit_code == 0, result.output
     assert (world.home / "quotamesh-recovery.qmr").is_file()
     assert env(world.shop / ".env")["OPENAI_API_KEY"].startswith("sk-qm-")
+
+
+def test_a_name_added_to_the_example_file_is_filled(world):
+    """What the skill tells an agent that needs a key no file lists yet."""
+    write(world.shop / "server.js", "")
+    write(world.shop / ".env.example", "OPENAI_API_KEY=\n")
+    found = world.json("keys", "--yes", "--json")
+    assert [row["name"] for row in found["added"]] == ["OPENAI_API_KEY"]
+    assert env(world.shop / ".env")["OPENAI_API_KEY"] == OPENAI

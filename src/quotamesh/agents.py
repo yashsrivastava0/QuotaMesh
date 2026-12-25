@@ -264,6 +264,8 @@ Steps:
    For OpenAI, Claude and Gemini keys you may offer `{run} connect --yes`: the project then holds
    a stand-in instead of the real key and moves to another key by itself. It needs QuotaMesh
    running, and `{run} undo` puts the line back.
+   The project needs a key that no file lists yet: add a line `NAME=` (for example
+   `OPENAI_API_KEY=`) to `.env.example`, then run step 2 again.
 3. A call fails with 401, 402 or 429: `{run} why --json`, then do what `next` says.
 4. A value is still missing: ask the user to run this in their own terminal, in this folder, and
    to paste the value there: `{run} add NAME`
