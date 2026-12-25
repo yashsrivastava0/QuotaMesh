@@ -12,8 +12,9 @@ import binascii
 import json
 import re
 import tomllib
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from itertools import chain, islice
+from typing import NamedTuple
 from urllib.parse import unquote, urlsplit
 
 from quotamesh.envfile import MAX_VALUE
@@ -225,23 +226,150 @@ def pgpass(text: str) -> Iterator[Row]:
 # --- Keys written into code --------------------------------------------------------------------
 
 EDGE = r"(?<![\w-])(?:{})(?![\w-])"
+# Where a format takes any characters, in code it still ends at a quote or a placeholder.
+BOUND = r"[^\s\"'`<>\\{}$]"
+BOUND_EDGE = r"(?<![\w-])(?:{})(?![\w-]|/?[{{$<])"
+# What a key can be made of. No format is shorter than 14 characters, and looking only in runs
+# of these is several times faster than looking through whole files.
+RUN_BYTES = bytes(
+    byte if re.fullmatch(r"[\w.,:/|~%=@*+-]", chr(byte), re.ASCII) else 32 for byte in range(256)
+)
+
+# Formats that start with nothing fixed: parts of which one must be there, and a pattern that
+# must match before the whole file is read for the format.
+SIGNS: dict[str, tuple[tuple[bytes, ...], bytes | None]] = {
+    "ably": ((), rb":(?<=[\w-]{6}\.[\w-]{6}:)[\w-]{43}"),
+    "asana": ((), rb"/\d{10}"),
+    "axiom": ((b"xaat-", b"xapt-"), None),
+    "azure": ((b"8Q~",), None),
+    "cloudflare": ((b"cfut_", b"cfat_"), None),
+    "cursor": ((b"key_", b"crsr_"), rb"_[a-f0-9]{64}"),
+    "deepl": ((b":fx",), None),
+    "deno_deploy": ((b"ddp_", b"ddo_", b"ddw_"), None),
+    "digitalocean": ((b"doo_v1_", b"dop_v1_", b"dor_v1_"), None),
+    "discord": ((), rb"\.[\w-]{6}\.[\w-]{27}"),
+    "discord_webhook": ((b"/api/webhooks/",), None),
+    "fal": ((), rb":(?<=-[a-f0-9]{12}:)[a-f0-9]{32}"),
+    "fly": ((b"fm1_", b"fm1a_", b"fm1r_", b"fm2_", b"fm2a_", b"fm2r_"), None),
+    "ghost": ((), rb":(?<=[a-f0-9]{24}:)[a-f0-9]{64}"),
+    "gitlab": ((b"gldt-", b"glrt-", b"glcbt-", b"glptt-", b"glagent-"), None),
+    "launchdarkly": ((b"api-", b"sdk-", b"mob-"), rb"-[a-f0-9]{8}-[a-f0-9-]{27}"),
+    "mailchimp": ((b"-us",), rb"-us(?<=[a-f0-9]{32}-us)\d"),
+    "mailgun": ((), rb"-(?<=[a-f0-9]{32}-)[a-f0-9]{8}-[a-f0-9]{8}"),
+    "make": ((b".make.com/",), None),
+    "mollie": ((b"live_", b"test_"), rb"(?:live|test)_[A-Za-z0-9]{30}"),
+    "netlify": ((b"nfp_", b"nfc_", b"nfu_"), None),
+    "slack": ((b"hooks.slack.com/services/",), None),
+    "sonar": ((b"squ_", b"sqp_", b"sqa_"), None),
+    "teams": ((b".webhook.office.com/webhookb2/",), None),
+    "telegram": ((), rb":(?<=\d{8}:)[\w-]{35}"),
+    "terraform": ((b".atlasv1.",), None),
+    "twitter": ((b"A" * 20,), None),
+    "vercel": ((b"vcp_", b"vci_", b"vca_"), None),
+    "wallet": ((b"0x",), rb"0x[a-fA-F0-9]{64}"),
+    "woocommerce": ((b"ck_", b"cs_"), None),
+    "zai": ((), rb"\.(?<=[a-f0-9]{32}\.)[A-Za-z0-9]{16}"),
+    "zapier": ((b"hooks.zapier.com/hooks/catch/",), None),
+}
 
 
-def _searches() -> list[tuple[bytes, re.Pattern[str]]]:
-    """Every format with a fixed beginning, so most files are done after a plain text search."""
-    found: dict[str, list[str]] = {}
+def _mixed(text: str) -> bool:
+    """Small and capital letters and digits, as random characters have and names rarely do."""
+    return all(re.search(kind, text) for kind in ("[a-z]", "[A-Z]", r"\d"))
+
+
+def _bot_token(value: str, text: str) -> bool:
+    """The first part of a Discord bot's token is its number, written as base64."""
+    first = value.split(".")[0]
+    try:
+        return base64.b64decode(first + "=" * (-len(first) % 4), validate=True).isdigit()
+    except binascii.Error:
+        return False
+
+
+def _telegram(value: str, text: str) -> bool:
+    secret = value.split(":", 1)[1]
+    ours = secret.startswith("AA") or "telegram" in text.lower()
+    return ours and not re.fullmatch(r"[a-f0-9]+|[a-z_-]+", secret)
+
+
+# Formats that other things look like, so code has to show a little more.
+PROVES: dict[str, Callable[[str, str], bool]] = {
+    "discord": _bot_token,
+    "launchdarkly": lambda value, text: bool(re.search("(?i)launchdarkly|ldclient|ld_sdk", text)),
+    "mollie": lambda value, text: _mixed(value[5:]),
+    "telegram": _telegram,
+    # Pictures as base64 are full of A: a real token is encoded for addresses, or named.
+    "twitter": lambda value, text: (
+        len(set(value[20:])) >= 10 and bool(re.search("%|(?i:twitter|bearer)", value + text))
+    ),
+    "zai": lambda value, text: bool(re.search(r"\d|[a-z].*[A-Z]|[A-Z].*[a-z]", value[33:])),
+}
+
+
+class Search(NamedTuple):
+    parts: tuple[bytes, ...]  # one of these is in the file; none means every file is read
+    probe: re.Pattern[bytes] | None  # must match a run before the whole file is read
+    proves: Callable[[str, str], bool] | None
+    open_ended: bool  # the value takes any characters, so its end is cut with care
+    pattern: re.Pattern[str]
+
+
+def _searches() -> list[Search]:
+    """Every value format, so most files are done after a plain text search."""
+    found: dict[tuple, list[str]] = {}
     for service in services().values():
-        for pattern in service.values:
-            prefix = fixed_start(pattern.pattern)
-            if len(prefix) >= 3 and not prefix.startswith("http") and "\\s" not in pattern.pattern:
-                found.setdefault(prefix, []).append(pattern.pattern)
-    return [
-        (prefix.encode(), re.compile(EDGE.format("|".join(patterns))))
-        for prefix, patterns in found.items()
-    ]
+        if service.id == "private_key":
+            continue  # spread over lines, so it is read by itself
+        for pattern in (p.pattern for p in service.values):
+            start = fixed_start(pattern)
+            if len(start) >= 3 and not start.startswith("http"):
+                parts, probe, proves = (start.encode(),), None, None
+            else:
+                parts, probe = SIGNS.get(service.id, ((), None))
+                proves = PROVES.get(service.id)
+            bounded, open_ended = re.subn(r"\\S|(?<!\\)\.(?=\*)", lambda _: BOUND, pattern)
+            found.setdefault((parts, probe, proves, bool(open_ended)), []).append(bounded)
+    searches = []
+    for (parts, probe, proves, open_ended), patterns in found.items():
+        joined = "|".join(patterns)
+        if probe is None and not open_ended:
+            probe = joined.encode()  # a value of these has no other characters than a run
+        edged = (BOUND_EDGE if open_ended else EDGE).format(joined)
+        searches.append(
+            Search(parts, probe and re.compile(probe), proves, open_ended, re.compile(edged))
+        )
+    return searches
 
 
-SEARCHES: list[tuple[bytes, re.Pattern[str]]] = []
+SEARCHES: list[Search] = []
+
+# No "-----" lies between the two lines, so a file of first lines alone takes no time.
+PRIVATE_KEY = re.compile(
+    r"-----BEGIN ([A-Z ]*PRIVATE KEY)-----((?:(?!-----)[\s\S]){0,16000}?)-----END \1-----"
+)
+
+
+def _private_key(label: str, inner: str) -> str | None:
+    """The key between its first and last line, however a program writes it. None without one."""
+    inner = re.sub(r"\\[rn]", "\n", inner)
+    inner = re.sub(r"[\"'`]\s*[+,.]?\s*\\?\s*[\"'`]", "\n", inner)  # "…" + "…"
+    rows, length = [], 0
+    for row in inner.split("\n"):
+        row = re.sub(r"^(?:#|//(?=\s)|\*(?=\s))\s*", "", row.strip(" \t\r\\\"'`,"))
+        if re.match(r"(?:Proc-Type|DEK-Info|Comment): ", row):
+            rows.append(row)
+            continue
+        for word in row.split():
+            if len(word) < 4 or not re.fullmatch(r"[A-Za-z0-9+/]+={0,2}", word):
+                return None  # a sentence, a placeholder or a variable
+            rows.append(word)
+            length += len(word)
+    if length < 48:
+        return None
+    return "\n".join([f"-----BEGIN {label}-----", *rows, f"-----END {label}-----"])
+
+
 # The name before a value: ``name = "``, ``name: "``, ``env["NAME"] = "`` or ``set("NAME", "``.
 ASSIGNED = re.compile(
     r"([A-Za-z_$][\w$]*)\\?[\"']?\]?\s*(?::\s*[\w.<>\[\]]+\s*)?(?::|=|=>|,)\s*[\w.(]*$"
@@ -263,30 +391,54 @@ def _in_data(text: str, start: int, end: int) -> bool:
 FIREBASE = re.compile(r"authDomain|messagingSenderId|firebaseapp\.com")
 
 
-def code(content: bytes) -> Iterator[Row]:
-    """Only values whose format proves what they are; a name alone is not enough here."""
+def _found(content: bytes) -> Iterator[tuple[int, int, str]]:
+    """(start, end, value) of everything in a file whose format proves what it is."""
     if not SEARCHES:
         SEARCHES.extend(_searches())
+    words = content.translate(RUN_BYTES).split()
+    runs = b"\n".join({word for word in words if len(word) >= 14})
     text = None
-    for prefix, pattern in SEARCHES:
-        if prefix not in content:
+    for parts, probe, proves, open_ended, pattern in SEARCHES:
+        if parts:
+            for part in parts:
+                if part in runs:
+                    break
+            else:
+                continue
+        if probe and not probe.search(runs):
             continue
         if text is None:
             text = content.decode("utf-8", "replace")
-        for found in pattern.finditer(text):
-            if len(found.group()) > MAX_VALUE or ONLY_WORDS.fullmatch(found.group()):
+        for match in pattern.finditer(text):
+            value = match.group().rstrip(".,;:)]*") if open_ended else match.group()
+            if ONLY_WORDS.fullmatch(value) or _in_data(text, *match.span()):
                 continue
-            if _in_data(text, *found.span()):
-                continue
-            start = text.rfind("\n", 0, found.start()) + 1
-            before = text[start : found.start()].rstrip("\"'`\\ b")
-            named = ASSIGNED.search(before[-200:])
-            around = text[max(0, found.start() - 400) : found.end() + 400]
-            if prefix == b"AIza" and FIREBASE.search(around):
-                named = {1: "firebase_apiKey"}  # the web app's own settings, which are public
-            comment = before.lstrip().startswith(("#", "//", "*"))
-            number = text.count("\n", 0, found.start()) + 1
-            yield (named[1] if named else "in code"), found.group(), number, comment
+            if proves is None or proves(value, text):
+                yield *match.span(), value
+    if b"PRIVATE KEY-----" in content:
+        for match in PRIVATE_KEY.finditer(content.decode("utf-8", "replace")):
+            if value := _private_key(*match.groups()):
+                yield *match.span(), value
+
+
+def code(content: bytes) -> Iterator[Row]:
+    """Only values whose format proves what they are; a name alone is not enough here."""
+    hits = sorted(_found(content))
+    text = content.decode("utf-8", "replace") if hits else ""
+    for first, end, value in hits:
+        if len(value) > MAX_VALUE:
+            continue
+        start = text.rfind("\n", 0, first) + 1
+        before = text[start:first].rstrip("\"'`\\ b")
+        named = ASSIGNED.search(before[-200:])
+        around = text[max(0, first - 400) : end + 400]
+        if value.startswith("AIza") and FIREBASE.search(around):
+            named = {1: "firebase_apiKey"}  # the web app's own settings, which are public
+        if value.startswith("-----"):
+            named = None  # what a key is called does not change that it is one
+        comment = before.lstrip().startswith(("#", "//", "*"))
+        number = text.count("\n", 0, first) + 1
+        yield (named[1] if named else "in code"), value, number, comment
 
 
 # --- Settings of AI assistants -------------------------------------------------------------------

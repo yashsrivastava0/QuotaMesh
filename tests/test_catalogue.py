@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import base64
 import json
+import random
+import re
 import time
 
 import pytest
@@ -320,6 +322,156 @@ def test_certificates_pictures_and_variables_are_no_keys():
     assert list(formats.code(data.encode())) == []
     assert [row[1] for row in formats.code(f'key = "{adyen}"\n'.encode())] == [adyen]
     assert list(formats.code(b"re_escape_misc_dash_sequences = 1\n")) == []
+
+
+FILLER = "aB3dE5gH7jK9mN1pQ4rS6tV8wX0yZ2cF"
+
+
+def sample(pattern: str, draw: random.Random) -> str:
+    """A made-up value of one format, built from its pattern."""
+
+    def one(members) -> str:
+        choices = []
+        for op, arg in members:
+            kind = str(op)
+            if kind == "LITERAL":
+                choices.append(chr(arg))
+            elif kind == "RANGE":
+                choices += [c for c in FILLER if arg[0] <= ord(c) <= arg[1]] or [chr(arg[0])]
+            elif kind == "CATEGORY":
+                choices += "0123456789" if str(arg) == "CATEGORY_DIGIT" else FILLER
+        return draw.choice(choices)
+
+    def build(items) -> str:
+        parts = []
+        for op, arg in items:
+            kind = str(op)
+            if kind == "LITERAL":
+                parts.append(chr(arg))
+            elif kind == "ANY":
+                parts.append(draw.choice(FILLER))
+            elif kind == "IN":
+                parts.append(one(arg))
+            elif kind == "BRANCH":
+                parts.append(build(draw.choice(arg[1])))
+            elif kind == "SUBPATTERN":
+                parts.append(build(arg[3]))
+            elif kind == "MAX_REPEAT":
+                low, high, inner = arg
+                count = low or min(high, draw.randint(0, 1))
+                parts.extend(build(inner) for _ in range(count))
+            else:
+                raise AssertionError(f"Teach the sample about {kind}")
+        return "".join(parts)
+
+    return build(re._parser.parse(pattern))
+
+
+# Formats that code proves in another way as well, so a random one would not pass.
+TYPICAL = {
+    "discord": base64.b64encode(b"112233445566778899").decode() + ".Gh7kQ2." + fake("", 38),
+    "telegram": "123456789:AAH" + fake("", 32),
+    "mollie": "live_" + fake("", 30),
+    "zai": fake("", 32, HEX) + "." + fake("", 16),
+    "twitter": "A" * 22 + fake("", 40) + "%2F" + fake("", 30),
+}
+AROUND = {"launchdarkly": "import LaunchDarkly\n"}
+
+
+def test_every_format_is_found_in_code():
+    """Also formats that start with nothing fixed, which `quotamesh check --staged` once let by."""
+    missed = []
+    for service in services().values():
+        for pattern in service.values:
+            if service.id == "private_key":
+                continue  # it has a test of its own
+            # Code is searched for fixed parts only in runs of 14 characters or more.
+            assert re._parser.parse(pattern.pattern).getwidth()[0] >= 14, pattern.pattern
+            draw = random.Random(pattern.pattern)
+            for _ in range(1 if service.id in TYPICAL else 12):
+                value = TYPICAL.get(service.id) or sample(pattern.pattern, draw)
+                if formats.ONLY_WORDS.fullmatch(value):
+                    continue  # reads like the name of a variable, which real keys never do
+                text = f'{AROUND.get(service.id, "")}key = "{value}";\n'
+                if value not in [row[1] for row in formats.code(text.encode())]:
+                    missed.append((service.id, pattern.pattern))
+                    break
+    assert missed == []
+
+
+BODY = [fake("MIIEvQIBADANBg", 50, FILLER) for _ in range(3)]
+BEGIN, END = "-----BEGIN PRIVATE KEY-----", "-----END PRIVATE KEY-----"
+KEY_BLOCK = "\n".join([BEGIN, *BODY, END])
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"KEY = \"\"\"{KEY_BLOCK}\"\"\"\n",
+        f"const key = `\n    {BEGIN}\n    " + "\n    ".join(BODY) + f"\n    {END}\n`;\n",
+        f'{{ key: "{BEGIN}\\n' + "\\n".join(BODY) + f'\\n{END}\\n" }}\n',
+        f'key = ("{BEGIN}\\n"\n' + "".join(f'       "{row}\\n"\n' for row in BODY) + f'       "{END}")\n',
+        f'key = "{BEGIN}\\r\\n" +\n' + "".join(f"  '{row}\\r\\n' +\n" for row in BODY) + f'  "{END}";\n',
+        f"$key = '{BEGIN}' . \"\\n\" . '{BODY[0]}' . \"\\n\" . '{END}';\n",
+    ],
+    ids=["triple", "template", "escaped", "implicit", "plus", "php"],
+)
+def test_a_private_key_in_code_is_found_however_it_is_written(tmp_path, text):
+    [found] = scan(tmp_path, "server.js", "// deploy\n" + text).found
+    assert found.match.service == "private_key" and found.match.certain
+    value = found.value.reveal().split("\n")
+    assert (value[0], value[-1]) == (BEGIN, END) and set(value[1:-1]) <= set(BODY)
+    assert BODY[0] in value and found.line >= 2
+
+
+def test_a_hostile_file_of_key_lines_takes_no_time():
+    content = (BEGIN + "\n").encode() * 30_000
+    started = time.process_time()
+    assert list(formats.code(content)) == []
+    assert time.process_time() - started < 3
+
+
+def test_webhooks_and_bot_tokens_in_code_are_found(tmp_path):
+    slack = "https://hooks.slack.com/services/T0ABC123/B0DEF456/" + fake("", 24)
+    discord = "https://discord.com/api/webhooks/112233445566778899/" + fake("", 60)
+    telegram = "123456789:AAH" + fake("", 32)
+    text = (
+        f'SLACK = "{slack}";\n'
+        f"post('{discord}');  // alerts\n"
+        f"const bot = new Telegraf('{telegram}')\n"
+        f"# see {slack}.\n"
+    )
+    values = [f.value.reveal() for f in scan(tmp_path, "bot.js", text).found]
+    assert values[:3] == [slack, discord, telegram]  # without the quote or the full stop
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "-----BEGIN CERTIFICATE-----\n" + "\n".join(["A" * 20 + fake("", 44)] * 4) + "\n",
+        "-----BEGIN PUBLIC KEY-----\n" + "\n".join(BODY) + "\n-----END PUBLIC KEY-----\n",
+        f'if key.startswith("{BEGIN}") and key.endswith("{END}"):\n',
+        f'pem = "{BEGIN}\\n" + body + "\\n{END}"\n',
+        f"# {BEGIN}\n# MIIE...\n# {END}\n",
+        f'sha = "{fake("", 40, HEX)}"; sha256 = "{fake("", 64, HEX)}"\n',
+        'id = "550e8400-e29b-41d4-a716-446655440000"; rid = "api-550e8400-e29b-41d4-a716-446655440000"\n',
+        f'"integrity": "sha512-{"A" * 40}{fake("", 46)}=="\n',
+        f'img = "data:image/png;base64,{fake("", 90)}+{"A" * 24}{fake("", 80)}"\n',
+        f'zeros = "{"A" * 120}="\n',
+        "def test_theUserCanSignInWithTheirEmail():\n",
+        'url = f"https://hooks.slack.com/services/{team}/{token}"\n',
+        "# https://hooks.slack.com/" + "services/T00000000/B00000000/" + "X" * 24 + "\n",
+        "fetch(`https://discord.com/api/webhooks/${id}/${token}`)\n",
+        f'cache = "1700000000:{fake("", 35)}"\n',
+        f'entry = "1234567890:{fake("", 35, HEX)}"\n',
+        "value = Module_getInstanceOfThing.render." + "a" * 30 + "()\n",
+        f'chunk = "{fake("", 32, HEX)}.abcdefghijklmnop"\n',
+        f'tx = "0x{fake("", 64, HEX)}"\n',
+    ],
+)
+def test_ordinary_code_holds_no_key(tmp_path, text):
+    result = scan(tmp_path, "app.js", text)
+    assert not result.found, [(f.name, f.match.service) for f in result.found]
 
 
 LETTERS = "Qm4Zt8Lw2Xs6Vb0Nc5Hd9Jf3Kg7Pr1Ty"

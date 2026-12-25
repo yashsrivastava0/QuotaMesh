@@ -154,6 +154,30 @@ def test_what_cannot_be_looked_at_gives_two(tmp_path, monkeypatch):
 # --- The next commit ------------------------------------------------------------------------------
 
 
+def test_private_keys_webhooks_and_bot_tokens_stop_a_commit(repo):
+    body = "\n".join(fake("MIIEvQIBADANBg", 64) for _ in range(4))
+    pem = f"-----BEGIN PRIVATE KEY-----\n{body}\n-----END PRIVATE KEY-----"
+    write(repo, "certs.py", f'KEY = """{pem}"""\n')
+    slack = "https://hooks.slack.com/services/T0ABC123/B0DEF456/" + fake("", 24)
+    discord = "https://discord.com/api/webhooks/112233445566778899/" + fake("", 60)
+    telegram = "123456789:AAH" + fake("", 32)
+    write(repo, "notify.js", f"send('{slack}')\nsend('{discord}')\nbot('{telegram}')\n")
+    git(repo, "add", ".")
+    code, lines = check(repo, "--staged")
+    assert code == 1 and starts(lines) == ["certs.py:1", "notify.js:1", "notify.js:2", "notify.js:3"]
+    names = [line.rsplit("(", 1)[1].rstrip(").") for line in lines[:-1]]
+    assert names == ["Private key", "Slack", "Discord webhook", "Telegram"]
+    assert body.split("\n")[0] not in "".join(lines) and slack not in "".join(lines)
+
+
+def test_an_apple_key_file_is_reported_once(repo):
+    body = "\n".join(fake("MIGTAgEAMBMG", 64) for _ in range(3))
+    write(repo, "AuthKey_ABC123DEFG.p8", f"-----BEGIN PRIVATE KEY-----\n{body}\n-----END PRIVATE KEY-----\n")
+    git(repo, "add", ".")
+    code, lines = check(repo, "--staged")
+    assert code == 1 and len(lines) == 2 and lines[-1] == "1 problem."
+
+
 def test_only_what_is_staged_counts_not_the_working_copy(repo):
     write(repo, "a.py", f'KEY = "{GROQ}"\n')
     write(repo, "b.py", "KEY = None\n")

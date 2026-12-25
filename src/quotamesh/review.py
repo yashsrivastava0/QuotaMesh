@@ -76,10 +76,14 @@ def _keys(path: PurePath, content: bytes) -> Iterator[Note]:
         return  # not text
     kind = "" if checkup.is_template(path.name) else file_kind(path.name, path.parent.name)
     places, firebase = set(), FIREBASE.search(content)
-    for reader in {"code", kind} - {None}:
+    # The file's own kind first: it knows that a key file is Apple's, where code cannot.
+    for reader in sorted({"code", kind} - {None}, key="code".__eq__):
+        lines = {line for line, _ in places}
         with suppress(RecursionError):  # JSON that is nested on purpose
             for found in filter(_real, read_content(content, path, reader).found):
                 if firebase and found.value.reveal().startswith("AIza"):
+                    continue
+                if reader == "code" and found.match.service == "private_key" and found.line in lines:
                     continue
                 places.add((found.line, service(found.match.service).name))
     for line, name in sorted(places):
