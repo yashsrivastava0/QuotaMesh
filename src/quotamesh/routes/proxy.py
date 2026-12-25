@@ -130,10 +130,18 @@ def key_headers(place: str, secret: str) -> dict[str, str]:
     return {"x-goog-api-key" if place == "query" else place: secret}
 
 
-def upstream_url(request: Request, service: Service) -> str:
-    """The same path and query on the service, byte for byte apart from a token in the query."""
+def upstream_url(request: Request, service: Service) -> str | None:
+    """The same path and query on the service, byte for byte apart from a token in the query.
+
+    None unless the address names the service plainly and the result still leads to the service.
+    The path stays percent-encoded here, so an encoded character in the name would shift where it
+    is cut and could move the rest of it into the host, and the key with it.
+    """
     raw = request.scope.get("raw_path") or request.url.path.encode()
-    path = raw.decode("latin-1").split("?")[0][len(f"/px/{service.id}") :] or "/"
+    path, prefix = raw.decode("latin-1").split("?")[0], "/px/" + service.id
+    if path != prefix and not path.startswith(prefix + "/"):
+        return None
+    path = path[len(prefix) :] or "/"
     if service.id == "anthropic" and not path.startswith("/v1"):
         path = "/v1" + path  # Some clients expect the version to be part of the base address.
     query = "&".join(
@@ -141,7 +149,18 @@ def upstream_url(request: Request, service: Service) -> str:
         for part in request.url.query.split("&")
         if part and not part.startswith("key=" + TOKEN_PREFIX)
     )
-    return service.proxy.upstream + path + ("?" + query if query else "")
+    url = service.proxy.upstream + path + ("?" + query if query else "")
+    try:
+        wanted, made = httpx.URL(service.proxy.upstream), httpx.URL(url)
+    except httpx.InvalidURL:
+        return None
+    same = (made.scheme, made.host, made.port, made.userinfo) == (
+        wanted.scheme,
+        wanted.host,
+        wanted.port,
+        wanted.userinfo,
+    )
+    return url if same else None
 
 
 @dataclass(frozen=True)
@@ -157,7 +176,7 @@ class Call:
     billable: bool
 
 
-async def read_call(request: Request, service: Service) -> Call | None:
+async def read_call(request: Request, service: Service, url: str) -> Call | None:
     """None when the body is too large."""
     buffer = bytearray()
     async for chunk in request.stream():
@@ -195,7 +214,7 @@ async def read_call(request: Request, service: Service) -> Call | None:
     headers = {k: v for k, v in request.headers.items() if k not in NOT_SENT}
     headers["accept-encoding"] = "identity"
     return Call(
-        url=upstream_url(request, service),
+        url=url,
         headers=headers,
         body=body,
         model=model,
@@ -531,7 +550,10 @@ async def proxy(request: Request, service_id: str) -> Response:
     project = app.state.library.project_for_token(token[0]) if token else None
     if project is None:
         return problem(service_id, 401, "This is not a project token from QuotaMesh.")
-    call = await read_call(request, service)
+    url = upstream_url(request, service)
+    if url is None:
+        return problem(service_id, 404, "QuotaMesh does not know this address.")
+    call = await read_call(request, service, url)
     if call is None:
         return problem(service_id, 413, "QuotaMesh accepts requests of up to 64 MB.")
     app.state.library.touch_project(project["id"])

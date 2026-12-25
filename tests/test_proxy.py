@@ -170,6 +170,24 @@ async def test_other_methods_encoded_paths_and_missing_versions(call, upstream):
     ]
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        "%6Fpenai%2F@evil.example/x",
+        "openai%2F@evil.example/x",
+        "openai%2Fv1/models",
+        "%6F%70%65%6E%61%69/v1/models",
+    ],
+)
+async def test_an_encoded_path_cannot_send_the_key_elsewhere(library, call, upstream, path):
+    """The service is named plainly, so nothing after it can become part of the host."""
+    add(library, OPENAIS[0])
+    headers = {"authorization": "Bearer " + call.token}
+    response = await call.client.get("/px/" + path, headers=headers)
+    assert [r.url.host for r in upstream.requests] == []
+    assert response.status_code == 404 and response.json()["error"]["type"] == "not_found"
+
+
 async def test_strangers_are_refused(app, call, upstream):
     for headers in (
         {},
