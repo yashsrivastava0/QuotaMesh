@@ -147,6 +147,23 @@ def _ask_who_pays(library, identifier: int) -> None:
         library.update_project(identifier, {"owner": name})
 
 
+def _make_recovery_file() -> bool:
+    """Offer to write it here and now, so connecting does not send anybody elsewhere."""
+    if not _interactive():
+        return False
+    say("Connecting moves the real key into QuotaMesh. A recovery file brings it back if needed.")
+    if not typer.confirm("Make one now?", default=True):
+        return False
+    from quotamesh.cli import backup
+
+    path, number = Path.home() / "quotamesh-recovery.qmr", 1
+    while path.exists():
+        number += 1
+        path = Path.home() / f"quotamesh-recovery-{number}.qmr"
+    backup(path)
+    return True
+
+
 def _show_report(report) -> None:
     about = report.about()
     say(f"{about['name']}  ({about['path']})")
@@ -420,6 +437,8 @@ def connect(
         plan = wiring.plan_connect(library, identifier, site)
         _show_changes(plan.view(library, str(root)))
         if plan.changes:
+            if wiring.needs_recovery(library, plan.keys) and _make_recovery_file():
+                plan = wiring.plan_connect(library, identifier, site)
             if wiring.needs_recovery(library, plan.keys):
                 fail(
                     "Save a recovery file first, so that your keys cannot get lost:\n"

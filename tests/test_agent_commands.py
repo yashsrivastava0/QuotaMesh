@@ -338,3 +338,14 @@ def test_before_anyone_is_named_the_hint_covers_the_whole_computer(world):
         conn.execute("UPDATE credentials SET owner=NULL")
     found = world.json("keys", "--check", "--json")
     assert "Say who pays: quotamesh owner ~ <name>" in found["next"]
+
+
+def test_in_a_terminal_connect_offers_to_make_the_recovery_file(world):
+    world.monkeypatch.setattr(cli_agent, "_interactive", lambda: True)
+    world.monkeypatch.setattr(autostart, "ensure_running", lambda port: True)
+    write(world.shop / ".env", f"OPENAI_API_KEY={OPENAI}\n")
+    passphrase = "correct horse battery staple"
+    result = world.run("connect", input=f"y\n{passphrase}\n{passphrase}\ny\n")
+    assert result.exit_code == 0, result.output
+    assert (world.home / "quotamesh-recovery.qmr").is_file()
+    assert env(world.shop / ".env")["OPENAI_API_KEY"].startswith("sk-qm-")

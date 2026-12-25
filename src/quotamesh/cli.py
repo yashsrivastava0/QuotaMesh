@@ -468,9 +468,10 @@ def run(
         bool, typer.Option("--override", help="Win over variables that this shell already has")
     ] = False,
 ) -> None:
-    """Start a program with the .env values QuotaMesh keeps, so no .env file has to be there.
+    """Start a program with a project's .env values, also when the file is not there.
 
-    Programs started this way can read the values.
+    A file on the disk wins. Without one, the copy QuotaMesh keeps is used. Programs started this
+    way can read the values.
     """
     from quotamesh import launch
 
