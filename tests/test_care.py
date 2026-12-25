@@ -847,7 +847,7 @@ def test_a_file_that_is_too_long_is_named_and_left_alone(library, code):
     file = write(code / "shop/.env", f"ANTHROPIC_API_KEY={CLAUDE}\n")
     scan(library, code)
     text = f"ANTHROPIC_API_KEY=“{CLAUDE}”\n" + "# a\n" * 1000
-    file.write_text(text)
+    write(file, text)
     library.scan_file(str(file))
     number, old = project(library)["id"], library.all_keys()[0]["id"]
     for action, options in (("fill", {"values": {"A": {"text": "1"}}}), ("repair", {})):
