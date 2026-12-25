@@ -255,7 +255,9 @@ async def test_setup_shows_the_agents_and_switches_them(world, app, browser, mon
 
 async def test_only_the_browser_can_change_the_agents(world, app):
     async with client_for(app) as script:
-        script.headers["Authorization"] = "Bearer " + app.state.local_key
+        # The command line's own key where there is one; the printed key is for /v1 there.
+        key = getattr(app.state, "cli_key", app.state.local_key)
+        script.headers["Authorization"] = "Bearer " + key
         assert (await script.get("/api/setup")).status_code == 200
         refused = await script.post("/api/setup/agents", json={"on": True})
         assert refused.status_code == 401
