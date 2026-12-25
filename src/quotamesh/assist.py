@@ -141,7 +141,7 @@ def open_project(library: Library, folder: Path) -> dict[str, Any]:
         project = library.ensure_project(root)
     except LibraryError as exc:
         raise Problem(str(exc)) from None
-    library.apply_owner_rules()
+    # A folder rule named its owner when it was listed. An owner that was cleared stays cleared.
     return library.project(project["id"])
 
 

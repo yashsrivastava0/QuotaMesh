@@ -273,6 +273,17 @@ def test_the_check_up_keeps_references_too(world, there):
     assert target.read_text().splitlines() == ["APP_NAME=shop", 'MAIL_FROM_NAME="${APP_NAME}"']
 
 
+def test_an_owner_that_was_cleared_stays_cleared(world):
+    assert world.json("keys", "--check", "--json")["project"]["owner"] == "Company"
+    library = world.library()
+    library.update_project(library.project_at(world.shop)["id"], {"owner": None})
+    for arguments in (["keys", "--check"], ["keys", "--yes"]):
+        found = world.json(*arguments, "--json")
+        assert found["project"]["owner"] is None
+    assert world.library().project_at(world.shop)["owner"] is None
+    assert OPENAI not in (world.shop / ".env").read_text()
+
+
 @pytest.mark.parametrize("command", [["keys"], ["connect"]])
 def test_the_home_folder_is_never_a_project(world, command):
     for folder in (world.home, world.home.parent):
