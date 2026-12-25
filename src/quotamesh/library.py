@@ -1217,6 +1217,18 @@ class Library:
         )
         return dict(conn.execute("SELECT * FROM project_profiles WHERE path=?", (path,)).fetchone())
 
+    def ensure_project(self, root: Path) -> dict[str, Any]:
+        """The project of exactly this folder, listed now if it was not, also without any key."""
+        remote = gitinfo.remote(root)
+        with self.store.connection() as conn:
+            self.store._begin_immediate(conn)
+            project = self._project(conn, root)
+            if remote and project["remote"] != remote:
+                conn.execute(
+                    "UPDATE project_profiles SET remote=? WHERE id=?", (remote, project["id"])
+                )
+        return self.project(project["id"])
+
     @staticmethod
     def free_slug(conn, name: str) -> str:
         base = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:50] or "project"

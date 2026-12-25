@@ -24,7 +24,7 @@ from rich.markup import escape
 from rich.table import Table
 from typer.core import TyperGroup
 
-from quotamesh import __version__
+from quotamesh import __version__, cli_agent
 from quotamesh.config import data_directory
 from quotamesh.envfile import EnvFileError, is_placeholder, parse_env, provider_for
 from quotamesh.lifecycle import process_lock
@@ -196,6 +196,7 @@ def start(
             markup=False,
         )
         raise typer.Exit(1) from None
+    server.state.store.set_setting("port", str(port))  # where the other commands look for it
     url = f"http://127.0.0.1:{port}/bootstrap?token={server.state.bootstrap_token}"
     console.print("QuotaMesh is starting on 127.0.0.1")
     console.print("Open this one-time dashboard URL:")
@@ -511,3 +512,6 @@ def demo(port: int = typer.Option(8788, min=1, max=65535), browser: bool = True)
             soft_wrap=True,
         )
         run_server(server, port, browser)
+
+
+cli_agent.register(app)  # keys, add, why and the other commands for coding agents
