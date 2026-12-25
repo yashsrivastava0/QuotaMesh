@@ -18,7 +18,7 @@ It shares everything with your other computers, encrypted, through a folder you 
 In Claude Code or Codex, one command gets a project its keys.
 It runs on your computer. No account, no server, no telemetry.
 
-<img src="docs/assets/home.png" alt="The Home page: a Gemini key that visitors of a website can take, a file that lost three lines, a Claude key without credit and a GitHub key that expires in five days. All keys are made up." width="100%">
+<img src="docs/assets/home.png" alt="The Home page: a Gemini key that visitors of a website can take, files that the next commit would take along, a file that lost three lines, a Claude key without credit and a GitHub key that expires in five days. All keys are made up." width="100%">
 
 ## Quick start
 
@@ -102,7 +102,7 @@ There are three ideas: a **key** (any secret), a **project** (a folder) and an *
 
 The dashboard has four pages: **Home** (what needs you, what can wait, and recent changes), **Keys** (search,
 reveal, copy, check, tag, share), **Projects** (which key each one uses, kept `.env` files, Connect
-and Undo) and **Settings** (folders, your devices, checks, recovery file).
+and Undo) and **Settings** (folders, who pays, coding agents, your devices, checks, recovery file).
 
 About 150 situations it was built for, with the state of each and the reports of developers behind
 them, are in [the use cases](docs/use-cases.md).
@@ -369,8 +369,8 @@ Anyone who can use your user account on this computer can read your keys.
    usage, QuotaMesh adds `"stream_options":{"include_usage":true}` and removes the extra usage
    event from the reply. Without it the cost of that call would be unknown.
 2. A connected project fails while QuotaMesh is closed. Running it on another port also breaks
-   connected files. `quotamesh service on`, or Keep running in Settings, starts it when you sign
-   in.
+   connected files. `quotamesh service on`, or **Settings**, **Keep running**, starts it when you
+   sign in.
 3. Apps that set their own API address in code, or run in Docker, need a manual change. Vercel's
    AI SDK for Google and older Gemini packages have no address setting.
 4. Usage counts connected projects only. What a colleague spends on the same key is invisible

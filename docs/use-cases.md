@@ -154,9 +154,9 @@ still replies that way. **Partly** and **Not yet** say what is missing. The brow
 | --- | --- | --- | --- |
 | 106 | Everything is encrypted on the disk | Works | `test_sealed_values_are_bound_to_their_row_and_key` |
 | 107 | The computer breaks | Works | `test_the_recovery_file_brings_back_accounts_tags_and_env_files` |
-| 108 | A key is written in code | Works | Home, "Worth making safer": `test_keys_in_code_are_found_once_and_followed` |
+| 108 | A key is written in code | Works | Home, "When you have time": `test_keys_in_code_are_found_once_and_followed` |
 | 109 | A `.env` file is in Git by mistake | Works | `test_files_in_git_are_marked` |
-| 110 | A secret key is sent to every visitor's browser (`NEXT_PUBLIC_…`, `VITE_…`) | Works | Home, "Worth making safer": browser walk-through |
+| 110 | A secret key is sent to every visitor's browser (`NEXT_PUBLIC_…`, `VITE_…`) | Works | Home, "Needs you": browser walk-through |
 | 111 | Keys never appear in logs or on the command line | Works | `test_nothing_private_is_recorded`, `test_cli_scan_and_list_never_print_values` |
 | 112 | Another website open in my browser cannot read them | Works | `test_every_route_needs_a_session`, `test_values_leave_only_through_the_signed_in_browser` |
 | 113 | Upgrading keeps everything I saved | Works | `test_v6_database_learns_accounts_tags_and_end_dates` |

@@ -30,7 +30,7 @@ keys use one token. Both can be turned off in **Settings**.
 - Closing the window leaves QuotaMesh running, because connected projects need it. The key icon in
   the menu bar and the Dock icon bring the window back.
 - **Quit QuotaMesh** stops it. Connected projects fail until it is open again.
-- **Settings, Open at login** starts it in the menu bar without a window.
+- **Settings, Keep running** can start it in the menu bar, without a window, when you sign in.
 - A short notification says when a key runs out of credit, is rejected or is about to end.
   **Settings, Tell me when a key needs me** turns that off.
 - **File, Restore Recovery File…**, also in **Settings**, brings your keys to a new Mac.

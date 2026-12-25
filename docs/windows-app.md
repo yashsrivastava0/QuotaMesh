@@ -34,7 +34,7 @@ keys use one token. Both can be turned off in **Settings**.
   to the clock, perhaps behind the small arrow there, or the Start menu brings the window back.
 - To stop it, right-click that icon and choose **Quit QuotaMesh**. Connected projects fail until
   it is open again.
-- **Settings, Start with Windows** starts it next to the clock without a window.
+- **Settings, Keep running** can start it next to the clock, without a window, when you sign in.
 - A short notification says when a key runs out of credit, is rejected or is about to end. A click
   opens the window. **Settings, Tell me when a key needs me** turns it off.
 - **Settings, Restore from a file** brings your keys to a new computer.

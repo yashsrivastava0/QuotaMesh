@@ -23,7 +23,7 @@ A browser opens on port 8788. The footer says "Demo with made-up keys".
 
 | Do | Expect |
 | --- | --- |
-| Look at **Home** | 24 keys in 4 projects; "online-shop: visitors can take the Gemini key"; "blog: .env.local has lost 3 lines"; one Claude key without credit; "client-site: GitHub key expires in 5 days"; "Written in code: 1 key"; "research-agent switched to" a Gemini key |
+| Look at **Home** | 24 keys in 4 projects; under "Needs you": "Gemini · online-shop · Company: visitors can take this key", "blog: .env.local has lost 3 lines", one Claude key without credit and "GitHub · client-site · Company expires in 5 days" (press **Show all** to see the rest); "Written in code: 1 key" under "When you have time"; open "Recent changes" for "research-agent switched to" a Gemini key |
 | Press **Bring them back** beside `blog`, then **Bring them back** and **Change the file** | The three lines are shown first, then they are in the file again |
 | Under "Who pays for these projects?", choose an owner for `blog` | The card disappears |
 | Press **Use another key** on the Claude key, **Show the lines**, then **Change 1 file** | The lines are shown first; then "Changed 1 file" and what is left to do |
@@ -31,7 +31,7 @@ A browser opens on port 8788. The footer says "Demo with made-up keys".
 | Open that key, press **Reveal**, then **Hide** | The value shows, then hides |
 | Press **Add key**, then **Password or other secret**, and save one | It appears under Passwords |
 | Open the GitHub key | Its account, "example-studio · dev@example.com, says GitHub"; type another email, and a password under **More** |
-| On **Keys**, change "By type" to "By account", then to "By device" | Groups per email address; then "This device" and "Office PC" |
+| On **Keys**, press **Filter**, change "By type" to "By account", then to "By device" | Groups per email address; then "This device" and "Office PC" |
 | Press **Select**, tick two keys, press **Tags…** and choose Client | Both rows show Client |
 | Press **Share…**, type who gets it and press **Make the text** | An encrypted text and a code. Remove the two keys, then paste the text under **Add key** and enter the code: they are back |
 | Open **Projects**, open "4 IDs and public keys" of `online-shop` | Vercel project and team, a Stripe public key, a Google Cloud project |
@@ -42,7 +42,7 @@ A browser opens on port 8788. The footer says "Demo with made-up keys".
 | Press **Connect** on a project | The exact lines, before and after, and any key that stays with the reason |
 | Press **Connect** in that window | The project says Connected |
 | Press **Undo Connect** | Connected goes away |
-| Open **Settings** | Folders, where to look, checking, recovery file (and Start with Windows on Windows) |
+| Open **Settings** | Folders, who pays, coding agents (the demo changes none), where to look, checking, recovery file |
 | Press **Look for copies** | A made-up chat of Claude Code and a command in Zsh hold a key each |
 | Press **Save calendar file** and open it | End dates with reminders, no key |
 | Press **Save a new one** and choose a passphrase | A `.qmr` file downloads |
@@ -67,7 +67,7 @@ cp .env ~/env.before
 5. Restart the app and use it once. Expect its reply as before, and on **Projects** a line
    "Last request just now" with a request count.
 6. If you have a second key of the same owner, turn the first one off on **Keys** and use the app
-   again. Expect a reply, and "switched to" on Home.
+   again. Expect a reply, and "switched to" under "Recent changes" on Home.
 7. Turn the key back on, press **Undo Connect**, and compare:
 
 ```sh
