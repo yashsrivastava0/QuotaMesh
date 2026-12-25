@@ -64,6 +64,7 @@ KEPT_VERSIONS = 10  # of one .env file
 MAX_TAGS = 12
 PAID_AGAIN, PAID_FOR = timedelta(minutes=2), timedelta(hours=1)
 COMPUTER = "This computer"  # the project that holds the tools' own settings
+OWNER_RULES = "owner_rules"  # a setting: who pays for everything under a folder
 NOT_ALLOWED = "QuotaMesh may not open this folder." + (
     " Allow it in System Settings, Privacy & Security, Files and Folders."
     if sys.platform == "darwin"
@@ -1198,14 +1199,21 @@ class Library:
                 conn.execute("UPDATE project_profiles SET deleted_at=NULL WHERE id=?", (row["id"],))
             return dict(row)
         slug = self.free_slug(conn, root.name)
+        owner = None if root == Path.home() else self.owner_for(root)
         # Id 1 belongs to the original "default" profile of earlier versions.
         conn.execute(
             "INSERT OR IGNORE INTO project_profiles(id,name,slug,max_attempts) "
             "VALUES(1,'Default','default',5)"
         )
         conn.execute(
-            "INSERT INTO project_profiles(name,slug,path,allow_paid,max_attempts) VALUES(?,?,?,1,5)",
-            (COMPUTER if root == Path.home() else (clean(root.name) or path)[:100], slug, path),
+            "INSERT INTO project_profiles(name,slug,path,owner,allow_paid,max_attempts) "
+            "VALUES(?,?,?,?,1,5)",
+            (
+                COMPUTER if root == Path.home() else (clean(root.name) or path)[:100],
+                slug,
+                path,
+                owner,
+            ),
         )
         return dict(conn.execute("SELECT * FROM project_profiles WHERE path=?", (path,)).fetchone())
 
@@ -2373,6 +2381,74 @@ class Library:
                 {"id": row["id"], "file": row["file"], "saved_at": row["saved_at"], "state": state}
             )
         return [{k: v for k, v in p.items() if k != "path"} for p in found.values()]
+
+    def project_at(self, folder: Path) -> dict[str, Any] | None:
+        """The nearest known project at or above a folder. The home folder is none."""
+        around = {folder, *folder.parents} - {Path.home(), Path.home().resolve()}
+        with self.store.connection() as conn:
+            rows = conn.execute(
+                "SELECT * FROM project_profiles WHERE path IS NOT NULL AND deleted_at IS NULL"
+            ).fetchall()
+        known = [dict(row) for row in rows if Path(row["path"]) in around]
+        return max(known, key=lambda row: len(row["path"])) if known else None
+
+    # --- Who pays, by folder ------------------------------------------------------------------
+
+    def owner_rules(self) -> list[dict[str, str]]:
+        """``[{"folder": ..., "owner": ...}]``: everything under a folder is paid by one owner."""
+        try:
+            saved = json.loads(self.store.setting(OWNER_RULES) or "[]")
+        except ValueError:
+            return []
+        return [
+            rule
+            for rule in (saved if isinstance(saved, list) else [])
+            if isinstance(rule, dict) and rule.get("folder") and rule.get("owner")
+        ]
+
+    def owner_for(self, path: Path | str, rules: list[dict[str, str]] | None = None) -> str | None:
+        """Who pays for a folder. The rule with the longest folder wins."""
+        rules = self.owner_rules() if rules is None else rules
+        around = [rule for rule in rules if self._within(str(path), rule["folder"])]
+        return max(around, key=lambda rule: len(rule["folder"]))["owner"] if around else None
+
+    def set_owner_rule(self, folder: str, owner: str | None) -> int:
+        """Remember who pays under a folder, or forget it with no owner.
+
+        Returns how many projects that had no owner got one.
+        """
+        text = folder.strip().strip('"')
+        path = Path(text).expanduser()
+        if not text or not path.is_absolute():
+            raise LibraryError("Paste the full path of the folder.")
+        path, name = path.resolve(), clean(owner, 40)
+        if name and not path.is_dir():
+            raise LibraryError("That folder does not exist.")
+        wanted = os.path.normcase(str(path))
+        rules = [r for r in self.owner_rules() if os.path.normcase(r["folder"]) != wanted]
+        if name:
+            rules.append({"folder": str(path), "owner": name})
+        rules.sort(key=lambda rule: rule["folder"])
+        self.store.set_setting(OWNER_RULES, json.dumps(rules))
+        return self.apply_owner_rules()
+
+    def apply_owner_rules(self) -> int:
+        """Give an owner to projects that have none. An owner somebody chose stays."""
+        rules = self.owner_rules()
+        if not rules:
+            return 0
+        with self.store.connection() as conn:
+            rows = conn.execute(
+                "SELECT id,path FROM project_profiles WHERE owner IS NULL AND deleted_at IS NULL "
+                "AND path IS NOT NULL"
+            ).fetchall()
+        changed = 0
+        for row in rows:
+            owner = self.owner_for(row["path"], rules)
+            if owner and Path(row["path"]) != Path.home():
+                self.update_project(row["id"], {"owner": owner})
+                changed += 1
+        return changed
 
     def owners(self) -> list[str]:
         with self.store.connection() as conn:
