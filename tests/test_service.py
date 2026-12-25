@@ -176,6 +176,23 @@ def test_the_background_server_is_detached_and_silent(world, monkeypatch):
         assert options["start_new_session"]
 
 
+def test_the_server_keeps_nothing_of_the_session_that_started_it(world, monkeypatch):
+    calls = []
+    monkeypatch.setattr(autostart.subprocess, "Popen", lambda args, **kw: calls.append(kw["env"]))
+    gone = ["HTTP_PROXY", "https_proxy", "ALL_PROXY", "CLAUDECODE", "CLAUDE_CODE_SESSION_ID"]
+    gone += ["CLAUDE_ENV_FILE", "CODEX_SANDBOX", "CODEX_THREAD_ID"]
+    # Where the agents keep their settings, and what never goes through a proxy, stay.
+    kept = ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "NO_PROXY", "PATH", "MY_APP_SETTING"]
+    for name in gone + kept:
+        monkeypatch.setenv(name, "as-the-shell-has-it")
+    autostart.spawn(9100)
+    [env] = calls
+    names = {name.upper() for name in env}
+    assert not names & {name.upper() for name in gone}
+    assert {name.upper() for name in kept} <= names
+    assert env["QUOTAMESH_DATA_DIR"] == str(world.data)
+
+
 def test_a_desktop_app_is_started_in_the_background_instead(world, monkeypatch, tmp_path):
     calls = []
     monkeypatch.setattr(autostart.subprocess, "Popen", lambda args, **kw: calls.append(args))

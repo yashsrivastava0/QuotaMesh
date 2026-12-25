@@ -28,6 +28,9 @@ BUNDLE_ID = "io.github.yashsrivastava0.quotamesh"
 UNIT = "quotamesh.service"
 PORT = 8787
 KEPT_SETTINGS = ("QUOTAMESH_DATA_DIR", "QUOTAMESH_KEYCHAIN")  # what a service has to know too
+PROXIES = frozenset(["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"])
+# The person's own settings of the coding agents. Their other variables describe one session.
+AGENT_SETTINGS = frozenset(["CLAUDE_CONFIG_DIR", "CLAUDE_CODE_GIT_BASH_PATH", "CODEX_HOME"])
 BREAKAWAY = 0x01000000  # Windows: stay alive when the program that started us is closed
 
 
@@ -83,6 +86,21 @@ def _settings() -> dict[str, str]:
     if "QUOTAMESH_DATA_DIR" in found:
         found["QUOTAMESH_DATA_DIR"] = str(Path(found["QUOTAMESH_DATA_DIR"]).expanduser().absolute())
     return found
+
+
+def _environment() -> dict[str, str]:
+    """This shell's, for a server that stays long after the command.
+
+    A coding agent's proxy goes away with its session, and its variables say that it is running.
+    """
+
+    def of_the_session(name: str) -> bool:
+        upper = name.upper()
+        agent = upper.startswith(("CLAUDE", "CODEX")) and upper not in AGENT_SETTINGS
+        return agent or upper in PROXIES
+
+    kept = {name: value for name, value in os.environ.items() if not of_the_session(name)}
+    return kept | _settings()
 
 
 def _run(arguments: list[str]) -> int:
@@ -324,7 +342,7 @@ def spawn(port: int) -> None:
         "stdout": subprocess.DEVNULL,
         "stderr": subprocess.DEVNULL,
         "cwd": str(Path.home()),
-        "env": os.environ | _settings(),
+        "env": _environment(),
     }
     if os.name != "nt":
         subprocess.Popen(arguments, start_new_session=True, **options)
