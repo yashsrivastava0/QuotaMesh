@@ -42,6 +42,13 @@ of them can run at a time. The app also answers the commands:
 /Applications/QuotaMesh.app/Contents/MacOS/QuotaMesh list
 ```
 
+## Coding agents
+
+**Settings, Coding agents** sets up Claude Code and Codex with one button. Then type `/keys` in
+Claude Code, or `$keys` in Codex, inside any project. The same button adds a `quotamesh` command
+for your terminal. **Settings, Who pays** says who pays for each folder, so the agent never has to
+stop and ask. See [Claude Code and Codex](../README.md#claude-code-and-codex).
+
 ## Build it
 
 On a Mac:

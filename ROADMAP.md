@@ -1,6 +1,20 @@
 # QuotaMesh product roadmap
 
-## Now: what goes wrong with keys (0.5.0)
+## Now: keys for coding agents (0.6.0)
+
+One command in Claude Code or Codex gets a project its keys, and the faults that could leak a key
+or switch a working one off are fixed. Done:
+
+1. `quotamesh keys`, `add`, `why`, `connect`, `status`, `owner`, `service` and `agent`.
+2. A `keys` skill and hooks for session start, a finished plan and `git commit`.
+3. Who pays, set once for a folder.
+4. Clearer screens: key names that say something, urgent things first.
+5. Faults fixed in the proxy, the recovery file, `run`, the search in code and sharing.
+
+Still open: trying real keys at more services, signed apps, publishing to PyPI, an MCP server and
+budgets for single agent runs.
+
+## Before: what goes wrong with keys (0.5.0)
 
 Chosen from what developers report in public (issues, forums, surveys, reports of leaks). The
 sources and what was left out on purpose are in [the use cases](docs/use-cases.md). Done:

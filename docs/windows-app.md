@@ -47,10 +47,17 @@ of them can run at a time. The commands come with the app:
 & "$env:LOCALAPPDATA\Programs\QuotaMesh\quotamesh-cli.exe" list
 ```
 
+## Coding agents
+
+**Settings, Coding agents** sets up Claude Code and Codex with one button. Then type `/keys` in
+Claude Code, or `$keys` in Codex, inside any project. The same button adds a `quotamesh` command
+for your terminal. **Settings, Who pays** says who pays for each folder, so the agent never has to
+stop and ask. See [Claude Code and Codex](../README.md#claude-code-and-codex).
+
 ## Remove
 
 Choose **Undo Connect** for connected projects first, or they stop working. Then remove QuotaMesh
-in **Settings, Apps**. Your saved keys stay in the data folder.
+in **Settings, Apps**. That also takes QuotaMesh out of your coding agents. Your saved keys stay in the data folder.
 
 ## Build it
 
