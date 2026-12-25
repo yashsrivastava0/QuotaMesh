@@ -34,6 +34,8 @@ def ending(line: str) -> str:
 
 def read(path: Path) -> list[str]:
     """Lines with their endings; the first one keeps a byte order mark."""
+    if path.is_symlink():  # writing would put a file of its own in its place
+        raise EnvFileError(f"{path.name} is a link to a file in another place.")
     try:
         return contents(path).decode("utf-8").splitlines(keepends=True)
     except UnicodeDecodeError:

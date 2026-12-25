@@ -204,7 +204,11 @@ def _known(root: Path, found: dict[str, Any]) -> list[Path]:
 
 
 def _line(prefix: str, name: str, value: str, end: str) -> str:
-    return f"{prefix}{name}={checkup.quoted(value, shell='export' in prefix)}{end}"
+    text = checkup.quoted(value, shell := "export" in prefix)
+    if shell and text[0] == '"' and re.search("[$`]", text):
+        # A shell would run or replace a part of it.
+        raise LibraryError(f"{name} has to be entered by hand, because of the signs in its value.")
+    return f"{prefix}{name}={text}{end}"
 
 
 def _comment(line: str, value: str) -> str:
