@@ -643,13 +643,16 @@ class Library:
     def look_beside(self, path: str, project: int) -> None:
         """One of the files of :meth:`beside` appeared, changed or went away."""
         file = Path(path)
-        if file_kind(file.name, file.parent.name) == "env" and self._is_there(path):
+        ours = file_kind(file.name, file.parent.name) == "env" and not file.is_symlink()
+        if ours and self._is_there(path):
             self.record_file(file, Path(self.project(project)["path"]), self.read(file))
         self.look_again(project)
 
     def scan_file(self, path: str) -> tuple[set[int], list[int]]:
         """Re-read one known file after it changed or disappeared."""
         file, result, there = Path(path), (set(), []), self._is_there(path)
+        if file.is_symlink() and not self.is_tool(path):
+            there = False  # a link took its place, and a scan does not follow it either
         with self.store.connection() as conn:
             root = self._root_of(conn, path)
             if root is None or there is None:

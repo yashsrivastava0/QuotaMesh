@@ -614,6 +614,9 @@ def test_a_file_for_the_shell_gets_lines_for_the_shell(library, code):
     assert file.read_text().endswith(
         'export DATABASE_URL="postgres://u:p@db.example.com/x?a=1&b=2"\n'
     )
+    with pytest.raises(LibraryError, match="by hand"):  # the shell would run what is in ``
+        values = {"MAIL_PASSWORD": {"text": "it's`id`"}}
+        fill.prepare(library, project(library)["id"], "fill", {"file": ".envrc", "values": values})
     old = next(k["id"] for k in library.all_keys() if k["variable"] == "DB_PASS")
     new = library.add_successor(old, "e5&f6;g7h8")
     wiring.replace(library, old, new, wiring.plan_replace(library, old, new).version(library))
@@ -855,3 +858,29 @@ def test_a_file_that_is_too_long_is_named_and_left_alone(library, code):
     assert [row["name"] for row in plan.kept] == ["ANTHROPIC_API_KEY"] and not plan.changes
     assert "1000 lines, so change it by hand" in plan.kept[0]["reason"]
     assert file.read_text() == text
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs symbolic links")
+@pytest.mark.parametrize("noticed", [True, False])
+def test_a_link_made_later_stays_a_link(library, code, noticed):
+    """Changing a key would otherwise put a file of its own in the place of the link."""
+    for name in ("shop", "bot", "shop-2"):
+        repository(code / name)
+        write(code / name / ".env.example", "ANTHROPIC_API_KEY=\n")
+    files = [
+        write(code / name / ".env", f"ANTHROPIC_API_KEY={CLAUDE}\n") for name in ("shop", "bot")
+    ]
+    scan(library, code)
+    watch, links = FileWatch(library), [files[1], code / "shop-2/.env"]
+    watch.check()
+    files[1].unlink()
+    for link in links:
+        link.symlink_to(files[0])
+    if noticed:
+        assert watch.check() == 2
+    new, _ = takes_over(library, library.all_keys()[0]["id"], NEW_CLAUDE)
+    assert all(link.is_symlink() for link in links)
+    assert files[0].read_text() == f"ANTHROPIC_API_KEY={NEW_CLAUDE}\n"
+    watch.check()
+    places = next(key["places"] for key in library.all_keys() if key["id"] == new)
+    assert [place["project"] for place in places if not place["gone"]] == ["shop"]
