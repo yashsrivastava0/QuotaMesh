@@ -70,6 +70,7 @@ class Installed:
             capture_output=True,
             text=True,
             encoding="utf-8",
+            errors="replace",  # Windows saves output in another encoding
             timeout=120,
             check=True,
         ).stdout.strip()
@@ -89,7 +90,7 @@ class Installed:
         return process
 
     def log(self, name):
-        return (self.directory / (name + ".log")).read_text(encoding="utf-8")
+        return (self.directory / (name + ".log")).read_text(encoding="utf-8", errors="replace")
 
     @staticmethod
     def stop(process, timeout=15):

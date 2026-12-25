@@ -245,6 +245,18 @@ def test_streamlit_and_service_account_files(tmp_path, library):
     assert keys["google_cloud"]["username"] == "bot@demo.example"
 
 
+def test_lists_can_be_saved_where_a_name_does_not_fit_the_encoding(tmp_path, monkeypatch):
+    """`quotamesh list > keys.txt` on Windows, whose usual encoding has no Hindi letters."""
+    monkeypatch.setenv("QUOTAMESH_DATA_DIR", str(tmp_path / "cli"))
+    monkeypatch.setenv("COLUMNS", "200")
+    write(tmp_path / "work/परियोजना/.env", f"ANTHROPIC_API_KEY={CLAUDE}\n")
+    runner = CliRunner(charset="cp1252")
+    for command in (["scan", str(tmp_path / "work")], ["list"]):
+        result = runner.invoke(cli, command)
+        assert result.exit_code == 0, result.exception
+    assert "Claude" in result.output and "????" in result.output
+
+
 def test_cli_scan_and_list_never_print_values(projects, tmp_path, monkeypatch):
     monkeypatch.setenv("QUOTAMESH_DATA_DIR", str(tmp_path / "cli"))
     monkeypatch.setenv("COLUMNS", "200")

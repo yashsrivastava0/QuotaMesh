@@ -51,6 +51,10 @@ console = Console()
 @app.callback(invoke_without_command=True)
 def version(version: bool = typer.Option(False, "--version", is_eager=True)):
     """Inspect the installed version without opening local storage."""
+    for stream in (sys.stdout, sys.stderr):
+        # Output saved to a file on Windows cannot hold every name. A "?" is better than a crash.
+        if reconfigure := getattr(stream, "reconfigure", None):
+            reconfigure(errors="replace")
     if version:
         print(__version__)
         raise typer.Exit()
