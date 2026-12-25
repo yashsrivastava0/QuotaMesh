@@ -40,7 +40,7 @@ def git(folder: Path, *command: str) -> str:
 
 def write(root: Path, name: str, text: str) -> None:
     (root / name).parent.mkdir(parents=True, exist_ok=True)
-    (root / name).write_text(text, encoding="utf-8")
+    (root / name).write_text(text, encoding="utf-8", newline="")
 
 
 @pytest.fixture
@@ -241,7 +241,7 @@ def test_a_repository_cannot_make_the_check_start_a_program(repo, tmp_path):
     def script(name: str, place: Path | None = None) -> str:
         file = place or tmp_path / f"{name}.sh"
         file.parent.mkdir(exist_ok=True)
-        file.write_text(f'#!/bin/sh\ntouch "{marks}/{name}"\ncat "$1" 2>/dev/null\n')
+        file.write_text(f'#!/bin/sh\ntouch "{marks}/{name}"\ncat "$1" 2>/dev/null\n', newline="")
         file.chmod(0o755)
         return str(file)
 
@@ -290,7 +290,7 @@ def test_the_hook_sees_the_commit_that_is_being_made(repo):
     """``git commit -a`` and ``git commit <file>`` use an index of their own."""
     hook = repo / ".git/hooks/pre-commit"
     hook.parent.mkdir(exist_ok=True)
-    hook.write_text(f'#!/bin/sh\nexec "{sys.executable}" -m quotamesh check --staged\n')
+    hook.write_text(f'#!/bin/sh\nexec "{sys.executable}" -m quotamesh check --staged\n', newline="")
     hook.chmod(0o755)
 
     def commit(*options: str) -> tuple[int, str]:

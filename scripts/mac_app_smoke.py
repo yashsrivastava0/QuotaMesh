@@ -183,15 +183,18 @@ def main():
                 ):
                     asking = threading.Thread(
                         target=lambda name=name, body=body: answers.append(
-                            client.post(f"/api/desktop/{name}", json=body, timeout=60).json()
+                            client.post(f"/api/desktop/{name}", json=body, timeout=90).json()
                         )
                     )
                     asking.start()
                     time.sleep(3)
                     shot(f"dialog-{name}")
                     assert asking.is_alive(), f"no {name} dialog: {answers}"
-                    ui("key code 53")
-                    asking.join(30)
+                    for _ in range(12):  # on a slow machine the dialog may not listen yet
+                        ui("key code 53")
+                        asking.join(6)
+                        if not asking.is_alive():
+                            break
                 assert answers == [{"path": None}, {"saved": False}], answers
                 passed("the menu, the folder dialog and the save dialog work and can be cancelled")
                 menu("File", "Close Window")
