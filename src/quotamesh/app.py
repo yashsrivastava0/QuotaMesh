@@ -28,6 +28,7 @@ from quotamesh.routes.library import router as library_router
 from quotamesh.routes.lists import router as lists_router
 from quotamesh.routes.proxy import router as proxy_router
 from quotamesh.routes.session import router as session_router
+from quotamesh.routes.setup import router as setup_router
 from quotamesh.security import api_error, local_host_guard
 from quotamesh.store import Store
 from quotamesh.sync import Sync
@@ -143,6 +144,7 @@ def create_app(
     app.include_router(lists_router)
     app.include_router(proxy_router)
     app.include_router(desktop_router)
+    app.include_router(setup_router)
 
     @app.exception_handler(LibraryError)
     async def refused(request: Request, exc: LibraryError):
