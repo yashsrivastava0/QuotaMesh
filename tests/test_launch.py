@@ -96,6 +96,43 @@ def test_the_later_file_wins_and_the_shell_wins_over_both(library, tmp_path):
     assert env["PLACE"] == "production" and "GROQ_API_KEY" not in env
 
 
+def test_a_file_that_is_on_the_disk_wins_over_the_kept_copy(library, tmp_path):
+    root = keep(library, tmp_path / "shop", {".env": f"PLACE=kept\nGROQ_API_KEY={GROQ}\n"})
+    assert shown(root)["PLACE"] == "kept"  # no file there, so the copy does
+    write(root / ".env", "PLACE=changed\n")
+    env = shown(root)
+    assert env["PLACE"] == "changed" and "GROQ_API_KEY" not in env
+    # A file that QuotaMesh has not seen yet counts too, in its usual order.
+    write(root / ".env.local", "PLACE=new\n")
+    assert shown(root)["PLACE"] == "new"
+    assert shown(root, "--file", ".env")["PLACE"] == "changed"
+    (root / ".env").unlink()
+    env = shown(root, "--file", ".env")
+    assert env["PLACE"] == "kept" and env["GROQ_API_KEY"] == GROQ
+
+
+def test_a_file_that_cannot_be_read_is_named_and_the_copy_used(library, tmp_path):
+    root = keep(library, tmp_path / "shop", {".env": f"PLACE=kept\nGROQ_API_KEY={GROQ}\n"})
+    write(root / ".env", "PLACE=" + "x" * 70_000)
+    done = quotamesh(root, "--", sys.executable, "-c", SHOW)
+    assert json.loads(done.stdout)["PLACE"] == "kept"
+    assert ".env" in done.stderr and "QuotaMesh used its copy" in done.stderr
+    assert GROQ not in done.stderr
+
+
+@posix
+def test_a_link_out_of_the_project_is_not_followed(library, tmp_path):
+    root = keep(library, tmp_path / "shop", {".env": f"PLACE=kept\nGROQ_API_KEY={GROQ}\n"})
+    write(tmp_path / "elsewhere/.env", "PLACE=outside\n")
+    (root / ".env").symlink_to(tmp_path / "elsewhere/.env")
+    done = quotamesh(root, "--", sys.executable, "-c", SHOW)
+    assert json.loads(done.stdout)["PLACE"] == "kept" and "used its copy" in done.stderr
+    write(root / "shared/env", "PLACE=inside\n")
+    (root / ".env").unlink()
+    (root / ".env").symlink_to(root / "shared/env")
+    assert shown(root)["PLACE"] == "inside"
+
+
 def test_the_nearest_project_and_the_nearest_folder_count(library, tmp_path):
     outer = {".env": f"PLACE=top\nGROQ_API_KEY={GROQ}\n", "web/.env": f"PLACE=web\nK_KEY={GROQ}\n"}
     root = keep(library, tmp_path / "shop", outer)

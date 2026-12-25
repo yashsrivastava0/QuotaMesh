@@ -1,4 +1,8 @@
-"""Start a program with the values of a project's kept ``.env`` files, for ``quotamesh run``."""
+"""Start a program with the values of a project's ``.env`` files, for ``quotamesh run``.
+
+A file that is in the folder says what it says now. The kept copy stands in only for a file that
+is not there, or cannot be read.
+"""
 
 from __future__ import annotations
 
@@ -8,9 +12,11 @@ import posixpath
 import shutil
 import signal
 import subprocess
+import sys
 from pathlib import Path
 
-from quotamesh.envfile import loaded
+from quotamesh.envfile import EnvFileError, loaded, text_of
+from quotamesh.scan import file_kind
 from quotamesh.store import Store
 
 # What programs read while developing. Later files win.
@@ -52,6 +58,7 @@ def values(store: Store, folder: Path, file: str | None = None) -> dict[str, str
         connections = conn.execute(
             "SELECT file,edits FROM connections WHERE project_id=? ORDER BY id", (project["id"],)
         ).fetchall()
+        folders = [row["path"] for row in conn.execute("SELECT path FROM folders")]
     root = Path(project["path"])
     place, names = (
         folder.relative_to(root).as_posix(),
@@ -59,27 +66,65 @@ def values(store: Store, folder: Path, file: str | None = None) -> dict[str, str
     )
     while True:
         paths = [posixpath.normpath(posixpath.join(place, name)) for name in names]
-        chosen = [path for path in paths if path in kept]
+        chosen = [path for path in paths if path in kept or _on_disk(root, path)]
         if chosen or place in {"", "."}:
             break
         place = posixpath.dirname(place)
-    if not kept:
-        raise LaunchError(f"QuotaMesh has no copy of a .env file of {project['name']}.")
     if not chosen:
+        if not kept:
+            raise LaunchError(f"QuotaMesh has no copy of a .env file of {project['name']}.")
         raise LaunchError(
             f"QuotaMesh has no copy of {file or 'a .env file for this folder'}. "
             f"It has {', '.join(kept)}. Choose with --folder or --file."
         )
     result = {}
     for path in chosen:
-        row = kept[path]
-        found = loaded(store.vault.open(row["content"], f"envfile:{row['digest']}"))
-        for connection in connections:
-            if Path(connection["file"]) == root / path:
-                sealed = store.vault.open(connection["edits"], f"connection:{project['id']}")
-                found |= _connected(found, json.loads(sealed))
-        result |= found
+        try:
+            found = _current(root, path, folders)
+        except (OSError, EnvFileError) as exc:
+            why = str(exc).rstrip(".") if isinstance(exc, EnvFileError) else "It cannot be opened"
+            if path not in kept:
+                raise LaunchError(f"{path}: {why}.") from None
+            _note(f"{path}: {why}. QuotaMesh used its copy.")
+            found = None
+        if found is None and path in kept:
+            row = kept[path]
+            found = loaded(store.vault.open(row["content"], f"envfile:{row['digest']}"))
+            for connection in connections:
+                if Path(connection["file"]) == root / path:
+                    sealed = store.vault.open(connection["edits"], f"connection:{project['id']}")
+                    found |= _connected(found, json.loads(sealed))
+        result |= found or {}
     return result
+
+
+def _on_disk(root: Path, path: str) -> bool:
+    """A ``.env`` file of the project that is there, also one that QuotaMesh has not read yet."""
+    if Path(path).anchor or path.split("/")[0] == "..":
+        return False
+    file = root / path
+    return file_kind(file.name, file.parent.name) == "env" and os.path.lexists(file)
+
+
+def _current(root: Path, path: str, folders: list[str]) -> dict[str, str] | None:
+    """What the file says now, or None when it is not there."""
+    file = root / path
+    try:
+        os.lstat(file)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    real = Path(os.path.realpath(file))
+    # Only files of the project, or of a folder that the person added, are read through a link.
+    if not any(real.is_relative_to(os.path.realpath(base)) for base in (root, *folders)):
+        raise EnvFileError("It is a link to a file outside the project")
+    return loaded(text_of(real))
+
+
+def _note(text: str) -> None:
+    """One line about a file, whatever its name holds and this terminal can show."""
+    shown = "".join(char if char.isprintable() else "?" for char in text)
+    encoding = sys.stderr.encoding or "utf-8"
+    print(shown.encode(encoding, "replace").decode(encoding), file=sys.stderr)
 
 
 def _connected(found: dict[str, str], edits: list[dict]) -> dict[str, str]:

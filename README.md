@@ -273,8 +273,10 @@ printf '#!/bin/sh\nexec quotamesh check --staged\n' > .git/hooks/pre-commit && c
 
 ### `quotamesh run`
 
-Starts a program with the values QuotaMesh keeps for the project, so the `.env` file need not be
-there. Of `.env`, `.env.development`, `.env.local` and `.env.development.local` the later one wins.
+Starts a program with the values of the project's `.env` files. A file that is in the folder is
+read as it is now; for one that is not there, QuotaMesh uses the encrypted copy it keeps, so the
+file need not be there. Of `.env`, `.env.development`, `.env.local` and `.env.development.local`
+the later one wins.
 `--file .env.production` picks another file and `--folder` another project. Variables your shell
 already has win, unless you add `--override`. The program can read the values.
 
