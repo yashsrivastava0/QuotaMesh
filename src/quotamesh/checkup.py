@@ -588,7 +588,10 @@ def example(text: str) -> str:
             line.startswith("#") and not item and re.fullmatch(r"#[\w\s.,:;()'/&!?-]{0,120}", line)
         ):
             private = re.search(
-                r"pass|pwd|secret|key\s*[:=]|token\s*[:=]|\w{20,}|\d{5,}", line, re.IGNORECASE
+                r"pass|pwd|\bpw\b|\bpin\b|secret|key\s*[:=]|token\s*[:=]|\w{20,}|\d{5,}"
+                r"|\b(?=\w*\d)(?=\w*[a-z])\w{6,}",  # "hunter2" looks like no ordinary word
+                line,
+                re.IGNORECASE,
             )
             if not private:
                 result.append(line)

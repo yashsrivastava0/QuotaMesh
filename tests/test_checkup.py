@@ -212,6 +212,7 @@ def test_an_example_file_has_no_values():
         "# Database\n"
         f"DATABASE_URL=postgresql://app:{password}@db.example.com/shop\n"
         f"# me@example.com password: {password}\n"
+        "# pw hunter2\n# Anna: hunter22\n"
         f"# OLD_KEY={CLAUDE}\n"
         f"OPENAI_API_KEY={OPENAI}\n"
         "\n\n\nPORT=3000\nDEBUG=true\nexport API_URL=http://localhost:8000\n"
