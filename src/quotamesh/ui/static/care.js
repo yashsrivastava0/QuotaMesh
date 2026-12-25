@@ -47,9 +47,9 @@
         const select = h('select', {'aria-label': row.name, onchange: () => { typed.hidden = select.value !== 'text'; if (!typed.hidden) typed.focus(); }},
           h('option', {value: ''}, 'Leave it out'),
           row.keys.map(choice => {
-            const key = QM.key(choice.id);
+            const key = QM.key(choice.id), name = key && QM.name(key);
             return key && h('option', {value: `${choice.id}${choice.user ? ' user' : ''}`, selected: choice === sure},
-              choice.user ? `User name of ${key.label}` : [key.label, key.kind !== 'password' && `(${key.hint})`, key.owner && `· ${key.owner}`, QM.BROKEN.includes(key.state) && `· ${key.state_name}`].filter(Boolean).join(' '));
+              choice.user ? `User name of ${name}` : [name, key.kind !== 'password' && `(${key.hint})`, key.owner && !name.includes(key.owner) && `· ${key.owner}`, QM.BROKEN.includes(key.state) && `· ${key.state_name}`].filter(Boolean).join(' '));
           }),
           row.example && h('option', {value: 'example', selected: !sure}, 'As in the example file'),
           h('option', {value: 'text'}, 'Type a value…'));
@@ -196,18 +196,17 @@
 
   const look = (label, project) => button(label, event => QM.checkup(project, event.currentTarget));
   const change = (key, options) => button('Change this key', () => QM.replaceKey(key, options));
-  const older = key => QM.called(key).replace(/ \(old\)$/, '').replace(/([ _]key)?$/i, end => end || ' key');
   // A password, an app's own secret or the address of a database: no service has a list to delete it from.
   const own = key => ['password', 'app'].includes(key.kind) || Boolean(key.hint?.includes('://'));
   const its = key => (key.service === 'unknown' ? 'its service' : key.service_name);
   QM.CARE_ROWS = {
-    leak: ({key}) => ({key, title: `${QM.where(key)}visitors can take the ${QM.called(key)}`, text: 'It is part of the website, so anyone can use it at your expense. Call the service from a server, then change the key.', main: change(key, {leaked: true})}),
-    stale: ({key}) => ({key, title: `${QM.where(key)}still the old ${older(key)}`, text: `A new one took over ${QM.ago(key.replaced_at)}.`, main: change(key)}),
-    old: ({key}) => ({key, title: key.checkable ? `The old ${older(key)} still works` : `Is the old ${older(key)} deleted?`,
+    leak: ({key}) => ({key, title: `${QM.name(key)}: visitors can take this key`, text: 'It is part of the website, so anyone can use it at your expense. Call the service from a server, then change the key.', main: change(key, {leaked: true})}),
+    stale: ({key}) => ({key, title: `${QM.name(key, {old: false})}: the old key is still in use`, text: `A new one took over ${QM.ago(key.replaced_at)}.`, main: change(key)}),
+    old: ({key}) => ({key, title: `${QM.name(key, {old: false})}: ${key.checkable ? 'the old key still works' : 'is the old key deleted?'}`,
       text: `Replaced ${QM.ago(key.replaced_at)}, and nothing here uses it. Delete it at ${its(key)}, so nobody else can use it.`, main: key.manage_url && QM.external('Delete it there', key.manage_url, 'button')}),
-    credit: ({key}) => ({key, title: `The credit of your ${QM.called(key)} ${QM.untilText(key.credit_ends_at)}`, text: key.credit ? `${QM.creditText(key.credit)}.` : 'Use it before it is gone.', main: key.billing_url && QM.external('Open its credit', key.billing_url, 'button')}),
-    low: ({key}) => ({key, title: `${QM.where(key)}${QM.called(key)} is almost empty`, text: `${QM.creditText(key.credit)}.`, main: (key.billing_url || key.manage_url) && QM.external('Add credit', key.billing_url || key.manage_url, 'button')}),
-    renew: ({key}) => ({key, title: `${QM.where(key)}${QM.where(key) ? 't' : 'T'}ime to change the ${QM.called(key)}`, text: 'You asked to be reminded.', main: change(key)}),
+    credit: ({key}) => ({key, title: `The credit of ${QM.name(key)} ${QM.untilText(key.credit_ends_at)}`, text: key.credit ? `${QM.creditText(key.credit)}.` : 'Use it before it is gone.', main: key.billing_url && QM.external('Open its credit', key.billing_url, 'button')}),
+    low: ({key}) => ({key, title: `${QM.name(key)} is almost empty`, text: `${QM.creditText(key.credit)}.`, main: (key.billing_url || key.manage_url) && QM.external('Add credit', key.billing_url || key.manage_url, 'button')}),
+    renew: ({key}) => ({key, title: `Time to change ${QM.name(key)}`, text: 'You asked to be reminded.', main: change(key)}),
     lost: ({project, row}) => {
       const names = lostNames(row);
       return {title: `${project.name}: ${row.file} has lost ${QM.count(names.length, 'line')}`, text: `${names.slice(0, 4).join(', ')}${names.length > 4 ? ` and ${names.length - 4} more` : ''}. QuotaMesh kept them.`, main: look('Bring them back', project)};
@@ -219,7 +218,7 @@
     fresh: ({project}) => ({title: `${project.name} has no .env file yet`, text: `The same project is ${project.source.device ? `on ${project.source.device}` : `in ${project.source.path}`} and has one.`, main: look('Take its files', project)}),
   };
 
-  // Habits of projects, shown with those of keys under "Worth making safer".
+  // Habits of projects, such as a file that the next commit would take along.
   QM.projectRisks = () => {
     const projects = QM.state.projects.filter(project => project.exists && project.checkup), ignored = new Map();
     // One setting of this computer can win in many projects, and that is one thing to look at.
@@ -231,17 +230,37 @@
       }
     }
     return [...projects.flatMap(project => ofProject(project)), ...[...ignored].map(([subject, {name, file, projects: [project, ...others]}]) => ({
-      project, subject, title: others.length ? `${name} may be ignored in ${others.length + 1} projects` : `${project.name}: its ${name} may be ignored`,
+      source: 'overridden', project, subject, title: others.length ? `${name} may be ignored in ${others.length + 1} projects` : `${project.name}: its ${name} may be ignored`,
       text: `It is also set ${file ? `in ${file}` : 'on this computer'}, and most programs use that value instead of the one in the project.`, label: !others.length && 'Look',
     }))].filter(risk => !QM.state.waved_off.includes(risk.subject));
   };
   const ofProject = project => {
     const {open, baked, mixed} = project.checkup;
     return [
-      open.length > 0 && {project, subject: QM.subject('open', project.id, open), title: `${project.name}: the next commit takes ${open.join(', ')} along`, text: 'Everyone who can see the repository could then read the keys.', label: 'Keep it out'},
-      baked.length > 0 && {project, subject: QM.subject('baked', project.id, baked), title: `${project.name}: Docker copies ${baked.join(', ')} into the image`, text: 'Everyone who gets the image could then read the keys.', label: 'Keep it out'},
-      mixed.length > 0 && {project, subject: QM.subject('mixed', project.id, mixed.map(row => row.file + row.name)), title: `${project.name}: live and test keys look swapped`, text: mixed.map(row => `${row.name} in ${row.file}`).join(', '), label: 'Look'},
+      open.length > 0 && {source: 'open', project, subject: QM.subject('open', project.id, open), title: `${project.name}: the next commit takes ${open.join(', ')} along`, text: 'Everyone who can see the repository could then read the keys.', label: 'Keep it out'},
+      baked.length > 0 && {source: 'baked', project, subject: QM.subject('baked', project.id, baked), title: `${project.name}: Docker copies ${baked.join(', ')} into the image`, text: 'Everyone who gets the image could then read the keys.', label: 'Keep it out'},
+      mixed.length > 0 && {source: 'mixed', project, subject: QM.subject('mixed', project.id, mixed.map(row => row.file + row.name)), title: `${project.name}: live and test keys look swapped`, text: mixed.map(row => `${row.name} in ${row.file}`).join(', '), label: 'Look'},
     ].filter(Boolean);
+  };
+
+  // Habits that make a leak likely. Nothing is broken, so they never count in the number of the
+  // menu. What others can read already, or soon will, stands with the urgent things.
+  const HABIT_WEIGHTS = {git: 1.1, open: 1.2, baked: 1.3, browser: 1.4, mixed: 4.5, ends: 7.2, overridden: 7.4, code: 7.5, reused: 7.6, forgotten: 7.7};
+  const ADVICE = {
+    code: 'Keys belong in a .env file, so they do not travel with the code.',
+    git: 'Everyone who can see the repository can read it. Replace the key, then keep the file out of Git.',
+    browser: 'Every visitor of the website can read it. Allow the key only for your address, or call the service from a server.',
+    reused: 'One leak opens every account with that password.',
+  };
+  QM.habits = () => {
+    const ofKeys = QM.risks().map(risk => ({...risk, keys: risk.keys.filter(key => risk.kind !== 'browser' || !QM.leaks(key))})) // those are listed by name
+      .filter(risk => risk.keys.length).map(({kind, name, keys}) => ({
+        source: kind, subject: QM.subject(kind, keys.map(key => key.id)), title: `${name}: ${QM.count(keys.length, kind === 'reused' ? 'login' : 'key')}`,
+        text: ADVICE[kind] || QM.RISKS[kind].advice, label: 'Show', run: () => (keys.length === 1 ? QM.openKey(keys[0].id) : QM.showKeys({state: kind})),
+      }));
+    const ofProjects = QM.projectRisks().map(risk => ({...risk, run: event => QM.checkup(risk.project, event.currentTarget)}));
+    return [...ofKeys, ...ofProjects].filter(item => !QM.state.waved_off.includes(item.subject))
+      .map(item => ({...item, kind: 'habit', weight: HABIT_WEIGHTS[item.source]}));
   };
 
   // Works, but no project uses it, or only projects that nobody has touched for half a year.
@@ -336,7 +355,7 @@
     const others = QM.siblings(key);
     const area = h('div', {class: 'stack'});
     const login = ['password', 'app'].includes(key.kind);
-    const dialog = QM.dialog(`Change ${key.label}`, area, 'wide');
+    const dialog = QM.dialog(`Change ${QM.name(key)}`, area, 'wide');
 
     const choose = way => {
       const tabs = others.length > 0 && h('div', {class: 'tabs'}, [['new', 'A new key'], ['saved', 'Another saved key']].map(([name, label]) =>
@@ -364,7 +383,7 @@
     };
 
     const saved = () => {
-      const select = h('select', null, others.map(other => h('option', {value: other.id}, `${other.label} (${other.hint})`)));
+      const select = h('select', null, others.map(other => h('option', {value: other.id}, `${QM.name(other)} (${other.hint})`)));
       return h('form', {class: 'stack', onsubmit: event => { event.preventDefault(); lines(Number(select.value), false, event.submitter); }},
         QM.field('Write this key instead', select),
         h('div', {class: 'actions end'}, button('Cancel', () => dialog.close()), h('button', {class: 'button primary'}, 'Show the lines')));

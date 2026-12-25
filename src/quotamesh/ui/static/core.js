@@ -229,29 +229,133 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
   // A page of the service itself. It opens beside QuotaMesh.
   QM.external = (label, href, kind = '') => h('a', {class: kind, href, target: '_blank', rel: 'noreferrer'}, label,
     h('span', {'aria-hidden': 'true'}, '\u00a0↗'), h('span', {class: 'visually-hidden'}, ' (opens in a new window)'));
-  QM.check = (key, control) => QM.act(control, () => QM.api(`/api/keys/${key.id}/check`, {}), result => ({
-    working: `${key.label} works`, no_credit: `${key.label} has no credit`, rejected: `${key.label} was rejected`,
-    blocked: `${key.label} is blocked`, limited: `${key.label} is rate limited right now`,
-  }[result.state] || 'The service did not give a clear answer. Nothing was changed.'));
+  QM.check = (key, control) => QM.act(control, () => QM.api(`/api/keys/${key.id}/check`, {}), result => {
+    const name = QM.name(key);
+    return {
+      working: `${name} works`, no_credit: `${name} has no credit`, rejected: `${name} was rejected`,
+      blocked: `${name} is blocked`, limited: `${name} is rate limited right now`,
+    }[result.state] || 'The service did not give a clear answer. Nothing was changed.';
+  });
   QM.tile = key => h('span', {class: 'tile ' + key.kind, 'aria-hidden': 'true'}, (key.service_name || '?')[0].toUpperCase());
   QM.current = key => key.places.filter(place => !place.gone);
   QM.usedIn = key => [...new Set(QM.current(key).map(place => place.project))];
   // A deleted project without keys is listed only for the copies of its files.
   QM.projects = () => QM.state.projects.filter(project => project.exists || project.connected_at || project.keys.length);
   QM.key = id => QM.state.keys.find(key => key.id === id);
-  QM.names = keys => keys.slice(0, 4).map(key => key.label).join(', ') + (keys.length > 4 ? ` and ${keys.length - 4} more` : '');
-  // "Claude (3)" says little away from the list of keys, so a name that was made up reads "Claude key".
-  QM.called = key => (key.label.replace(/ \(\d+\)$/, '') === key.service_name ? `${key.service_name} key` : key.label);
-  QM.where = key => {
-    const [first, ...others] = QM.usedIn(key);
-    return first ? `${first}${others.length ? ` and ${others.length} more` : ''}: ` : '';
-  };
+  QM.names = keys => keys.slice(0, 4).map(key => QM.name(key)).join(', ') + (keys.length > 4 ? ` and ${keys.length - 4} more` : '');
   // Project IDs, team IDs and public keys are saved too, but nobody counts them as keys.
   QM.secrets = () => QM.state.keys.filter(key => key.kind !== 'id');
   QM.account = key => {
     const login = key.login && QM.key(key.login.id);
     return key.email || key.account?.email || [key.username, login?.username].find(name => name?.includes('@')) || key.account?.name || '';
   };
+
+  // --- Key names -------------------------------------------------------------------------------
+
+  // A saved name such as "Claude (2)" only says that there is another one. On screen a key is named
+  // by what tells it apart: service, project, who pays, live or test. The saved name stays as it is.
+
+  // The name without what was added to keep saved names different, or null when a person chose it.
+  const madeUp = key => {
+    const name = key.label.replace(/ \(old\)$/, '').replace(/ \(\d+\)$/, '');
+    const variables = [key.variable, ...key.places.map(place => place.name), ...(key.elsewhere || []).map(place => place.name)];
+    return name === key.service_name || name.startsWith(`${key.service_name} · `) || variables.includes(name) ? name : null;
+  };
+  // Where a key is used, or else where it was.
+  const projectsOf = key => {
+    const here = QM.current(key), used = here.filter(place => !place.commented);
+    const places = [used, here, key.elsewhere, key.places].find(list => list?.length) || [];
+    return [...new Set(places.map(place => place.project))].sort((a, b) => a.localeCompare(b, 'en'));
+  };
+  // Live or test, as the key itself says, or else the name of its .env file.
+  const FILES = {production: ['production', 'prod', 'live'], test: ['test', 'testing', 'ci', 'e2e']};
+  const modeOf = key => {
+    if (key.tags.includes('Test')) return 'test';
+    if (key.tags.includes('Live') || key.tags.includes('Production')) return 'production';
+    const said = new Set(QM.current(key).filter(place => place.env && !place.commented).flatMap(place => {
+      const pieces = place.file.split('/').pop().toLowerCase().split(/[._-]/);
+      return Object.keys(FILES).filter(mode => FILES[mode].some(word => pieces.includes(word)));
+    }));
+    return said.size === 1 ? [...said][0] : '';
+  };
+  // Added one after the other while two keys still have the same name.
+  const TIES = {
+    account: key => QM.account(key),
+    variable: key => QM.current(key)[0]?.name || key.elsewhere?.[0]?.name || key.variable,
+    file: key => QM.current(key)[0]?.file,
+    ending: key => key.hint?.includes('…') && `…${key.hint.split('…').pop()}`,
+    number: key => /\(\d+\)/.exec(key.label)?.[0] || `#${key.id}`,
+  };
+
+  // The parts of the names of these keys, by id. Inside the card of a project, that project and its
+  // owner go without saying, and so does the variable that the row shows anyway.
+  function compose(keys, project) {
+    const rows = keys.map(key => {
+      const parts = [];
+      const add = (text, role) => {
+        if (text && !parts.some(part => part.text.toLowerCase() === text.toLowerCase())) parts.push({text, role});
+      };
+      const base = madeUp(key);
+      if (base === null) add(key.label);
+      else {
+        add(base);
+        const [first, ...others] = projectsOf(key);
+        const here = project && QM.current(key).some(place => place.project_id === project.id);
+        if (first && !here) add(others.length ? `${first} +${others.length}` : first);
+        if (!project || key.owner !== project.owner) add(key.owner, 'owner');
+        add(modeOf(key));
+        if (key.replaced_at || key.label.endsWith(' (old)')) add('old', 'old');
+      }
+      return {key, parts, add};
+    });
+    const alike = of => {
+      const groups = new Map();
+      for (const row of rows) {
+        const name = of(row.parts).map(part => part.text).join(' · ').toLowerCase();
+        if (!groups.has(name)) groups.set(name, []);
+        groups.get(name).push(row);
+      }
+      return [...groups.values()].filter(group => group.length > 1);
+    };
+    for (const [kind, tie] of Object.entries(TIES)) {
+      if (project && kind === 'variable') continue;
+      for (const group of alike(parts => parts)) {
+        const values = group.map(row => tie(row.key) || '');
+        if (new Set(values).size > 1) group.forEach((row, index) => row.add(values[index]));
+      }
+    }
+    // A phone has little room, so it leaves out who pays where the name is clear without.
+    const needed = new Set(alike(parts => parts.filter(part => part.role !== 'owner')).flat());
+    return new Map(rows.map(row => [row.key.id, row.parts.map(part => ({...part, extra: part.role === 'owner' && !needed.has(row)}))]));
+  }
+
+  let named = {};
+  QM.nameParts = key => {
+    if (named.state !== QM.state) named = {state: QM.state, parts: compose(QM.state.keys)};
+    return named.parts.get(key.id) || [{text: key.label}];
+  };
+  // The names inside the card of one project, of its own keys and of `others`.
+  QM.namesIn = (project, others = []) => {
+    const ids = [...project.keys.map(entry => entry.id), ...(project.ids || []), ...others.map(key => key.id)];
+    return compose([...new Set(ids)].map(QM.key).filter(Boolean), project);
+  };
+  // `old: false` for a sentence that says itself that the key is an old one.
+  QM.name = (key, {parts = QM.nameParts(key), old = true} = {}) => parts.filter(part => old || part.role !== 'old').map(part => part.text).join(' · ');
+  // A sentence about a key, with the name in it marked as in the lists, so a phone can shorten it.
+  QM.marked = (text, key) => {
+    if (!key) return text;
+    const parts = QM.nameParts(key);
+    for (const shown of [parts, parts.filter(part => part.role !== 'old')]) {
+      const name = QM.name(key, {parts: shown}), at = text.indexOf(name);
+      if (at >= 0) return [text.slice(0, at), QM.nameNodes(shown), text.slice(at + name.length)];
+    }
+    return text;
+  };
+  // The name on screen, with what a phone leaves out marked.
+  QM.nameNodes = parts => parts.map((part, index) => {
+    const text = (index ? ' · ' : '') + part.text;
+    return part.extra ? h('span', {class: 'name-more'}, text) : text;
+  });
 
   // A closed list changes at every press of an arrow key. Such a choice counts once Enter is
   // pressed or the list is left; a choice from the open list counts at once.
@@ -287,13 +391,15 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
   };
 
   const owners = () => [...new Set(['Company', 'Mine', ...QM.state.owners])];
+  QM.COUNTED = 'Limits are counted for Claude, OpenAI and Gemini only, and are close estimates while calls are running.';
 
   // "Someone else…" swaps the list for a text box, so a new name needs no separate screen.
   QM.ownerSelect = (value, onchange, label = 'Who pays') => {
     const select = h('select', {class: 'owner', 'aria-label': label},
       value === undefined && h('option', {value: '\u0001', selected: true, disabled: true}, 'Who pays…'),
       h('option', {value: '', selected: value !== undefined && !value}, value === null ? 'Choose…' : 'No owner'),
-      owners().map(name => h('option', {value: name, selected: name === value}, name)),
+      // A folder rule can name somebody who has no key yet.
+      [...new Set([...owners(), value].filter(Boolean))].map(name => h('option', {value: name, selected: name === value}, name)),
       h('option', {value: '\u0000'}, 'Someone else…'));
     const box = h('span', {class: 'owner-box'}, select);
     const reset = () => { select.value = value === undefined ? '\u0001' : value || ''; };
@@ -403,7 +509,7 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
     if (QM.state.desktop) { await QM.api(`/api/desktop/keys/${key.id}/copy`, {}); return; }
     const {value} = await QM.api(`/api/keys/${key.id}/reveal`, {});
     await navigator.clipboard.writeText(value);
-  }, `Copied ${key.label}`);
+  }, `Copied ${QM.name(key)}`);
 
   // Text this page shows already, such as a share. Web views cannot copy, so the app does it.
   QM.copyText = async (text, secret = false) => {
@@ -450,9 +556,10 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
       QM.careIssues(state),
     ]).sort((a, b) => a.weight - b.weight);
   };
-  // What can wait never shows as a number in the menu.
   // Some of it can wait. That has a list of its own on Home and is not in the number of the menu.
   QM.canWait = item => item.weight >= 7;
+  // The list on Home: what waits, and the habits that make a leak likely, the most urgent first.
+  QM.needs = () => [...QM.attention(QM.state), ...QM.habits()].sort((a, b) => a.weight - b.weight);
 
   // Habits that make a leak likely. Nothing is broken, so these never show as a number in the menu.
   QM.RISKS = {

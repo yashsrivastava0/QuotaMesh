@@ -210,6 +210,107 @@ def test_what_needs_attention_comes_in_order_of_urgency():
     assert "missing" not in left and "leak" not in left and left.count("key") == 5
 
 
+def saved(number, label, project="shop", file=".env", **more):
+    """A key as the page gets it, found under one variable of one project."""
+    place = {"project": project, "project_id": 1, "file": file, "name": "ANTHROPIC_API_KEY"}
+    place |= {"env": True, "commented": False, "gone": False}
+    return {
+        "id": number,
+        "label": label,
+        "service_name": "Claude",
+        "variable": "ANTHROPIC_API_KEY",
+        "kind": "ai",
+        "places": [place] if project else [],
+        "elsewhere": [],
+        "tags": [],
+        "owner": "Company",
+        "replaced_at": None,
+        "hint": f"sk-…{number:04}",
+    } | more
+
+
+def names_of(keys, expression="QM.state.keys.map(key => QM.name(key))"):
+    return in_node(f"(QM.state = {json.dumps({'keys': keys})}, {expression})")
+
+
+def test_a_key_is_named_by_what_tells_it_apart_and_not_by_a_number():
+    keys = [
+        saved(1, "Claude"),
+        saved(2, "Claude (2)", "blog"),
+        saved(3, "Claude (3)", "blog", tags=["Test"]),
+        saved(4, "Claude (4)", "site", account={"email": "one@example.com"}),
+        saved(5, "Claude (5)", "site", account={"email": "two@example.com"}),
+        saved(6, "Claude (6)", "api", ".env.production"),
+        saved(7, "Claude (7)", "api", ".env.test"),
+        saved(8, "Claude (old)", None, replaced_at="2026-12-01T00:00:00+00:00"),
+        saved(9, "Client demo (2)"),  # a name that a person chose stays as it is
+    ]
+    assert names_of(keys) == [
+        "Claude · shop · Company",
+        "Claude · blog · Company",
+        "Claude · blog · Company · test",
+        "Claude · site · Company · one@example.com",
+        "Claude · site · Company · two@example.com",
+        "Claude · api · Company · production",
+        "Claude · api · Company · test",
+        "Claude · Company · old",
+        "Client demo (2)",
+    ]
+
+
+def test_names_are_shorter_where_the_project_or_the_payer_goes_without_saying():
+    keys = [saved(1, "Claude"), saved(2, "Claude (2)"), saved(3, "Claude (3)", "blog")]
+    # Two that say the same get the end of their values.
+    assert names_of(keys)[:2] == [
+        "Claude · shop · Company · …0001",
+        "Claude · shop · Company · …0002",
+    ]
+    # Inside the card of a project, the project, its payer and the variable are there already.
+    project = {"id": 1, "owner": "Company", "keys": [{"id": 1}, {"id": 2}], "ids": []}
+    inside = "(named => [1, 2].map(id => QM.name(QM.key(id), {parts: named.get(id)})))"
+    assert names_of(keys, f"{inside}(QM.namesIn({json.dumps(project)}))") == [
+        "Claude · …0001",
+        "Claude · …0002",
+    ]
+    # A phone leaves out who pays, unless that is what tells two keys apart.
+    keys = [
+        saved(1, "Claude"),
+        saved(2, "Claude (2)", owner="Mine"),
+        saved(3, "Claude (3)", "blog"),
+    ]
+    hidden = "QM.state.keys.map(key => QM.nameParts(key).some(part => part.extra))"
+    assert names_of(keys, hidden) == [False, False, True]
+
+
+def test_home_lists_what_others_can_read_near_the_top():
+    """One list by urgency, with the habits that make a leak likely in their place."""
+
+    def working(number, **place):
+        key = saved(number, "Claude", enabled=True, state="working", expires_at=None)
+        key["places"][0] |= place
+        return key | {"created_at": "2026-12-01T00:00:00+00:00"}
+
+    keys = [
+        working(1, browser=True),
+        working(2, code=True),
+        working(3, tracked=True),
+        working(4) | {"state": "no_credit"},
+    ]
+    checkup = {name: [] for name in ("lost", "odd", "missing", "certificates", "mixed", "baked")}
+    checkup |= {"open": [".env"], "overridden": []}
+    shop = {"id": 1, "name": "shop", "exists": True, "checkup": checkup, "ending_models": []}
+    state = {"keys": keys, "projects": [shop], "folders": [], "sync": {}, "waiting": []}
+    state["waved_off"] = []
+    listed = f"(QM.state = {json.dumps(state)}, QM.needs().map(item => item.source || item.kind))"
+    assert in_node(listed) == ["leak", "git", "open", "key", "code"]
+    # What can wait is the same as before, and no habit is a number in the menu.
+    waiting = f"({listed}, QM.needs().filter(QM.canWait).map(item => item.source || item.kind))"
+    assert in_node(waiting) == ["code"]
+    assert in_node(f"({listed}, QM.attention(QM.state).map(item => item.kind))") == ["leak", "key"]
+    hidden = "QM.state.waved_off = QM.needs().map(item => item.subject).filter(Boolean)"
+    assert in_node(f"({listed}, {hidden}, QM.needs().map(item => item.kind))") == ["key"]
+
+
 async def test_the_page_starts_with_the_types_in_their_own_order(tmp_path):
     app = create_app(tmp_path, allow_test_host=True)
     async with client_for(app) as client:
@@ -281,6 +382,13 @@ def test_demo_shows_a_check_up_and_a_replaced_key(demo):
     assert [folder["name"] for folder in state["waiting"]] == ["online-shop-new-design"]
     keys = {key["label"]: key for key in state["keys"]}
     assert keys["Tavily (old)"]["replaced_at"] and keys["Claude (3)"]["credit_ends_at"]
+
+
+def test_demo_keys_have_names_that_tell_them_apart(demo):
+    names = names_of(snapshot(demo)["keys"], "QM.state.keys.map(key => QM.name(key))")
+    assert len(set(names)) == len(names), names
+    assert not [name for name in names if re.search(r"\(\d+\)$", name)], names
+    assert {"Claude · online-shop · Company", "Tavily · Mine · old"} <= set(names)
 
 
 def test_demo_keys_are_made_when_it_starts(demo, tmp_path):

@@ -23,13 +23,18 @@
   function connection(project) {
     if (!project.connected_at) return '';
     const services = new Map(project.connections.map(item => [item.service, item]));
+    // The key in use may come from another project of the same owner.
+    const names = QM.namesIn(project, [...services.values()].map(item => item.using && QM.key(item.using)).filter(Boolean));
     return h('div', {class: 'linked'},
       h('p', null, h('strong', null, 'Connected. '), project.last_request_at
         ? ['Last request ', QM.time(project.last_request_at), '.']
         : 'No request yet: restart the app and use it once. If it stays like this, the app sets its own address in code.'),
       h('ul', null, [...services.values()].map(item => {
         const key = item.using && QM.key(item.using);
-        return key && h('li', null, `${item.service_name}: using `, h('button', {type: 'button', class: 'link', onclick: () => QM.openKey(key.id)}, key.label));
+        if (!key) return null;
+        // "Claude: using Claude" says nothing, so then the end of the value tells which one.
+        const name = QM.name(key, {parts: names.get(key.id)}), shown = name === item.service_name && key.hint?.includes('…') ? `the key …${key.hint.split('…').pop()}` : name;
+        return h('li', null, `${item.service_name}: using `, h('button', {type: 'button', class: 'link', onclick: () => QM.openKey(key.id)}, shown));
       })));
   }
 
@@ -67,19 +72,19 @@
         button(here.path ? 'Put it back' : 'Put it in…', event => place(file.id, here.path, event.currentTarget), 'primary', {'aria-label': `Put back ${file.file} of ${project.name}`})))));
   }
 
-  function identifiers(project) {
+  function identifiers(project, names) {
     const ids = project.ids.map(QM.key).filter(Boolean);
     return ids.length > 0 && h('details', {class: 'ids', open: opened.has(project.id), ontoggle: event => { opened[event.target.open ? 'add' : 'delete'](project.id); }},
       h('summary', null, ids.length === 1 ? '1 ID or public key' : `${ids.length} IDs and public keys`),
       h('ul', {class: 'places'}, ids.map(key => h('li', null,
-        h('button', {type: 'button', class: 'link', onclick: () => QM.openKey(key.id)}, key.label), h('code', null, key.hint)))));
+        h('button', {type: 'button', class: 'link', onclick: () => QM.openKey(key.id)}, QM.name(key, {parts: names.get(key.id)})), h('code', null, key.hint)))));
   }
   const opened = new Set();
 
   function limits(project) {
     const amounts = [['daily_limit_usd', 'day'], ['monthly_limit_usd', 'month']].filter(([name]) => project[name] !== null)
       .map(([name, unit]) => `${QM.dollars(project[name])} per ${unit}`);
-    return project.connected_at && amounts.length > 0 && h('p', {class: 'muted small'}, `Limit: ${amounts.join(', ')}`);
+    return project.connected_at && amounts.length > 0 && [h('p', {class: 'muted small'}, `Limit: ${amounts.join(', ')}`), h('p', {class: 'muted small'}, QM.COUNTED)];
   }
 
   // --- One project -----------------------------------------------------------------------------------
@@ -132,13 +137,17 @@
       h('div', {id, hidden: !open}, open && contents(project)));
   }
 
-  const contents = project => [connection(project), usage(project), limits(project), goneFiles(project),
-    fileGroups(project).map(([file, rows]) => h('div', {class: 'file'}, h('h3', null, file, keptButton(project, file)),
-      h('ul', {class: 'rows'}, rows.sort((a, b) => a.place.line - b.place.line).map(({place, key}) => key && h('li', {class: 'key-row'},
-        h('button', {type: 'button', class: 'key-main', 'data-id': `key-${key.id}-${place.file}-${place.name}`, onclick: () => QM.openKey(key.id)}, tile(key),
-          h('span', {class: 'key-name'}, h('strong', null, key.label), h('code', {class: 'muted'}, place.name, place.commented && ' (commented out)')),
-          h('span', {class: 'cell'}, place.connected ? h('span', {class: 'status working'}, 'Connected') : status(key)), h('span', {class: 'cell credit'}, QM.creditText(key.credit)))))))),
-    identifiers(project)];
+  // Inside its card a key needs no project and no payer in its name.
+  const contents = project => {
+    const names = QM.namesIn(project);
+    return [connection(project), usage(project), limits(project), goneFiles(project),
+      fileGroups(project).map(([file, rows]) => h('div', {class: 'file'}, h('h3', null, file, keptButton(project, file)),
+        h('ul', {class: 'rows'}, rows.sort((a, b) => a.place.line - b.place.line).map(({place, key}) => key && h('li', {class: 'key-row'},
+          h('button', {type: 'button', class: 'key-main', 'data-id': `key-${key.id}-${place.file}-${place.name}`, onclick: () => QM.openKey(key.id)}, tile(key),
+            h('span', {class: 'key-name'}, h('strong', null, QM.nameNodes(names.get(key.id))), h('code', {class: 'muted'}, place.name, place.commented && ' (commented out)')),
+            h('span', {class: 'cell state'}, place.connected ? h('span', {class: 'status working'}, 'Connected') : status(key)), h('span', {class: 'cell credit'}, QM.creditText(key.credit)))))))),
+      identifiers(project, names)];
+  };
 
   function keptButton(project, name) {
     const file = project.files.find(item => item.file === name && !item.missing);

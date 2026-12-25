@@ -100,8 +100,19 @@ main > div > .card + .card { margin-top: 16px; }
 main > .stack { gap: 16px; }
 .card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px 24px; flex-wrap: wrap; }
 .card-head > div:first-child { flex: 1 1 280px; min-width: 0; }
-.card > .rows, .card > .events, .card > p:not(.small) { margin-top: 12px; }
+.card > .rows, .card > p:not(.small), .card > .notice, .card > .actions { margin-top: 12px; }
 .card-head .muted { margin-top: 2px; }
+/* What can wait stays quieter than what needs somebody. */
+.card.later { background: none; box-shadow: none; }
+.card.later h2 { color: var(--muted); font-size: .93rem; }
+.card.later .key-name strong { font-weight: 500; }
+.fold-card summary { list-style: none; color: var(--muted); }
+.fold-card summary::-webkit-details-marker { display: none; }
+.fold-card summary::before { content: "\25B8"; display: inline-block; width: 18px; }
+.fold-card details[open] > summary::before { content: "\25BE"; }
+.fold-card summary h2 { display: inline; color: var(--text); }
+.fold-card .events, .fold-card details > p { margin-top: 12px; }
+.tips { display: grid; gap: 4px; margin-top: 12px; }
 .notice { padding: 10px 14px; border-radius: 8px; background: var(--warn-soft); color: var(--warn); overflow-wrap: anywhere; }
 .notice.bad { background: var(--bad-soft); color: var(--bad); }
 .notice.busy { background: var(--accent-soft); color: var(--accent-strong); }
@@ -117,7 +128,8 @@ main > .stack { gap: 16px; }
 .button.danger { color: var(--bad); }
 .button.quiet { border-color: transparent; background: none; color: var(--muted); }
 .button.quiet:hover { background: var(--raised); color: var(--text); }
-.button.phone { display: none; }
+.button.active { border-color: var(--accent); color: var(--accent-strong); font-weight: 600; }
+.button[aria-expanded=true]:not(.quiet) { background: var(--raised); }
 .button.large { min-height: 44px; padding: 0 22px; font-size: 1rem; }
 .button:disabled { opacity: .55; cursor: default; }
 .button.small { min-height: 28px; padding: 0 10px; font-size: .8rem; font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
@@ -134,7 +146,8 @@ input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); m
 .inline .prefix { color: var(--muted); }
 .toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 20px; }
 .toolbar > input { flex: 1 1 260px; }
-.filters { display: flex; flex-wrap: wrap; gap: 8px; }
+.filters { display: none; width: 100%; flex-wrap: wrap; gap: 8px; }
+.filters.shown { display: flex; }
 .filters select { width: auto; }
 
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -156,7 +169,7 @@ input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); m
 .tile { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; font-weight: 650; background: var(--raised); color: var(--muted); flex: none; }
 .tile.ai { background: var(--accent-soft); color: var(--accent-strong); }
 .tile.search, .tile.cloud { background: color-mix(in srgb, var(--info) 14%, var(--surface)); color: var(--info); }
-.tile.database, .tile.payments { background: var(--warn-soft); color: var(--warn); }
+.tile.database, .tile.payments, .tile.alert { background: var(--warn-soft); color: var(--warn); }
 
 /* Lists */
 .group { margin-top: 24px; }
@@ -174,13 +187,16 @@ input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); m
 .key-row > input[type=checkbox] { margin: 0 0 0 14px; }
 .key-row:hover { background: var(--raised); }
 .key-row.off { opacity: .65; }
-.key-main { flex: 1; min-width: 0; display: grid; grid-template-columns: 34px minmax(140px, 1.8fr) 118px minmax(0, 1fr) minmax(0, 1.1fr) minmax(0, 1.1fr); align-items: center; gap: 14px; padding: 10px 14px; border: 0; background: none; text-align: left; cursor: pointer; }
+.key-main { flex: 1; min-width: 0; display: grid; grid-template-columns: 34px minmax(180px, 2.6fr) 150px minmax(0, 1fr) minmax(0, .9fr) minmax(0, .9fr); align-items: center; gap: 14px; padding: 10px 14px; border: 0; background: none; text-align: left; cursor: pointer; }
 .key-main:focus-visible { outline-offset: -2px; }
 .key-name { min-width: 0; flex: 1; display: grid; }
 .key-name > * { overflow: hidden; text-overflow: ellipsis; }
 .key-name strong { font-weight: 600; }
 .key-name > .muted { font-size: .87rem; }
 .key-main .key-name > *, .cell { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* A name, a status and where a key is used are never cut off. They take a second line instead. */
+.key-main .key-name > strong, .cell.state, .cell.used { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+.cell.state .status { white-space: normal; }
 .cell { font-size: .93rem; }
 .path { overflow-wrap: anywhere; }
 .issue, .owner-row { display: flex; align-items: center; gap: 14px; padding: 12px 0; flex-wrap: wrap; }
@@ -197,7 +213,7 @@ input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); m
 .events .empty, .events .rejected { display: flex; padding: 7px 0; text-align: left; }
 .events .empty > :first-child, .events .ending > :first-child { color: var(--warn); }
 .events .rejected > :first-child, .events .expired > :first-child { color: var(--bad); }
-.project .key-main { grid-template-columns: 34px minmax(140px, 2fr) 118px minmax(0, 1fr); padding: 8px 4px; }
+.project .key-main { grid-template-columns: 34px minmax(140px, 2fr) 150px minmax(0, 1fr); padding: 8px 4px; }
 .project .key-row { padding-right: 0; }
 .bar { position: sticky; bottom: 16px; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px; margin-top: 20px; padding: 12px 16px; border: 1px solid var(--control); border-radius: 12px; background: var(--surface); box-shadow: 0 8px 28px rgb(0 0 0 / 18%); }
 .tools { flex: 1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px; }
@@ -317,6 +333,14 @@ progress::-moz-progress-bar { background: var(--accent); }
 .scroll th, .scroll td { padding: 5px 12px 5px 0; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
 .scroll td.none { color: var(--warn); }
 
+/* Without room for every column, the name gets most of it: the status stands above the credit. */
+@media (min-width: 861px) and (max-width: 1100px) {
+  .key-main, .project .key-main { grid-template-columns: 34px minmax(0, 1fr) 150px; row-gap: 0; }
+  .key-main > .tile, .key-main > .key-name { grid-row: span 2; }
+  .key-main .cell { grid-column: 3; }
+  .key-main .cell.state:has(+ .cell:empty) { grid-row: span 2; }
+  .key-main .cell.rest, .key-main .cell:empty { display: none; }
+}
 @media (max-width: 860px) {
   body { grid-template-columns: minmax(0, 1fr); align-content: start; }
   .rail { position: static; height: auto; padding: 12px 16px; flex-flow: row wrap; align-items: center; gap: 8px 16px; border-right: 0; border-bottom: 1px solid var(--line); }
@@ -326,14 +350,18 @@ progress::-moz-progress-bar { background: var(--accent); }
   .rail-note { margin: 0 0 0 auto; padding: 0; }
   .page-head { flex-wrap: wrap; }
   .page-head > div:first-child { flex: 1 1 130px; }
-  .button.phone { display: inline-flex; }
   .toolbar > input { flex-basis: 160px; }
-  .toolbar .filters { display: none; width: 100%; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .toolbar .filters.shown { display: grid; }
-  .toolbar .filters select { width: 100%; }
+  .filters.shown { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .filters.shown select { width: 100%; }
   main { padding-top: 24px; }
-  .key-main, .project .key-main { grid-template-columns: 34px minmax(0, 1fr) auto; }
-  .key-main .cell:not(:nth-child(3)) { display: none; }
+  .stats { gap: 8px; }
+  .stat { padding: 6px 12px; }
+  .stat strong { font-size: 1.07rem; }
+  /* The name gets the width of the row, and the status stands below it. */
+  .key-main, .project .key-main { grid-template-columns: 34px minmax(0, 1fr); row-gap: 2px; }
+  .key-main > .tile { grid-row: span 2; }
+  .key-main .cell { grid-column: 2; }
+  .key-main .cell:not(.state, .warn), .key-main .cell:empty, .name-more { display: none; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .button, nav a, .stat { transition: background-color 120ms, border-color 120ms; }

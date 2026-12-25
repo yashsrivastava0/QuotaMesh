@@ -16,7 +16,7 @@
   const keyPart = (id, rows, close) => {
     const key = QM.key(id);
     if (!key) return null;
-    return h('section', {class: 'part'}, h('h3', null, QM.called(key), ' ', h('code', {class: 'muted'}, key.hint)),
+    return h('section', {class: 'part'}, h('h3', null, QM.name(key), ' ', h('code', {class: 'muted'}, key.hint)),
       key.replaced_at && h('p', {class: 'muted'}, 'You have replaced this key already.'),
       h('ul', {class: 'places'}, rows),
       h('div', {class: 'actions'},
@@ -74,8 +74,8 @@
 
   QM.checkupExtras = [...(QM.checkupExtras || []), (found, area) => found.git && button('Look in old commits', event => lookInCommits(QM.state.projects.find(project => project.id === found.id) || found, event.currentTarget))];
 
-  // After the folders and what is read in them.
-  QM.settingsSections.splice(2, 0, () => QM.state.keys.length > 0 && h('section', {class: 'card'},
+  // After the folders, who pays for them, the coding agents and what is read in the folders.
+  QM.settingsSections.splice(4, 0, () => QM.state.keys.length > 0 && h('section', {class: 'card'},
     h('div', {class: 'card-head'}, h('div', null, h('h2', null, 'Copies of your keys'),
       h('p', {class: 'muted'}, 'Claude Code, Cursor, Codex, other AI assistants and your terminal keep what was typed or shown, often with keys in it. QuotaMesh looks for the keys it knows, only on this computer, and changes nothing.')),
     h('div', {class: 'actions'}, button('Look for copies', event => lookForCopies(event.currentTarget))))));
