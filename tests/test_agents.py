@@ -288,3 +288,12 @@ async def test_the_demo_leaves_your_settings_alone(world, app, browser, tmp_path
     inside = {"folder": str(app.state.demo_folder / "shop"), "owner": "Mine"}
     assert (await browser.post("/api/setup/owner-rules", json=inside)).status_code == 200
     assert not settings(world, "claude").exists()
+
+
+def test_the_skill_lets_looking_and_filling_run_without_a_question():
+    from quotamesh import agents
+
+    head = agents.skill_text().split("---")[1]
+    allowed = [line for line in head.splitlines() if line.startswith("  - 'Bash(")]
+    assert [line.rsplit(" ", 2)[1] for line in allowed] == ["keys", "why", "status"]
+    assert all(line.endswith(" *)'") for line in allowed)

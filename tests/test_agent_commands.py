@@ -306,3 +306,35 @@ def test_the_commands_are_listed_and_the_hook_is_not(world):
     for name in ("keys", "add", "why", "connect", "undo", "status", "owner", "service", "agent"):
         assert name in text
     assert "\u2502 hook " not in text
+
+
+def test_in_a_terminal_keys_asks_once_who_pays(world):
+    world.library().set_owner_rule(str(world.work), None)
+    world.monkeypatch.setattr(cli_agent, "_interactive", lambda: True)
+    with world.library().store.connection() as conn:
+        conn.execute("UPDATE project_profiles SET owner=NULL")
+        conn.execute("UPDATE credentials SET owner=NULL")
+    result = world.run("keys", input="Company\ny\n")
+    assert "Who pays for projects on this computer" in result.output
+    library = world.library()
+    assert library.project_at(world.shop)["owner"] == "Company"
+    assert env(world.shop / ".env")["OPENAI_API_KEY"] == OPENAI
+
+
+def test_a_message_of_two_lines_stays_two_lines(world):
+    with world.library().store.connection() as conn:
+        conn.execute("UPDATE project_profiles SET owner=NULL")
+    world.library().set_owner_rule(str(world.work), None)
+    write(world.shop / ".env", f"OPENAI_API_KEY={OPENAI}\n")
+    result = world.run("connect")
+    assert result.exit_code == 1 and ":?" not in result.output
+    assert "Say who pays for this project first:\n  quotamesh owner" in result.output
+
+
+def test_before_anyone_is_named_the_hint_covers_the_whole_computer(world):
+    world.library().set_owner_rule(str(world.work), None)
+    with world.library().store.connection() as conn:
+        conn.execute("UPDATE project_profiles SET owner=NULL")
+        conn.execute("UPDATE credentials SET owner=NULL")
+    found = world.json("keys", "--check", "--json")
+    assert "Say who pays: quotamesh owner ~ <name>" in found["next"]

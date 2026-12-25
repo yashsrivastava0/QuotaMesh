@@ -231,11 +231,18 @@ def _with_ours(agent: str, data: dict) -> dict:
 def skill_text() -> str:
     run = shell_command()
     powershell = "\nIn PowerShell, put `&` before the command.\n" if _windows() else ""
+    # Looking and adding missing lines need no question. Changing a line or typing a key does.
+    allowed = "\n".join(
+        "  - 'Bash(" + f"{run} {command}".replace("'", "''") + " *)'"
+        for command in ("keys", "why", "status")
+    )
     return f"""---
 name: keys
 description: Give this project its API keys and secrets with QuotaMesh. Use when a project needs \
 a key, secret or environment variable, when a fresh clone or worktree has to run, or when an AI \
 or API call fails with 401, 402 or 429.
+allowed-tools:
+{allowed}
 ---
 
 # Keys for this project
@@ -251,7 +258,12 @@ Rules:
 Steps:
 
 1. See what the project needs: `{run} keys --check --json`
+   If `next` says to say who pays, ask the user that one question, then run the `owner` command
+   it names with their answer. `~` there means every project on this computer.
 2. Fill what can be filled: `{run} keys --yes`
+   For OpenAI, Claude and Gemini keys you may offer `{run} connect --yes`: the project then holds
+   a stand-in instead of the real key and moves to another key by itself. It needs QuotaMesh
+   running, and `{run} undo` puts the line back.
 3. A call fails with 401, 402 or 429: `{run} why --json`, then do what `next` says.
 4. A value is still missing: ask the user to run this in their own terminal, in this folder, and
    to paste the value there: `{run} add NAME`

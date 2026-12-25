@@ -45,7 +45,8 @@ def say(text: str = "", *, error: bool = False) -> None:
 
 
 def fail(message: str, code: int = 2):
-    say(message, error=True)
+    for line in message.split("\n"):
+        say(line, error=True)
     raise typer.Exit(code)
 
 
@@ -115,13 +116,44 @@ def _state(row) -> str:
     return STATES.get(row.state, "set").lower()
 
 
+def _wants_owner(report) -> bool:
+    """A saved key could fill something, once somebody says who pays."""
+    return not report.owner and any("who pays" in (row.note or "") for row in report.of("missing"))
+
+
+def _here(folder: Path) -> str:
+    """``.`` for the folder the person is in, so there is no long path to copy."""
+    return "." if Path(folder) == Path.cwd() else _quoted(folder)
+
+
+def _someone_pays(library) -> bool:
+    return bool(library.owner_rules() or library.owners())
+
+
+def _ask_who_pays_by_default(library) -> None:
+    name = typer.prompt(
+        "Who pays for projects on this computer, unless you say otherwise", default="Me"
+    )
+    library.set_owner_rule(str(Path.home()), name)
+    say(f"{name} pays. To change it for a folder: quotamesh owner <folder> <name>")
+
+
+def _ask_who_pays(library, identifier: int) -> None:
+    """One question. The first time it covers the whole computer, later only this project."""
+    if not _someone_pays(library):
+        _ask_who_pays_by_default(library)
+    if not library.project(identifier)["owner"]:
+        name = typer.prompt("Who pays for this project's keys (Me, Company...)", default="Me")
+        library.update_project(identifier, {"owner": name})
+
+
 def _show_report(report) -> None:
     about = report.about()
     say(f"{about['name']}  ({about['path']})")
     if about["owner"]:
         say(f"Paid by: {about['owner']}")
     else:
-        say(f"Paid by: nobody yet. Say who: quotamesh owner {_quoted(about['path'])} <name>")
+        say("Paid by: nobody yet")
     if not report.variables:
         say()
         say("No .env file and no example file asks for anything here.")
@@ -174,16 +206,23 @@ def _lines(count: int) -> str:
     return "1 line" if count == 1 else f"{count} lines"
 
 
-def _suggestions(report) -> list[str]:
+def _suggestions(report, *, short: bool = False, nobody: bool = False) -> list[str]:
     result = []
     if fill := report.of("fill"):
         result.append(f"Run `quotamesh keys --yes` to add {_lines(len(fill))}.")
     missing = report.of("missing")
-    if not report.owner and any("who pays" in (row.note or "") for row in missing):
-        result.append(f"Say who pays: quotamesh owner {_quoted(report.root)} <name>")
-    for name, url in list({row.name: row.get_url for row in missing}.items())[:5]:
-        page = f"Get the value at {url}, then run" if url else "Run"
-        result.append(f"{page} `quotamesh add {name}` and paste it.")
+    if _wants_owner(report):
+        where = "~" if nobody else _here(report.root)
+        result.append(f"Say who pays: quotamesh owner {where} <name>")
+    if short and missing:
+        result.append(
+            f"Add a missing one: quotamesh add {missing[0].name}  "
+            "(you paste the value, and it stays hidden)"
+        )
+    else:
+        for name, url in list({row.name: row.get_url for row in missing}.items())[:5]:
+            page = f"Get the value at {url}, then run" if url else "Run"
+            result.append(f"{page} `quotamesh add {name}` and paste it.")
     if report.of("broken"):
         result.append("Run `quotamesh why` to see how to fix what is broken.")
     return result
@@ -206,6 +245,11 @@ def keys(
         root = Path(project["path"])
         code = checkup.read_code(root)
         report = assist.inspect(library, root, project, read=code)
+        if _wants_owner(report) and not (check or yes or as_json) and _interactive():
+            _ask_who_pays(library, project["id"])
+            project = library.project(project["id"])
+            report = assist.inspect(library, root, project, read=code)
+        nobody = not _someone_pays(library)
         done = {"added": [], "failed": [], "gitignore": []}
         fill = report.of("fill")
         if not as_json:
@@ -229,7 +273,7 @@ def keys(
                     "variables": [row.view() for row in report.variables],
                     "problems": report.problems,
                     **done,
-                    "next": _suggestions(report),
+                    "next": _suggestions(report, nobody=nobody),
                 }
             )
         )
@@ -245,7 +289,7 @@ def keys(
         if report.ok:
             say("Everything this project needs is ready.")
         else:
-            for line in _suggestions(report):
+            for line in _suggestions(report, short=True, nobody=nobody):
                 say(line)
     raise typer.Exit(0 if report.ok else 1)
 
@@ -592,6 +636,10 @@ def agent(
             here = "" if agents.found(name) else " (not found on this computer)"
             say(f"{label}: {on}{here}" + (f". Type {typed} in a project." if on == "on" else ""))
         return
+    if action == "on" and _interactive():
+        with opened() as library:
+            if not _someone_pays(library):
+                _ask_who_pays_by_default(library)
     refused = False
     for name in chosen or agents.default_agents(action == "on"):
         try:
