@@ -61,7 +61,8 @@ def test_on_and_off_keep_everything_that_was_there(world, agent):
     assert data["hooks"]["PreToolUse"][0] == FOREIGN["hooks"]["PreToolUse"][0]
     ours = [line for line in commands(data) if "quotamesh" in line]
     assert {line.split()[-1] for line in ours} == {"session-start", "plan", "commit"}
-    assert all(line.startswith(f'"{sys.executable}" -P -m quotamesh hook ') for line in ours)
+    program = Path(sys.executable).as_posix()  # forward slashes on Windows, for Git Bash and cmd
+    assert all(line.startswith(f'"{program}" -P -m quotamesh hook ') for line in ours)
     matchers = [group.get("matcher") for group in data["hooks"]["PreToolUse"]]
     wanted = {"claude": "ExitPlanMode", "codex": "^update_plan$"}[agent]
     assert wanted in matchers

@@ -281,10 +281,12 @@ def test_a_hook_never_fails_and_says_nothing_when_unsure(world, data):
         assert output == "" or event == "session-start"
 
 
-def test_a_broken_database_keeps_the_hooks_quiet(world):
-    for name in ("quotamesh.db-wal", "quotamesh.db-shm"):
-        (world.data / name).unlink(missing_ok=True)
-    (world.data / "quotamesh.db").write_bytes(b"not a database")
+def test_a_broken_database_keeps_the_hooks_quiet(world, tmp_path, monkeypatch):
+    # A folder of its own: Windows does not let the sample world's open database be replaced.
+    broken = tmp_path / "broken"
+    broken.mkdir()
+    (broken / "quotamesh.db").write_bytes(b"not a database")
+    monkeypatch.setenv("QUOTAMESH_DATA_DIR", str(broken))
     for event, data in (("session-start", {}), ("plan", plan("Use OpenAI"))):
         assert hook(world, event, data) == ""
     assert hook(world, "made-up", {}) == "" and hook(world, "", {}) == ""
