@@ -33,8 +33,9 @@ async def test_a_client_that_hangs_up_stops_the_work_done_for_it():
     started, disconnected, closed = asyncio.Event(), asyncio.Event(), asyncio.Event()
 
     class Client:
-        async def is_disconnected(self):
-            return disconnected.is_set()
+        async def receive(self):
+            await disconnected.wait()
+            return {"type": "http.disconnect"}
 
     async def operation():
         try:
