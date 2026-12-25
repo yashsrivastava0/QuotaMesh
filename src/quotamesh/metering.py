@@ -102,6 +102,46 @@ def cost(service: str, model: str, usage: Usage, day: str | None = None) -> floa
     return tokens_usd * usage.factor + usage.extra_usd
 
 
+# --- Spending limits -----------------------------------------------------------------------
+# A limit has to hold before a price is certain, so here a figure that is too high is the safe one.
+
+
+def ceiling(service: str, usage: Usage, day: str | None = None) -> float | None:
+    """Dollars at the dearest prices listed for the service, or None when it has no price list."""
+    day = day or datetime.now(UTC).date().isoformat()
+    tokens = (usage.fresh, usage.cached, usage.written, usage.written_hour, usage.output)
+
+    def at(price: Price) -> float:
+        if price.changes and day >= price.changes:
+            price = price.then
+        if price.long and usage.input > price.above:
+            price = price.long
+        rates = (price.input, price.cached, price.written, price.written_hour, price.output)
+        # A cache price that is not listed counts as ordinary input.
+        return sum(
+            n * (price.input if r is None else r) for n, r in zip(tokens, rates, strict=True)
+        )
+
+    listed = prices().get(service)
+    if not listed:
+        return None
+    return max(map(at, listed.values())) / MILLION * usage.factor + usage.extra_usd
+
+
+def reservation(service: str, model: str, input_tokens: int, output_tokens: int) -> float:
+    """What to set aside for a call while it runs. 0 when its cost could never be counted."""
+    usage = Usage(fresh=input_tokens, output=output_tokens)
+    found = cost(service, model, usage)
+    if service == "openrouter":  # It reports what a call cost, so its calls do count.
+        vendor = model.partition("/")[0]
+        found = cost("gemini" if vendor == "google" else vendor, model, usage)
+        if found is None:
+            found = max(ceiling(name, usage) for name in prices())
+    if found is None:
+        found = ceiling(service, usage)
+    return found or 0.0
+
+
 # --- Reading usage -------------------------------------------------------------------------
 
 
@@ -241,12 +281,17 @@ class Meter:
             self._block(bytes(self._buffer))
         self._buffer.clear()
 
-    def record(self, *, free: bool, billable: bool) -> dict[str, Any]:
-        """Columns for the request history. An unknown cost stays None instead of zero."""
+    def record(self, *, free: bool, billable: bool, limited: bool = False) -> dict[str, Any]:
+        """Columns for the request history. An unknown cost stays None instead of zero.
+
+        Under a spending limit, a call with no listed price counts at the service's dearest.
+        """
         usage, free = self.usage, free or not billable
         if usage is None:
             return {"estimated_cost_usd": 0 if free else None}
         estimate = 0 if free else cost(self.service, self.model, usage)
+        if estimate is None and limited:
+            estimate = ceiling(self.service, usage)
         return {
             "input_tokens": usage.input,
             "output_tokens": usage.output,

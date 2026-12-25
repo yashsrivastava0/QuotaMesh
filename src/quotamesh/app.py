@@ -126,6 +126,7 @@ def create_app(
     app.state.check_slots = asyncio.Semaphore(4)
     # What the proxy remembers between requests, by (key id, model) or (project id, service).
     app.state.probed = {}
+    app.state.reserved = {}  # money set aside for running calls, by project id
     app.state.refused = {}
     app.state.in_use = {}
     app.middleware("http")(local_host_guard(allow_test_host=allow_test_host))

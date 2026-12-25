@@ -32,7 +32,7 @@ from quotamesh.config import registry
 from quotamesh.engine.classify import Outcome, classify, error_status
 from quotamesh.engine.select import quota_key
 from quotamesh.lifecycle import until_disconnected
-from quotamesh.metering import Meter
+from quotamesh.metering import Meter, reservation
 from quotamesh.recognize import TOKEN_PREFIX
 from quotamesh.routes.gateway import _record_attempt, _sse_end, safe_header
 from quotamesh.services import Service, services
@@ -45,6 +45,11 @@ MAX_FIRST_EVENT = 256 * 1024
 MAX_JSON_COPY = 32 * 1024 * 1024
 PROBE_EVERY = 60  # seconds before a key that is known to be blocked may be tried again
 PROBES = 2  # such tries in one request
+BUSY_AGAIN = 5  # seconds, when running calls may use up a spending limit
+ANSWER_TOKENS = 4096  # assumed for a call that does not say how long its answer may be
+BLOB_TOKENS = 2000  # about what one attached picture or file costs
+# A long run of base64 is an attached file, which is not billed by its letters.
+BLOB = re.compile(rb"(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{4000,}")
 KEY_HEADERS = ("x-api-key", "x-goog-api-key", "api-key")
 HOP_BY_HOP = frozenset(
     [
@@ -174,6 +179,26 @@ class Call:
     streamed: bool
     counted: bool  # usage was requested on the client's behalf, so its event is taken out again
     billable: bool
+    answer_tokens: int  # the longest answer the call allows, over all its choices
+
+
+def answer_tokens(payload: dict[str, Any]) -> int:
+    config = payload.get("generationConfig")
+    config = config if isinstance(config, dict) else {}
+
+    def count(value, most: int) -> int:
+        return min(value, most) if type(value) is int and value > 0 else 0
+
+    names = ("max_tokens", "max_completion_tokens", "max_output_tokens")
+    asked = [payload.get(name) for name in names] + [config.get("maxOutputTokens")]
+    longest = max(count(value, 10_000_000) for value in asked) or ANSWER_TOKENS
+    return longest * (count(payload.get("n") or config.get("candidateCount"), 128) or 1)
+
+
+def input_tokens(body: bytes) -> int:
+    """A rough count, four letters to a token, for money that is set aside."""
+    text, blobs = BLOB.subn(b"", body)
+    return len(text) // 4 + blobs * BLOB_TOKENS
 
 
 async def read_call(request: Request, service: Service, url: str) -> Call | None:
@@ -222,6 +247,7 @@ async def read_call(request: Request, service: Service, url: str) -> Call | None
         counted=counted,
         billable=request.method == "POST"
         and not path.endswith(("/count_tokens", ":countTokens", "/files")),
+        answer_tokens=answer_tokens(payload),
     )
 
 
@@ -493,6 +519,23 @@ async def relay(
             await reply.upstream.aclose()
 
 
+class Relayed(StreamingResponse):
+    """A streamed answer that is recorded and closed even when nobody reads it to the end."""
+
+    def __init__(self, content, status_code: int, headers, abandon):
+        super().__init__(content, status_code, headers)
+        self.abandon = abandon
+
+    async def __call__(self, scope, receive, send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            try:
+                await self.body_iterator.aclose()  # a stream that began records itself here
+            finally:
+                await self.abandon()  # one that never began is recorded here
+
+
 # --- The route -----------------------------------------------------------------------------
 
 
@@ -526,19 +569,40 @@ def unavailable(request, service: Service, project, options: list[Choice], reaso
     return problem(service.id, 402 if funded else 401, message)
 
 
-def spending_limit(app, project) -> str | None:
-    """The message when the project's own daily or monthly limit is used up."""
-    limits = [
-        ("daily", project["paid_daily_cap_usd"]),
-        ("monthly", project["paid_monthly_cap_usd"]),
-    ]
-    if all(limit is None for _, limit in limits):
+def limits_of(project) -> list[tuple[str, float]]:
+    pairs = (("daily", "paid_daily_cap_usd"), ("monthly", "paid_monthly_cap_usd"))
+    return [(period, project[name]) for period, name in pairs if project[name] is not None]
+
+
+def spending_limit(app, project, running: bool) -> tuple[str, int | None] | None:
+    """Why no paid call may start now: the message, and when to try again if waiting helps.
+
+    ``running`` also counts what is set aside for calls that have not finished.
+    """
+    limits = limits_of(project)
+    if not limits:
         return None
     spent = app.state.library.spent(project["id"])
     for period, limit in limits:
-        if limit is not None and spent[period] >= limit:
-            return f"The {period} spending limit of ${limit:g} for {project['name']} is reached."
+        if spent[period] >= limit:
+            text = f"The {period} spending limit of ${limit:g} for {project['name']} is reached."
+            return text, None
+    held = sum(app.state.reserved.get(project["id"], {}).values()) if running else 0
+    for period, limit in limits:
+        if held and spent[period] + held >= limit:
+            text = (
+                f"Calls that are still running may use up the {period} spending limit of "
+                f"${limit:g} for {project['name']}. Try again shortly."
+            )
+            return text, BUSY_AGAIN
     return None
+
+
+def reserve(app, project_id: int, amount: float):
+    """Set money aside for a running call. The returned function gives it back, once."""
+    held, ticket = app.state.reserved.setdefault(project_id, {}), object()
+    held[ticket] = amount
+    return lambda: held.pop(ticket, None)
 
 
 @router.api_route("/px/{service_id}/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
@@ -558,19 +622,27 @@ async def proxy(request: Request, service_id: str) -> Response:
         return problem(service_id, 413, "QuotaMesh accepts requests of up to 64 MB.")
     app.state.library.touch_project(project["id"])
     options = choices(app, project, service, call.model)
-    limit = spending_limit(app, project)
     order = attempt_order(app, options, call.model)
-    if limit:
-        order = [c for c in order if c.key["plan_type"] == "FREE"]
-        if not order:
-            return unavailable(request, service, project, options, limit)
+    limited, amount = bool(limits_of(project)), 0.0
+    if limited and call.billable:
+        amount = reservation(service.id, call.model, input_tokens(call.body), call.answer_tokens)
     request_id, tried, refused = uuid.uuid4().hex, {}, None
+    asked, over = False, None
     for index, choice in enumerate(order, start=1):
         key = choice.key
         secret = app.state.store.reveal(key["id"]) or os.environ.get(key["env_name"] or "", "")
         if not secret:
             continue
-        started = time.monotonic()
+        release = lambda: None
+        if limited and key["plan_type"] != "FREE":
+            full = spending_limit(app, project, running=call.billable)
+            if full:
+                over = full
+                continue
+            # Nothing is awaited from the check to here, so calls that arrive together see
+            # each other's money.
+            release = reserve(app, project["id"], amount)
+        asked, started = True, time.monotonic()
         details = {
             "ts": utc_now(),
             "request_id": request_id,
@@ -584,12 +656,26 @@ async def proxy(request: Request, service_id: str) -> Response:
             "paid": int(key["plan_type"] != "FREE"),
             "streamed": int(call.streamed),
         }
+        recorded = []  # one line in the history for each call, however it ends
 
-        def record(outcome, error, status, meter=None, *, started=started, details=details):
+        def record(
+            outcome,
+            error,
+            status,
+            meter=None,
+            *,
+            started=started,
+            details=details,
+            release=release,
+            recorded=recorded,
+        ):
+            if recorded:
+                return
+            recorded.append(True)
             free = details["plan_type"] == "FREE"
             # A refused request costs nothing; a lost connection leaves the cost unknown.
             costs = (
-                meter.record(free=free, billable=call.billable)
+                meter.record(free=free, billable=call.billable, limited=limited)
                 if meter
                 else {"estimated_cost_usd": 0 if status or free or not call.billable else None}
             )
@@ -603,43 +689,62 @@ async def proxy(request: Request, service_id: str) -> Response:
                 http_status=status,
                 latency_ms=int((time.monotonic() - started) * 1000),
             )
+            release()  # only now, when the history has the cost
 
+        relayed = False  # a streamed answer keeps its money set aside until it ends
         try:
-            reply = await until_disconnected(
-                request,
-                send(app.state.client, request.method, call, key_headers(token[1], secret)),
-            )
-        except httpx.HTTPError:
-            record("UPSTREAM_ERROR", "network", None)
-            return problem(service_id, 502, f"QuotaMesh could not reach {service.name}.")
-        if reply is None:
-            record("CLIENT_CANCELLED", "cancelled", None)
-            return Response(status_code=499)
-        details["ttfb_ms"] = int((time.monotonic() - started) * 1000)
-        outcome = outcome_of(service, reply)
-        if outcome.kind in KEY_PROBLEMS:
-            await reply.upstream.aclose()
-            learn(app, choice, call.model, outcome, reply)
-            tried[key["id"]] = outcome.kind
-            record("UPSTREAM_ERROR", outcome.kind, reply.status)
-            if outcome.kind == "model_access" or len(options) == 1:
-                refused = refused or (reply, key)
-            continue
-        if outcome.kind == "ok":
-            learn(app, choice, call.model, outcome, reply)
-            note_switch(app, project, service, options, choice, tried)
-        headers = reply_headers(request, service, reply.headers)
-        headers["x-quotamesh-key"] = safe_header(key["label"])
-        if reply.status >= 400 or reply.status in {204, 304}:
-            await reply.upstream.aclose()
-            record("OK" if reply.status < 400 else "UPSTREAM_ERROR", _class(outcome), reply.status)
-            return Response(reply.content, reply.status, headers)
-        length = reply.headers.get("content-length")
-        if length and "content-encoding" not in reply.headers and not call.counted:
-            headers["content-length"] = length
-        return StreamingResponse(
-            relay(request, service, call, reply, record), reply.status, headers
-        )
+            try:
+                reply = await until_disconnected(
+                    request,
+                    send(app.state.client, request.method, call, key_headers(token[1], secret)),
+                )
+            except httpx.HTTPError:
+                record("UPSTREAM_ERROR", "network", None)
+                return problem(service_id, 502, f"QuotaMesh could not reach {service.name}.")
+            if reply is None:
+                record("CLIENT_CANCELLED", "cancelled", None)
+                return Response(status_code=499)
+            details["ttfb_ms"] = int((time.monotonic() - started) * 1000)
+            outcome = outcome_of(service, reply)
+            if outcome.kind in KEY_PROBLEMS:
+                await reply.upstream.aclose()
+                learn(app, choice, call.model, outcome, reply)
+                tried[key["id"]] = outcome.kind
+                record("UPSTREAM_ERROR", outcome.kind, reply.status)
+                if outcome.kind == "model_access" or len(options) == 1:
+                    refused = refused or (reply, key)
+                continue
+            if outcome.kind == "ok":
+                learn(app, choice, call.model, outcome, reply)
+                note_switch(app, project, service, options, choice, tried)
+            headers = reply_headers(request, service, reply.headers)
+            headers["x-quotamesh-key"] = safe_header(key["label"])
+            if reply.status >= 400 or reply.status in {204, 304}:
+                await reply.upstream.aclose()
+                result = "OK" if reply.status < 400 else "UPSTREAM_ERROR"
+                record(result, _class(outcome), reply.status)
+                return Response(reply.content, reply.status, headers)
+            length = reply.headers.get("content-length")
+            if length and "content-encoding" not in reply.headers and not call.counted:
+                headers["content-length"] = length
+
+            async def abandon(reply=reply, record=record):
+                meter = Meter(service.id, call.model)
+                record("CLIENT_CANCELLED", "cancelled", reply.status, meter)
+                await reply.upstream.aclose()
+
+            body = relay(request, service, call, reply, record)
+            answer = Relayed(body, reply.status, headers, abandon)
+            relayed = True
+            return answer
+        finally:
+            if not relayed:
+                release()
+    if over and not asked:
+        message, wait = over
+        if wait:
+            return problem(service_id, 429, message, wait)
+        return unavailable(request, service, project, options, message)
     if refused:
         # The request itself, or the only key there is: the service's own words say it best.
         reply, key = refused

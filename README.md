@@ -215,10 +215,12 @@ with them needs no code change. The [examples](examples/README.md) show this.
   warns a month before. It also warns when less than a tenth is left.
 - After paying, press **I have just paid**. QuotaMesh then looks every two minutes for an hour.
 - A connected project can have a daily and a monthly dollar limit (UTC). When it is reached, paid
-  keys stop answering that project. These are local limits, not your provider's billing limits.
+  keys stop answering that project. Calls that are still running count too, so calls made at the
+  same time cannot all slip past. These are local limits, not your provider's billing limits.
 
 Dollar amounts come from a dated price list (read on 23 December 2026). A model that is not in
-it shows tokens only.
+it shows tokens only. Under a spending limit it counts at the service's dearest listed price
+instead. A service with no prices in the list, such as Groq or Mistral, counts nothing.
 
 ## What gets checked
 
@@ -322,7 +324,8 @@ Anyone who can use your user account on this computer can read your keys.
    AI SDK for Google and older Gemini packages have no address setting.
 4. Usage counts connected projects only. What a colleague spends on the same key is invisible
    unless the service reports a balance.
-5. Dollar amounts use a dated price list. Models not in it show tokens only.
+5. Dollar amounts use a dated price list. Models not in it show tokens only, except under a
+   spending limit.
 6. Some services have no check that could be confirmed, such as Serper and NVIDIA. Their keys stay
    "Not checked".
 7. Switching to a key of another Claude organization can break an open Claude Code session. Start

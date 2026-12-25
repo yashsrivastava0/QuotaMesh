@@ -215,8 +215,14 @@ reply.
 
 `metering.py` reads only counts, the model name and a reported cost from each reply. Prices come
 from `registry/prices.toml`, dated 2026-12-23. A model that is not listed, or a call billed by
-other rules, has no dollar amount. Entered credit counts down from these amounts. A project's daily
-and monthly limits (UTC) are checked before each call; calls already running can go over.
+other rules, has no dollar amount. Entered credit counts down from these amounts.
+
+A project's daily and monthly limits (UTC) are checked before each call with a paid key. While the
+call runs, an estimate from its size and its longest allowed answer is set aside, so calls made
+together see each other; a call that finds the rest of a limit set aside gets 429. One call can
+still end above a limit. Under a limit, a call with no listed price counts at the service's dearest
+listed price. A service without a price list counts nothing, and neither does a call that stops
+before the service says what it used.
 
 ## Connecting
 
