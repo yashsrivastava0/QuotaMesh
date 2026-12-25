@@ -66,6 +66,19 @@ def values(text: str) -> dict[str, str]:
     }
 
 
+def right_sides(text: str) -> dict[str, str]:
+    """What stands after ``=`` for each variable that counts, when that is on one line."""
+    lines, result = text.lstrip("\ufeff").splitlines(), {}
+    for item in parse(text):
+        if item.value is None or item.commented:
+            continue
+        if item.end_line == item.line:
+            result[item.name] = lines[item.line - 1].partition("=")[2].strip()
+        else:
+            result.pop(item.name, None)
+    return result
+
+
 def is_secret_name(name: str) -> bool:
     return bool(set(words(name)) & (SECRET_WORDS | PASSWORD_WORDS))
 

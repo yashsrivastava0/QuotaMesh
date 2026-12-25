@@ -27,6 +27,8 @@ from quotamesh.wiring import Change, _show, _write
 BROKEN = frozenset(["rejected", "expired", "no_credit", "blocked", "off"])
 # A setting that may be shown. The path of an address can be a secret, as with webhooks.
 PLAIN = re.compile(rf"(?:https?://[^@?/]*{WORDS}|[\w .,-]{{1,24}})")
+# Another variable named in a value, which a program may put in.
+REFERENCE = re.compile(r"\$\{?([A-Za-z_]\w*)")
 # Entries of one app. That another app of the same owner has one proves nothing.
 OWN = frozenset(["database", "password", "app"])
 
@@ -262,7 +264,24 @@ def _known(root: Path, found: dict[str, Any]) -> list[Path]:
 # --- Preparing changes ----------------------------------------------------------------------------
 
 
-def _line(prefix: str, name: str, value: str, end: str) -> str:
+def _copied_side(name: str, value: str, written: str, shell: bool) -> str:
+    """The right-hand side of a file that has ``$`` in its value, to copy as it stands there.
+
+    Other quotes would keep a program from putting the other variable in.
+    """
+    usable = checkup.values(f"{name}={written}").get(name) == value
+    usable = usable and not re.search(r"\$\(|`", written)
+    if usable and shell:
+        usable = written[:1] in {'"', "'"} or bool(re.fullmatch(r"[\w./:@%+,=^${}-]+", written))
+    if not usable:
+        raise LibraryError(f"{name} has to be added by hand, because of the $ in its value.")
+    return written
+
+
+def _line(prefix: str, name: str, value: str, end: str, written: str | None = None) -> str:
+    """``written`` is how the file that the value comes from has it, for a value with ``$``."""
+    if written is not None:
+        return f"{prefix}{name}={_copied_side(name, value, written, 'export' in prefix)}{end}"
     text = checkup.quoted(value, shell := "export" in prefix)
     if shell and text[0] == '"' and re.search("[$`]", text):
         # A shell would run or replace a part of it.
@@ -299,10 +318,39 @@ def _append(change: Change, lines: list[str], added: list[tuple[str, dict[str, A
     )
 
 
-def _set(target: Path, wanted: dict[str, str], whole: dict[str, str] | None = None) -> list[Change]:
+def _pairs(name: str, value: str, written: str | None) -> list[tuple[str, str]]:
+    """What is shortened in a line that is shown."""
+    hint = _hint(name, value)
+    if written is None:
+        return [(value, hint)]
+    return [(written, hint)] if hint != value else []
+
+
+def referred_first(wanted: dict[str, str]) -> list[str]:
+    """The names, those that others refer to first: some programs read from the top."""
+    order: dict[str, None] = {}
+
+    def place(name: str, behind: frozenset[str]) -> None:
+        for other in REFERENCE.findall(wanted[name]):
+            if other in wanted and other not in order and other not in behind:
+                place(other, behind | {name})
+        order.setdefault(name)
+
+    for name in wanted:
+        place(name, frozenset())
+    return list(order)
+
+
+def _set(
+    target: Path,
+    wanted: dict[str, str],
+    whole: dict[str, str] | None = None,
+    written: dict[str, str] | None = None,
+) -> list[Change]:
     """Set variables in a file: in their own line when there is one, else at the end.
 
-    ``whole`` has the complete lines of variables that come back just as they were.
+    ``whole`` has the complete lines of variables that come back just as they were. ``written``
+    is as for ``_line``.
     """
     try:
         lines = envwrite.read(target)
@@ -312,10 +360,12 @@ def _set(target: Path, wanted: dict[str, str], whole: dict[str, str] | None = No
     change, added = Change(str(target), ""), []
     present = {item.name: item for item in items if item.name and not item.commented}
     script, whole = _is_script(target, lines, present.values()), whole or {}
-    for name, value in wanted.items():
-        item, hints = present.get(name), [(value, _hint(name, value))]
+    written = written or {}
+    for name in referred_first(wanted):
+        value, side = wanted[name], written.get(name)
+        item, hints = present.get(name), _pairs(name, value, side)
         if item is None:
-            line = whole.get(name) or _line("export " if script else "", name, value, "")
+            line = whole.get(name) or _line("export " if script else "", name, value, "", side)
             added.append((line, _show(0, None, line, hints)))
             continue
         old = lines[item.line - 1]
@@ -325,7 +375,7 @@ def _set(target: Path, wanted: dict[str, str], whole: dict[str, str] | None = No
         prefix = re.match(r"\ufeff?(\s*(?:export\s+)?)", old).group(1)
         before = item.value.reveal() if item.value is not None else ""
         end = (_comment(old, before) if item.value is not None else "") + envwrite.ending(old)
-        new = mark + _line(prefix, name, value, end)
+        new = mark + _line(prefix, name, value, end, side)
         if name in whole:
             new = mark + whole[name] + envwrite.ending(old)
         if new == old:
@@ -342,13 +392,17 @@ def _set(target: Path, wanted: dict[str, str], whole: dict[str, str] | None = No
 
 
 def _from_example(
-    example: str, wanted: dict[str, str], blank: set[str] = frozenset()
+    example: str,
+    wanted: dict[str, str],
+    blank: set[str] = frozenset(),
+    sides: dict[str, str] | None = None,
 ) -> tuple[str, list[dict]]:
     """The text of a new file made from an example, and how its filled lines are shown.
 
     ``blank`` are variables of the example whose value is left out.
     """
     lines, shown, written = example.lstrip(envwrite.BOM).splitlines(keepends=True), [], set()
+    sides = sides or {}
     end = next((envwrite.ending(line) for line in lines if envwrite.ending(line)), os.linesep)
     for item in assignments("".join(lines)):
         if item.commented or item.end_line != item.line or item.name not in {*wanted, *blank}:
@@ -358,17 +412,22 @@ def _from_example(
         if item.name not in wanted:
             lines[item.line - 1] = f"{prefix}{item.name}={envwrite.ending(old) or end}"
             continue
-        value = wanted[item.name]
-        lines[item.line - 1] = _line(prefix, item.name, value, envwrite.ending(old) or end)
-        hints = [(value, _hint(item.name, value))]
+        value, side = wanted[item.name], sides.get(item.name)
+        # A line that already says this stays as the example writes it.
+        if side is None or item.value is None or item.value.reveal() != value:
+            lines[item.line - 1] = _line(
+                prefix, item.name, value, envwrite.ending(old) or end, side
+            )
+        hints = _pairs(item.name, value, side)
         shown.append(_show(item.line, None, lines[item.line - 1], hints))
         written.add(item.name)
     if lines and not envwrite.ending(lines[-1]):
         lines[-1] += end
-    for name, value in wanted.items():
+    for name in referred_first(wanted):
         if name not in written:
-            lines.append(_line("", name, value, end))
-            shown.append(_show(len(lines), None, lines[-1], [(value, _hint(name, value))]))
+            value, side = wanted[name], sides.get(name)
+            lines.append(_line("", name, value, end, side))
+            shown.append(_show(len(lines), None, lines[-1], _pairs(name, value, side)))
     return "".join(lines), shown
 
 
@@ -381,23 +440,33 @@ def _listing(text: str) -> list[dict]:
     ]
 
 
-def _values(library: Library, choices: dict[str, dict], example: dict[str, str]) -> dict[str, str]:
-    wanted = {}
+def _values(
+    library: Library, choices: dict[str, dict], text: str
+) -> tuple[dict[str, str], dict[str, str]]:
+    """The value of each choice, and how it is written where one from a file has ``$``.
+
+    ``text`` is the example file.
+    """
+    wanted, sides, example = {}, {}, checkup.values(text)
     for name, choice in choices.items():
+        written = None
         if not re.fullmatch(r"[A-Za-z_]\w{0,199}", name):
             raise LibraryError("A name has letters, digits and _ only.")
         if choice.get("key"):
             key = library.key(choice["key"])
             value = key["username"] if choice.get("user") else library.reveal(key["id"])
         elif choice.get("example"):
-            value = example.get(name)
+            value, written = example.get(name), checkup.right_sides(text).get(name, "")
         else:
             value = (choice.get("text") or "").strip()
+            written = choice.get("written")
         if value:
             wanted[name] = value
+            if written is not None and "$" in value:
+                sides[name] = written
     if not wanted:
         raise LibraryError("Choose or type at least one value.")
-    return wanted
+    return wanted, sides
 
 
 def _not_from_example(library: Library, text: str, choices: dict[str, dict]) -> set[str]:
@@ -447,14 +516,14 @@ def fill(
             text = text_of(path)
         except (OSError, EnvFileError):
             raise LibraryError(f"{path.name} could not be read.") from None
-    wanted = _values(library, values, checkup.values(text))
+    wanted, sides = _values(library, values, text)
     examples = {name for name, choice in values.items() if choice.get("example")}
     prepared = Prepared(project, trusted=set(trusted), examples=examples)
     if target.exists():
-        prepared.changes = _set(target, wanted)
+        prepared.changes = _set(target, wanted, written=sides)
     else:
         blank = _not_from_example(library, text, values) if text else set()
-        prepared.created = [(target, *_from_example(text, wanted, blank))]
+        prepared.created = [(target, *_from_example(text, wanted, blank, sides))]
     return prepared
 
 

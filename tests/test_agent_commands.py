@@ -10,7 +10,7 @@ import pytest
 from agent_world import ANOTHER_OPENAI, GROQ, RESEND, git, write
 from test_recognize import CLAUDE, HEX, OPENAI, fake
 
-from quotamesh import autostart, cli_agent
+from quotamesh import autostart, cli_agent, fill
 from quotamesh.envfile import parse_env
 
 world = agent_world.world
@@ -136,6 +136,62 @@ def test_a_fresh_worktree_gets_what_the_main_checkout_has(world, tmp_path):
     found = world.json("keys", "--yes", "--json", folder=second)
     assert world.statuses(found)["OPENAI_API_KEY"] == ("missing", None)
     assert OPENAI not in (second / ".env").read_text()
+
+
+REFERRING = (
+    "APP_NAME=shop\n"
+    "API_HOST=db.internal\n"
+    'MAIL_FROM_NAME="${APP_NAME}"\n'
+    "DATABASE_NAME=shop\n"
+    "BASE_PATH=/srv/${DATABASE_NAME}/$APP_NAME  # where files go\n"
+    "LITERAL_SIGNS='pa$word'\n"
+    'WHEN="$(date)"\n'
+)
+
+
+def test_a_value_with_references_is_copied_as_the_example_writes_it(world):
+    write(world.shop / ".env.example", REFERRING)
+    write(world.shop / ".env", "")
+    result = world.run("keys", "--yes")
+    lines = (world.shop / ".env").read_text().splitlines()
+    assert 'MAIL_FROM_NAME="${APP_NAME}"' in lines
+    assert "BASE_PATH=/srv/${DATABASE_NAME}/$APP_NAME  # where files go" in lines
+    assert "LITERAL_SIGNS='pa$word'" in lines
+    # What is referred to stands above, for programs that read from the top.
+    at = [line.split("=")[0] for line in lines]
+    assert at.index("DATABASE_NAME") < at.index("BASE_PATH") > at.index("APP_NAME")
+    assert at.index("APP_NAME") < at.index("MAIL_FROM_NAME")
+    # A part that a shell would run is left to the person.
+    assert "WHEN" not in at and "WHEN has to be added to .env by hand." in result.output
+
+
+def test_a_worktree_keeps_references_as_the_main_checkout_writes_them(world):
+    url = 'DATABASE_URL="postgres://app:Pa55word-x9@${HOST}/shop"'
+    write(world.shop / ".env", f"HOST=db\n{url}\nOPENAI_API_KEY={OPENAI}\n")
+    write(world.shop / ".gitignore", ".env\n")
+    git(world.shop, "add", ".gitignore", ".env.example", "server.js")
+    git(world.shop, "commit", "-qm", "start")
+    world.run("keys", "--check")
+    tree = world.shop / ".claude/worktrees/feature"
+    git(world.shop, "worktree", "add", "-q", str(tree))
+    world.run("keys", "--yes", folder=tree)
+    lines = (tree / ".env").read_text().splitlines()
+    assert lines.index("HOST=db") < lines.index(url)
+
+
+@pytest.mark.parametrize("there", [True, False])
+def test_the_check_up_keeps_references_too(world, there):
+    write(world.shop / ".env.example", 'APP_NAME=shop\nMAIL_FROM_NAME="${APP_NAME}"\n')
+    target = world.shop / ".env"
+    target.unlink() if not there else write(target, "")
+    library = world.library()
+    world.run("keys", "--check")
+    project = library.project_at(world.shop)["id"]
+    values = {name: {"example": True} for name in ("APP_NAME", "MAIL_FROM_NAME")}
+    options = {"file": ".env", "template": ".env.example", "values": values}
+    prepared = fill.prepare(library, project, "fill", options)
+    prepared.apply(library, prepared.version(library))
+    assert target.read_text().splitlines() == ["APP_NAME=shop", 'MAIL_FROM_NAME="${APP_NAME}"']
 
 
 @pytest.mark.parametrize("command", [["keys"], ["connect"]])

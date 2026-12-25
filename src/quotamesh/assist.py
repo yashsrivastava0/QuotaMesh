@@ -241,6 +241,7 @@ class Want:
 
     file: str
     example: str | None = None
+    written: str = ""  # how the example file writes it
 
 
 def _plain_name(name: str) -> bool:
@@ -279,8 +280,20 @@ def _values_of(path: Path) -> dict[str, str]:
         return {}
 
 
-def _other_copy(library: Library, project: dict[str, Any], root: Path) -> dict[str, dict]:
-    """What another copy of the same repository has, such as the main checkout of a worktree."""
+def _sides_of(path: Path) -> dict[str, str]:
+    try:
+        return checkup.right_sides(text_of(path))
+    except (OSError, EnvFileError):
+        return {}
+
+
+def _other_copy(
+    library: Library, project: dict[str, Any], root: Path
+) -> tuple[dict[str, dict], dict[str, dict]]:
+    """What another copy of the same repository has, such as the main checkout of a worktree.
+
+    For each file the values, and how they are written there.
+    """
     found = care._source(library, project)
     identifiers = [row["id"] for row in found["files"]] if found else []
     if not identifiers and (shared := gitinfo.exclude(root)):
@@ -296,20 +309,24 @@ def _other_copy(library: Library, project: dict[str, Any], root: Path) -> dict[s
                         (other["id"],),
                     )
                 ]
-    result = {}
+    result, sides = {}, {}
     for identifier in identifiers:
         kept = library.kept_file(identifier)
         result[kept["file"]] = checkup.values(kept["content"])
-    return result
+        sides[kept["file"]] = checkup.right_sides(kept["content"])
+    return result, sides
 
 
-def _copied(copies: Mapping[str, Mapping[str, str]], file: str, folder: str, name: str) -> str:
+def _copied(
+    copies: Mapping[str, Mapping[str, str]], file: str, folder: str, name: str
+) -> tuple[str, str]:
+    """The value of another copy and the file that has it there, or two empty strings."""
     beside = [other for other in sorted(copies, key=_order) if other.rpartition("/")[0] == folder]
     for other in [file, *reversed(beside)]:
         value = copies.get(other, {}).get(name, "")
         if value and not is_placeholder(value) and not value.startswith(TOKEN_PREFIX):
-            return value
-    return ""
+            return value, other
+    return "", ""
 
 
 @dataclass
@@ -383,7 +400,7 @@ def _around(
             rows += [(n, v) for n, v in checkup.values(files[file]).items() if v]
     planned = {}
     for (folder, name), want in wanted.items():
-        copied = _copied(copies, want.file, folder, name)
+        copied, _ = _copied(copies, want.file, folder, name)
         if value := copied or want.example:
             planned[folder, name] = (value, not copied)
     together: dict[str, list[tuple[str, str]]] = {}
@@ -529,6 +546,7 @@ def _absent(
     keys: dict,
     report: Report,
     copies: dict,
+    sides: dict,
     folder: str,
     name: str,
     want: Want,
@@ -539,7 +557,8 @@ def _absent(
     if os.environ.get(name):
         return Variable(name, want.file, "ready", "shell", "set", named)
     row = Variable(name, want.file, "fill", service=named, service_id=known and known.id)
-    if copied := _copied(copies, want.file, folder, name):
+    copied, other = _copied(copies, want.file, folder, name)
+    if copied:
         saved = library.key_for_value(copied)
         view = keys.get(saved["id"]) if saved else None
         # A key that somebody else pays for stays where it is.
@@ -550,7 +569,8 @@ def _absent(
                 secret = _Secret(folder, name, copied, identifier, kind, view)
                 if stray := around.holds_back(library, secret):
                     return _held_back(row, stray, identifier)
-            row.source, row.choice = "other_copy", {"text": copied}
+            written = sides.get(other, {}).get(name, "")
+            row.source, row.choice = "other_copy", {"text": copied, "written": written}
             row.trusted = frozenset(around.trusted)
             row.secret = bool(view) or checkup.is_secret_name(name)
             if view:
@@ -574,7 +594,7 @@ def _absent(
         row.choice = {"text": secrets.token_urlsafe(48)}
         return row
     if want.example is not None and _preset(name, want.example):
-        row.source, row.choice = "example", {"text": want.example}
+        row.source, row.choice = "example", {"text": want.example, "written": want.written}
         return row
     row.status = "missing"
     row.get_url = known.manage_url or None if known else None
@@ -647,33 +667,40 @@ def inspect(
     present = _present(files)
 
     examples_by: dict[tuple[str, str], str] = {}
+    written_by: dict[tuple[str, str], str] = {}
     for template in templates:
         folder = template.parent.relative_to(root).as_posix()
+        sides = _sides_of(template)
         for name, value in _values_of(template).items():
-            examples_by.setdefault(("" if folder == "." else folder, name), value)
+            key = ("" if folder == "." else folder, name)
+            examples_by.setdefault(key, value)
+            written_by.setdefault(key, sides.get(name, ""))
     wanted: dict[tuple[str, str], Want] = {}
     for gap in care.missing(root, files, templates, unread):
         if checkup.mode(gap.template) != "local":
             continue
-        values = _values_of(root / gap.template)
+        values, sides = _values_of(root / gap.template), _sides_of(root / gap.template)
         folder = gap.target.rpartition("/")[0]
         for name in (*gap.needed, *gap.preset):
             if (folder, name) not in present and _plain_name(name):
-                wanted.setdefault((folder, name), Want(gap.target, values.get(name)))
+                want = Want(gap.target, values.get(name), sides.get(name, ""))
+                wanted.setdefault((folder, name), want)
     if read:
         default = ".env" if ".env" in files or ".env.local" not in files else ".env.local"
         for found in checkup.undefined(read, files, templates):
             name = found["name"]
             if checkup.is_secret_name(name) or service_for_name(name):
                 wanted.setdefault(("", name), Want(default))
-    copies = _other_copy(library, project, root) if project else {}
+    copies, copy_sides = _other_copy(library, project, root) if project else ({}, {})
     for file, values in copies.items():
         folder = file.rpartition("/")[0]
         if checkup.mode(file) != "local" or file in files or not (root / folder).is_dir():
             continue
         for name, value in values.items():
             if (folder, name) not in present and not is_placeholder(value) and _plain_name(name):
-                wanted.setdefault((folder, name), Want(file, examples_by.get((folder, name))))
+                key = (folder, name)
+                want = Want(file, examples_by.get(key), written_by.get(key, ""))
+                wanted.setdefault(key, want)
 
     keys = {key["id"]: key for key in library.all_keys()}
     around = _around(files, copies, wanted)
@@ -686,7 +713,7 @@ def inspect(
             around.secrets.append(_Secret(folder, name, value, identifier, kind, saved))
     for (folder, name), want in wanted.items():
         if (folder, name) not in present:
-            row = _absent(library, keys, report, copies, folder, name, want, around)
+            row = _absent(library, keys, report, copies, copy_sides, folder, name, want, around)
             report.variables.append(row)
     _hold_back_addresses(library, report, around)
     tracked = _tracked(root)
@@ -761,7 +788,10 @@ def apply(library: Library, project: dict, rows: list[Variable]) -> dict[str, An
         if _write(library, project, file, {row.name: row.choice for row in group}, trusted):
             added += group
             continue
-        for row in group:  # one value that has to be typed by hand must not stop the others
+        by_name = {row.name: row for row in group}
+        texts = {row.name: row.choice.get("text") or "" for row in group}
+        # One value that has to be typed by hand must not stop the others.
+        for row in (by_name[name] for name in fill.referred_first(texts)):
             one = {row.name: row.choice}
             (added if _write(library, project, file, one, trusted) else failed).append(row)
     ignored = _keep_out(library, project) if exposed and added else []
