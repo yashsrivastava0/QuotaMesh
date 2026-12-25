@@ -10,10 +10,11 @@ import contextlib
 import os
 import secrets
 import shutil
+from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path
 
-from quotamesh.envfile import MAX_BYTES, EnvFileError
+from quotamesh.envfile import EnvFileError, assignments, contents
 
 BOM = "\ufeff"
 
@@ -33,12 +34,18 @@ def ending(line: str) -> str:
 
 def read(path: Path) -> list[str]:
     """Lines with their endings; the first one keeps a byte order mark."""
+    if path.is_symlink():  # writing would put a file of its own in its place
+        raise EnvFileError(f"{path.name} is a link to a file in another place.")
     try:
-        content = path.read_bytes()
-        if len(content) > MAX_BYTES:
-            raise EnvFileError(f"{path.name} is larger than 64 KiB")
-        return content.decode("utf-8").splitlines(keepends=True)
-    except (OSError, UnicodeDecodeError):
+        return contents(path).decode("utf-8").splitlines(keepends=True)
+    except UnicodeDecodeError:
+        raise EnvFileError(
+            f"{path.name} is not saved as UTF-8, so QuotaMesh does not change it. "
+            "Save it as UTF-8 in your editor first."
+        ) from None
+    except EnvFileError as exc:
+        raise EnvFileError(f"{path.name}: {exc}.") from None
+    except OSError:
         raise EnvFileError(f"{path.name} could not be read") from None
 
 
@@ -82,24 +89,58 @@ def apply(lines: list[str], edits: list[Edit]) -> list[str]:
     return result
 
 
-def undo(lines: list[str], edits: list[Edit]) -> tuple[list[str], int]:
-    """Put the old lines back wherever the new ones still are. Returns (lines, not found).
+def pair(line: str) -> tuple[str, str]:
+    """The variable and the value of one line, also of one that is a comment."""
+    found = (i for i in assignments(line.lstrip(BOM)) if i.value is not None)
+    return next(((item.name, item.value.reveal()) for item in found), ("", ""))
 
-    Lines are found by content, so changes made elsewhere in the file since then survive.
+
+def names(edits: list[Edit]) -> set[str]:
+    return {pair(edit.new)[0] for edit in edits}
+
+
+def undo(
+    lines: list[str], edits: list[Edit], others: Collection[str] = ()
+) -> tuple[list[str], list[Edit]]:
+    """Put the old lines back wherever the new ones still are. Returns (lines, edits not undone).
+
+    A line is found by its content, otherwise by its variable and value, and at last by the value
+    when only one line has it, so what else was changed since then survives. ``others`` are
+    variables with the same value that these edits are not about.
     """
-    result, missed = list(lines), 0
+    result, missed = list(lines), []
+    taken = {*others, *names(edits)}
     for edit in sorted(edits, key=lambda e: (e.line, e.old is not None)):
-        wanted = edit.new.lstrip(BOM).rstrip("\r\n")
+        wanted, (name, value) = edit.new.lstrip(BOM).rstrip("\r\n"), pair(edit.new)
         places = [i for i, line in enumerate(result) if line.lstrip(BOM).rstrip("\r\n") == wanted]
+        same = bool(places)
         if not places:
-            missed += 1
+            pairs = [pair(line) if value in line else ("", "") for line in result]
+            places = [i for i, found in enumerate(pairs) if found == (name, value)]
+            alone = [i for i, found in enumerate(pairs) if found[1] == value]
+            alone = [i for i in alone if pairs[i][0] not in taken]
+            places = places or (alone if len(alone) == 1 else [])
+        if not places:
+            missed.append(edit)
             continue
         index = min(places, key=lambda i: abs(i - (edit.line - 1)))
-        mark = BOM if result[index].startswith(BOM) else ""
+        line = result[index]
+        mark = BOM if line.startswith(BOM) else ""
         if edit.old is None:
             del result[index]
             if mark and result:
                 result[0] = mark + result[0]
-        else:
-            result[index] = mark + edit.old.lstrip(BOM).rstrip("\r\n") + ending(result[index])
+            continue
+        whole = mark + edit.old.lstrip(BOM).rstrip("\r\n") + ending(line)
+        if not same:
+            before, sign, rest = line.partition("=")
+            old = pair(edit.old)[1]
+            line = before + sign + rest.replace(value, old, 1)
+        result[index] = whole if same or pair(line)[1] != old else line
     return result, missed
+
+
+def holds(lines: list[str], edit: Edit, others: Collection[str] = ()) -> bool:
+    """Whether a line still has the new value of this edit."""
+    value = pair(edit.new)[1]
+    return any(value in line and pair(line)[0] not in others for line in lines)

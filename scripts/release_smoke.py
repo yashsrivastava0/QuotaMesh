@@ -70,6 +70,7 @@ class Installed:
             capture_output=True,
             text=True,
             encoding="utf-8",
+            errors="replace",  # Windows saves output in another encoding
             timeout=120,
             check=True,
         ).stdout.strip()
@@ -89,7 +90,7 @@ class Installed:
         return process
 
     def log(self, name):
-        return (self.directory / (name + ".log")).read_text(encoding="utf-8")
+        return (self.directory / (name + ".log")).read_text(encoding="utf-8", errors="replace")
 
     @staticmethod
     def stop(process, timeout=15):
@@ -180,7 +181,8 @@ def demo(installed):
         page = client.get(re.search(r"http\S+/bootstrap\?token=\S+", log)[0], follow_redirects=True)
         assert page.status_code == 200 and "<h1" not in page.text
         assets = re.findall(r'(?:src|href)="(/static/[^"]+)"', page.text)
-        assert len(assets) == 9, assets
+        scripts = Path(__file__).parents[1].glob("src/quotamesh/ui/static/*.js")
+        assert len(assets) == len(list(scripts)) + 2, assets  # with the styles and the icon
         for path in assets:
             assert client.get(path).status_code == 200, path
         projects = Path(re.search(r"Sample projects: (.+)", log)[1].strip())

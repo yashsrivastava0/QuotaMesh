@@ -31,11 +31,32 @@ from quotamesh.vault import (
 )
 
 LOG = logging.getLogger("quotamesh")
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 8
 
 
 def utc_now() -> str:
     return datetime.now(UTC).isoformat()
+
+
+def later(*moments: str | None) -> str:
+    """Now, or just after these moments when the clock of another device was ahead.
+
+    The latest change wins on every device, so a change has to be later than what it changes.
+    """
+    after = [datetime.fromisoformat(m) + timedelta(microseconds=1) for m in moments if m]
+    return max([utc_now(), *(moment.isoformat() for moment in after)])
+
+
+def identity(
+    kind: str, service: str, username: str | None, value: str, site: str | None = None
+) -> str:
+    """What makes a saved entry the same one again.
+
+    That is its value, except that two logins may share a password, and two services an ID.
+    """
+    if kind == "password" and (username or site):
+        return "\0".join(["password", (username or "").lower(), value, *([site] if site else [])])
+    return f"id\0{service}\0{value}" if kind == "id" else value
 
 
 class _ThreadConnection:
@@ -361,6 +382,16 @@ class Store:
                 conn.execute("PRAGMA user_version=6")
             else:
                 self.vault = self._open_vault(conn)
+            if version < 7:
+                if not conn.in_transaction:
+                    conn.execute("BEGIN IMMEDIATE")
+                self._migrate_accounts(conn)
+                conn.execute("PRAGMA user_version=7")
+            if version < 8:
+                if not conn.in_transaction:
+                    conn.execute("BEGIN IMMEDIATE")
+                self._migrate_care(conn)
+                conn.execute("PRAGMA user_version=8")
         if os.name != "nt":
             self.path.chmod(0o600)
 
@@ -451,6 +482,112 @@ class Store:
         )
         if upgrade and rows:
             self._set(conn, "scrub_pending", "1")
+
+    def _migrate_accounts(self, conn: sqlite3.Connection) -> None:
+        """Schema v7: tags, accounts, end dates, kept .env files and other devices."""
+        for table, columns in {
+            "credentials": (
+                "uid TEXT NOT NULL DEFAULT ''",  # the same on every device
+                "tags TEXT NOT NULL DEFAULT '[]'",
+                "variable TEXT",  # the name it was found or pasted under
+                "email TEXT",
+                "site TEXT",  # the website of a login
+                "account_json TEXT",  # what the service itself reports
+                "login_id INTEGER",  # the saved password of this account
+                "expires_at TEXT",
+                "expires_source TEXT",  # service, value or entered
+                "testable INTEGER NOT NULL DEFAULT 1",
+                "edited_at TEXT",  # last change made by the person, for other devices
+            ),
+            "project_profiles": ("remote TEXT", "git_email TEXT"),
+            "sightings": ("tracked INTEGER NOT NULL DEFAULT 0",),  # the file is in Git
+            "folders": ("read_at TEXT",),  # start of the last scan; code is re-read since then
+        }.items():
+            for column in columns:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
+        for statement in (
+            """CREATE TABLE devices (
+                id TEXT PRIMARY KEY, name TEXT NOT NULL, system TEXT NOT NULL DEFAULT '',
+                synced_at TEXT NOT NULL
+            )""",
+            """CREATE TABLE remote_places (
+                device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+                credential_id INTEGER NOT NULL REFERENCES credentials(id) ON DELETE CASCADE,
+                project TEXT NOT NULL, remote TEXT, file TEXT NOT NULL, line INTEGER NOT NULL,
+                name TEXT NOT NULL, commented INTEGER NOT NULL DEFAULT 0
+            )""",
+            "CREATE INDEX remote_places_key ON remote_places(credential_id)",
+            # Copies of .env files, sealed. Without a device they are this computer's own.
+            """CREATE TABLE env_files (
+                id INTEGER PRIMARY KEY,
+                device_id TEXT REFERENCES devices(id) ON DELETE CASCADE,
+                project_id INTEGER REFERENCES project_profiles(id) ON DELETE CASCADE,
+                project TEXT NOT NULL, remote TEXT, file TEXT NOT NULL, content TEXT NOT NULL,
+                digest TEXT NOT NULL, saved_at TEXT NOT NULL, current INTEGER NOT NULL DEFAULT 1
+            )""",
+            "CREATE INDEX env_files_project ON env_files(project_id)",
+        ):
+            conn.execute(statement)
+        from quotamesh.library import facts_of
+
+        for row in conn.execute(
+            "SELECT c.*,s.secret_value,(SELECT name FROM sightings g WHERE g.credential_id=c.id "
+            "ORDER BY g.id LIMIT 1) AS variable_name FROM credentials c "
+            "LEFT JOIN secrets s ON s.credential_id=c.id"
+        ).fetchall():
+            values: dict[str, Any] = {
+                "uid": secrets.token_hex(12),
+                "variable": row["variable_name"],
+            }
+            if row["secret_value"] is not None:
+                value = self.vault.open(row["secret_value"], f"credential:{row['id']}")
+                values |= facts_of(row["variable_name"] or "KEY", value, row)
+                same = identity(row["kind"], row["provider_id"], row["username"], value)
+                values["digest"] = self.vault.digest(same)
+                if not values["testable"]:
+                    # Earlier versions sent these to the check and showed them as rejected.
+                    values |= {"status": "ACTIVE", "status_reason": None}
+                    values |= {"checked_at": None, "next_check_at": None}
+            conn.execute(
+                "UPDATE credentials SET " + ",".join(k + "=?" for k in values) + " WHERE id=?",
+                [*values.values(), row["id"]],
+            )
+
+    def _migrate_care(self, conn: sqlite3.Connection) -> None:
+        """Schema v8: the check-up of projects, replaced keys, reminders and what was waved off."""
+        for table, column in (
+            ("credentials", "replaced_at TEXT"),  # another key took over in the files
+            ("credentials", "renew_at TEXT"),  # when the person wants to change it
+            ("credentials", "credit_ends_at TEXT"),
+            ("credentials", "paid_at TEXT"),  # the person has just paid, so look again soon
+            ("credentials", "sign_in TEXT"),  # with Google, GitHub, an email address
+            ("credentials", "arrived_at TEXT"),  # when another device's value came to this one
+            ("project_profiles", "checkup TEXT"),  # see care.py; names only
+            ("folders", "unread TEXT"),  # files the last scan could not read: [{file, why}]
+            # Which of the other device's projects it is, as two may have the same name.
+            ("remote_places", "origin TEXT"),
+            ("env_files", "origin TEXT"),
+        ):
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
+        # Notices the person does not want to see again.
+        conn.execute("CREATE TABLE waved_off (subject TEXT PRIMARY KEY, created_at TEXT NOT NULL)")
+        # Whom a key was shared with, as typed when sharing.
+        conn.execute(
+            """CREATE TABLE given (
+                credential_id INTEGER NOT NULL REFERENCES credentials(id) ON DELETE CASCADE,
+                person TEXT NOT NULL, created_at TEXT NOT NULL,
+                PRIMARY KEY (credential_id, person)
+            )"""
+        )
+        # Before, the preview of an address showed all of a webhook.
+        for row in conn.execute(
+            "SELECT c.id,c.kind,s.secret_value FROM credentials c JOIN secrets s "
+            "ON s.credential_id=c.id WHERE c.hint LIKE 'http%' AND s.secret_value IS NOT NULL"
+        ).fetchall():
+            value = self.vault.open(row["secret_value"], f"credential:{row['id']}")
+            conn.execute(
+                "UPDATE credentials SET hint=? WHERE id=?", (mask(value, row["kind"]), row["id"])
+            )
 
     @staticmethod
     def _set(conn: sqlite3.Connection, key: str, value: str | None) -> None:
@@ -554,9 +691,7 @@ class Store:
 
     def _reject_duplicate(self, conn, provider, base_url, secret, env, exclude=0):
         if self._find_duplicate(conn, provider, base_url, secret, env, exclude) is not None:
-            raise DuplicateCredential(
-                "This key is already saved."
-            )
+            raise DuplicateCredential("This key is already saved.")
 
     def gateway_key(self) -> str:
         path = self.data_dir / "gateway-key"
@@ -685,7 +820,8 @@ class Store:
                 self._opened(r)
                 for r in conn.execute(
                     "SELECT c.*,s.secret_value,s.env_name FROM credentials c "
-                    "JOIN secrets s ON c.id=s.credential_id WHERE c.deleted_at IS NULL"
+                    "JOIN secrets s ON c.id=s.credential_id "
+                    "WHERE c.deleted_at IS NULL AND c.kind!='id'"
                 )
             ]
             states = {
@@ -717,6 +853,7 @@ class Store:
         secret = values.pop("secret_value")
         env = values.pop("env_name")
         values.update(
+            uid=secrets.token_hex(12),
             created_at=now,
             updated_at=now,
             **(self._identity(secret, env) | {k: values[k] for k in ("hint",) if k in values}),
@@ -785,10 +922,11 @@ class Store:
                 )
             ]
 
-    def delete_credential(self, identifier):
+    def delete_credential(self, identifier, at: str | None = None):
         with self.connection() as conn:
             row = conn.execute(
-                "SELECT 1 FROM credentials WHERE id=? AND deleted_at IS NULL", (identifier,)
+                "SELECT created_at,edited_at FROM credentials WHERE id=? AND deleted_at IS NULL",
+                (identifier,),
             ).fetchone()
             if not row:
                 raise LookupError("Credential not found")
@@ -796,7 +934,7 @@ class Store:
             conn.execute("DELETE FROM profile_targets WHERE credential_id=?", (identifier,))
             conn.execute(
                 "UPDATE credentials SET deleted_at=?,enabled=0,status='DISABLED' WHERE id=?",
-                (utc_now(), identifier),
+                (later(row["created_at"], row["edited_at"], at), identifier),
             )
             conn.execute("DELETE FROM secrets WHERE credential_id=?", (identifier,))
 

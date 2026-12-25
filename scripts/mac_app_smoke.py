@@ -156,6 +156,7 @@ def main():
             key = found["keys"][0]["id"]
             client.post(f"/api/desktop/keys/{key}/copy").raise_for_status()
             assert run("pbpaste") == value
+            copied = time.monotonic()
             passed("copy reaches the clipboard")
 
             agent = home / "Library/LaunchAgents/io.github.yashsrivastava0.quotamesh.plist"
@@ -182,15 +183,18 @@ def main():
                 ):
                     asking = threading.Thread(
                         target=lambda name=name, body=body: answers.append(
-                            client.post(f"/api/desktop/{name}", json=body, timeout=60).json()
+                            client.post(f"/api/desktop/{name}", json=body, timeout=90).json()
                         )
                     )
                     asking.start()
                     time.sleep(3)
                     shot(f"dialog-{name}")
                     assert asking.is_alive(), f"no {name} dialog: {answers}"
-                    ui("key code 53")
-                    asking.join(30)
+                    for _ in range(12):  # on a slow machine the dialog may not listen yet
+                        ui("key code 53")
+                        asking.join(6)
+                        if not asking.is_alive():
+                            break
                 assert answers == [{"path": None}, {"saved": False}], answers
                 passed("the menu, the folder dialog and the save dialog work and can be cancelled")
                 menu("File", "Close Window")
@@ -204,6 +208,10 @@ def main():
                 passed("the Dock brings the window back")
             else:
                 print("--  menus and dialogs not tried: this terminal may not control the Mac")
+
+            time.sleep(max(0, copied + 65 - time.monotonic()))
+            assert run("pbpaste") == ""
+            passed("a copied key leaves the clipboard after a minute")
 
             quit_app()
             passed("quit stops everything")

@@ -18,6 +18,7 @@ import json
 import os
 import re
 import secrets
+import zlib
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -32,6 +33,7 @@ KEY_FILE = "vault.key"
 SEALED = "v1:"
 RECOVERY_FORMAT = "quotamesh-recovery"
 MIN_PASSPHRASE = 8
+MAX_UNPACKED = 64 * 1024 * 1024
 # Scrypt cost for the recovery passphrase: about 128 MB and well under a second.
 SCRYPT = {"n": 2**17, "r": 8, "p": 1}
 
@@ -157,16 +159,27 @@ def load_master(data_dir: Path, vault_id: str, location: str) -> bytes:
         raise VaultError(MISSING_KEY) from None
 
 
+# A path of plain words, such as /api/v1/users. Anything else in an address may be a secret.
+WORDS = r"(?:/(?:[a-z_-]{1,20}|v\d\w{0,8}))*/?"
+
+
 def mask(value: str, kind: str = "ai") -> str:
-    """A recognisable but useless preview, such as ``sk-ant-…x9Qz``."""
+    """A recognisable but useless preview, such as ``sk-ant-…x9Qz``. IDs are shown as they are."""
+    if kind == "id" and not re.search(r"//[^/@]*:[^/@]*@", value):
+        return value[:120]
     if "://" in value:
         try:
             url = urlsplit(value)
             host = url.hostname or ""
         except ValueError:
             return "••••••"
-        user = f"{url.username}@" if url.username else ""
-        return f"{url.scheme}://{user}{host}{url.path}"[:80]
+        user, path = url.username or "", url.path
+        if url.scheme.lower() in {"http", "https"}:
+            # A webhook's path is its secret, and a token may stand where the user name belongs.
+            user = "…" if len(user) > 15 else user
+            if not re.fullmatch(WORDS, path):
+                path = "/…" + (path[-4:] if len(path) > 16 else "")
+        return f"{url.scheme}://{user and user + '@'}{host}{path}"[:80]
     if value.startswith("-----BEGIN"):
         return value.split("-----")[1].removeprefix("BEGIN ").capitalize()[:40]
     if kind in {"password", "app"} or len(value) < 16:
@@ -175,9 +188,50 @@ def mask(value: str, kind: str = "ai") -> str:
     return (prefix.group() if prefix else value[:3]) + "…" + value[-4:]
 
 
-def _recovery_cipher(passphrase: str, salt: bytes, cost: dict[str, int]) -> AESGCM:
+def derive_key(passphrase: str, salt: bytes, cost: dict[str, int] = SCRYPT) -> bytes:
+    """A key from something a person can type. Slow on purpose, so guessing is slow too."""
+    # Bound the cost so a crafted file cannot exhaust memory.
+    if not (2 <= cost["n"] <= 2**20 and 1 <= cost["r"] <= 16 and 1 <= cost["p"] <= 4):
+        raise ValueError("Unexpected cost")
     kdf = Scrypt(salt=salt, length=32, n=cost["n"], r=cost["r"], p=cost["p"])
-    return AESGCM(kdf.derive(passphrase.encode("utf-8")))
+    return kdf.derive(passphrase.encode("utf-8"))
+
+
+# Without letters and digits that look alike, because people read a code from another screen.
+CODE_LETTERS = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
+
+
+def new_code(groups: int = 4) -> str:
+    """``K7QM-2XHD-…``: about 20 bits for each group of four."""
+    return "-".join("".join(secrets.choice(CODE_LETTERS) for _ in range(4)) for _ in range(groups))
+
+
+def typed_code(text: str) -> str:
+    """A code as it was made, whatever spaces, dashes or small letters were typed."""
+    letters = re.sub(r"[^0-9A-Z]", "", text.upper())
+    return "-".join(letters[i : i + 4] for i in range(0, len(letters), 4))
+
+
+def pack(payload: dict, key: bytes, purpose: str) -> bytes:
+    """Compressed and encrypted JSON. ``purpose`` must be the same when it is opened."""
+    nonce = secrets.token_bytes(12)
+    plain = zlib.compress(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
+    return nonce + AESGCM(key).encrypt(nonce, plain, purpose.encode())
+
+
+def unpack(content: bytes, key: bytes, purpose: str) -> dict:
+    try:
+        plain = AESGCM(key).decrypt(content[:12], content[12:], purpose.encode())
+        reader = zlib.decompressobj()
+        text = reader.decompress(plain, MAX_UNPACKED)
+        if reader.unconsumed_tail:
+            raise ValueError("Too large")
+        found = json.loads(text)
+    except (InvalidTag, ValueError, zlib.error):
+        raise VaultError("It could not be opened. The code is wrong or it is damaged.") from None
+    if not isinstance(found, dict):
+        raise VaultError("It could not be opened. The code is wrong or it is damaged.")
+    return found
 
 
 def write_recovery(payload: dict, passphrase: str) -> bytes:
@@ -186,7 +240,7 @@ def write_recovery(payload: dict, passphrase: str) -> bytes:
         raise ValueError(f"Use a passphrase of at least {MIN_PASSPHRASE} characters.")
     salt, nonce = secrets.token_bytes(16), secrets.token_bytes(12)
     header = {"format": RECOVERY_FORMAT, "version": 1, "scrypt": SCRYPT}
-    cipher = _recovery_cipher(passphrase, salt, SCRYPT)
+    cipher = AESGCM(derive_key(passphrase, salt))
     sealed = cipher.encrypt(nonce, json.dumps(payload).encode(), RECOVERY_FORMAT.encode())
     body = {
         name: base64.b64encode(raw).decode("ascii")
@@ -198,16 +252,10 @@ def write_recovery(payload: dict, passphrase: str) -> bytes:
 def read_recovery(content: bytes, passphrase: str) -> dict:
     try:
         outer = json.loads(content)
-        cost = outer["scrypt"]
-        # Bound the cost so a crafted file cannot exhaust memory.
-        if (
-            outer["format"] != RECOVERY_FORMAT
-            or outer["version"] != 1
-            or not (2 <= cost["n"] <= 2**20 and 1 <= cost["r"] <= 16 and 1 <= cost["p"] <= 4)
-        ):
+        if outer["format"] != RECOVERY_FORMAT or outer["version"] != 1:
             raise VaultError("This is not a QuotaMesh recovery file.")
         salt, nonce, data = (base64.b64decode(outer[k]) for k in ("salt", "nonce", "data"))
-        cipher = _recovery_cipher(passphrase, salt, cost)
+        cipher = AESGCM(derive_key(passphrase, salt, outer["scrypt"]))
     except (ValueError, KeyError, TypeError, binascii.Error):
         raise VaultError("This is not a QuotaMesh recovery file.") from None
     try:

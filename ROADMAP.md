@@ -1,6 +1,36 @@
 # QuotaMesh product roadmap
 
-## Now: the key manager (0.3.0)
+## Now: what goes wrong with keys (0.5.0)
+
+Chosen from what developers report in public (issues, forums, surveys, reports of leaks). The
+sources and what was left out on purpose are in [the use cases](docs/use-cases.md). Done:
+
+1. A check-up of every project's files: missing, broken, lost and overridden variables, and files
+   that Git or Docker would take along. Each repair shows its lines first.
+2. Changing a leaked or old key in every file at once, and telling when the old one is really off.
+3. A fresh clone or worktree gets its `.env` files from another copy.
+4. Copies of keys in chats with AI assistants, command histories and old commits.
+5. Credit that ends by date, "I have just paid", links to pages of keys, credit and limits, and the
+   organization of a Claude or OpenAI key.
+6. End dates as a calendar file, a list for a client or a successor, and everything as CSV.
+7. `quotamesh check` for a commit or a script, and `quotamesh run` without a `.env` file.
+8. Faults that testers found in the existing features: odd files, moved projects, Undo, sharing.
+
+## Before: whose key is it, on every device (0.4.0)
+
+What it is for, and the proof of each point: [the use cases](docs/use-cases.md). Done:
+
+1. 355 services recognised, 108 of them checked, with the account and end date where the service
+   tells them. Project IDs, team IDs and public keys are kept beside the keys.
+2. Settings files of common frameworks, keys written in code, and, after asking, the settings of
+   the tools on the computer.
+3. Accounts with email and password, tags, end dates, websites, and logins exported as CSV.
+4. The last ten versions of every `.env` file, which can be put back.
+5. Sharing between devices through a folder, one-time shares, and a fuller recovery file.
+6. Keys grouped by type, project, account, owner, tag or device, and changes to several at once.
+7. Notifications of the desktop apps when a key stops working or is about to end.
+
+## The key manager (0.3.0)
 
 QuotaMesh changed from an AI gateway into a local key manager. The approved plan is
 [docs/key-manager-plan.md](docs/key-manager-plan.md). Done:
@@ -18,8 +48,9 @@ The 0.2 endpoint `/v1/chat/completions` with `qm/<name>` keeps working for apps 
 
 ## Open ideas, not planned
 
-- Access from other devices on your network.
-- Vercel or cloud sync.
+- Writing keys into Vercel, Render or GitHub settings, and reading them from there.
+- Checks for database addresses and SMTP logins.
+- Cleaning old Git commits. QuotaMesh only tells which keys are in them.
 - Browser password autofill.
 - Running apps on a Claude subscription.
 - AI identification of unknown keys.

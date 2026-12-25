@@ -1,6 +1,7 @@
 # User stories and their evidence
 
-The situations QuotaMesh is built for, what has to be true in each, and what proves it. Tests are
+The main situations QuotaMesh is built for, what has to be true in each, and what proves it. The
+full list, with what is still missing, is in [the use cases](use-cases.md). Tests are
 in `tests/` and use made-up keys and stand-in services, except the two
 [live tests](live-testing.md).
 

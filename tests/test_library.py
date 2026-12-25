@@ -21,7 +21,7 @@ SERPER = fake("", 40, HEX)
 
 def write(path: Path, text: str) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
+    path.write_text(text, encoding="utf-8", newline="")  # Windows would change the line ends
     return path
 
 
@@ -61,8 +61,8 @@ def test_walk_finds_only_real_secret_files(projects):
         "notes/server/.env",
         "notes/client/.env",
     }
-    assert file_kind(".env.production") == "env" and file_kind("secrets.toml") is None
-    assert file_kind("secrets.toml", ".streamlit") == "toml" and file_kind("package.json") is None
+    assert file_kind(".env.production") == "env" and file_kind("package.json") is None
+    assert file_kind("secrets.toml", ".streamlit") == file_kind("secrets.toml") == "toml"
 
 
 def test_links_out_of_the_folder_are_not_followed(projects, tmp_path):
@@ -245,6 +245,18 @@ def test_streamlit_and_service_account_files(tmp_path, library):
     assert keys["google_cloud"]["username"] == "bot@demo.example"
 
 
+def test_lists_can_be_saved_where_a_name_does_not_fit_the_encoding(tmp_path, monkeypatch):
+    """`quotamesh list > keys.txt` on Windows, whose usual encoding has no Hindi letters."""
+    monkeypatch.setenv("QUOTAMESH_DATA_DIR", str(tmp_path / "cli"))
+    monkeypatch.setenv("COLUMNS", "200")
+    write(tmp_path / "work/परियोजना/.env", f"ANTHROPIC_API_KEY={CLAUDE}\n")
+    runner = CliRunner(charset="cp1252")
+    for command in (["scan", str(tmp_path / "work")], ["list"]):
+        result = runner.invoke(cli, command)
+        assert result.exit_code == 0, result.exception
+    assert "Claude" in result.output and "????" in result.output
+
+
 def test_cli_scan_and_list_never_print_values(projects, tmp_path, monkeypatch):
     monkeypatch.setenv("QUOTAMESH_DATA_DIR", str(tmp_path / "cli"))
     monkeypatch.setenv("COLUMNS", "200")
@@ -257,3 +269,23 @@ def test_cli_scan_and_list_never_print_values(projects, tmp_path, monkeypatch):
     assert "Claude" in listed.output and "Not checked" in listed.output
     for secret in (CLAUDE, GOOGLE, SERPER, OPENAI):
         assert secret not in result.output + listed.output
+
+
+def test_free_names_are_found_with_one_question_each(library, tmp_path):
+    def values(start, end):
+        lines = (f"OPENAI_API_KEY={fake('sk-proj-', 90)}{n:06}" for n in range(start, end))
+        return "\n".join(lines)
+
+    library.add_pasted(read_pasted(values(0, 12)))
+    asked = []
+    with library.store.connection() as conn:
+        library.update_key(3, {"label": "Mine (OpenAI)"})
+        library.remove_key(5)
+        conn.set_trace_callback(asked.append)
+        library.add_pasted(read_pasted(values(12, 15)))
+        conn.set_trace_callback(None)
+    names = {key["id"]: key["label"] for key in library.all_keys()}
+    # The free numbers come first, as always, and then the next one.
+    assert [names[n] for n in (1, 2, 12)] == ["OpenAI", "OpenAI (2)", "OpenAI (12)"]
+    assert [names[n] for n in (13, 14, 15)] == ["OpenAI (3)", "OpenAI (5)", "OpenAI (13)"]
+    assert len([text for text in asked if text.startswith("SELECT label")]) == 3

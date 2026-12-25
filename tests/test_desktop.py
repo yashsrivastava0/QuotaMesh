@@ -29,6 +29,7 @@ class FakeShell:
 
     def __init__(self, folder=None, save=None):
         self.folder, self.save, self.copied, self.asked = folder, save, [], 0
+        self.secret = []
 
     def choose_folder(self):
         return self.folder
@@ -37,8 +38,9 @@ class FakeShell:
         assert name.startswith("quotamesh-recovery-") and name.endswith(".qmr")
         return self.save
 
-    def copy(self, text):
+    def copy(self, text, *, secret=False):
         self.copied.append(text)
+        self.secret.append(secret)
 
     def restore(self):
         self.asked += 1
@@ -240,7 +242,17 @@ async def test_copy_uses_the_native_clipboard_and_never_returns_the_value(tmp_pa
         await client.get("/bootstrap", params={"token": app.state.bootstrap_token})
         saved = await client.post("/api/secrets", json={"name": "Mail", "value": value})
         reply = await client.post(f"/api/desktop/keys/{saved.json()['added'][0]}/copy")
-    assert shell.copied == [value] and value not in reply.text
+        some = await client.post("/api/desktop/env", json={"ids": saved.json()["added"]})
+        await client.post("/api/desktop/copy", json={"text": "a share"})
+        await client.post("/api/desktop/copy", json={"text": "A=1", "secret": True})
+    assert shell.copied == [value, f"MAIL={value}\n", "a share", "A=1"]
+    assert shell.secret == [
+        True,
+        True,
+        False,
+        True,
+    ]  # keys leave the clipboard again after a minute
+    assert value not in reply.text + some.text
 
 
 async def test_a_recovery_file_counts_only_once_it_is_on_disk(tmp_path):

@@ -28,8 +28,18 @@ from quotamesh.vault import VaultError
 
 PORT = 8787  # Connected projects have this address in their files, so the app never picks another.
 START_SECONDS = 30
+COPIED_SECONDS = 60  # How long a copied key stays in the clipboard.
 STOP_SECONDS = 2  # How long calls that are still running may take when the app quits.
 logger = logging.getLogger("quotamesh")
+
+
+# What the save dialog says about each kind of file: what it is, and a word of advice.
+SAVED_FILES = {
+    ".qmr": ("QuotaMesh recovery file", "Keep this file somewhere other than this computer"),
+    ".ics": ("Calendar file", "Save the end dates, then open the file in your calendar"),
+    ".html": ("Web page", "Save the list"),
+    ".csv": ("Table", "Save the list"),
+}
 
 
 class DesktopError(RuntimeError):
@@ -49,10 +59,21 @@ class Shell(Protocol):
 
     def choose_save_file(self, name: str) -> Path | None: ...
 
-    def copy(self, text: str) -> None: ...
+    def copy(self, text: str, *, secret: bool = False) -> None:
+        """``secret`` text leaves the clipboard again after a minute, unless something else did."""
+
+    def notify(self, text: str) -> None:
+        """Say something in the corner of the screen, without asking for an answer."""
 
     def restore(self) -> None:
         """Start asking for a recovery file, and return at once: QuotaMesh stops to use it."""
+
+
+def forget_later(forget: Callable[[], None]) -> None:
+    """Take a copied key out of the clipboard in a while."""
+    timer = threading.Timer(COPIED_SECONDS, forget)
+    timer.daemon = True
+    timer.start()
 
 
 class Service:

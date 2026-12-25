@@ -17,14 +17,14 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
-from quotamesh import autostart, monitor, wiring
+from quotamesh import autostart, leftovers, monitor, wiring
 from quotamesh.check import run_all, run_check
-from quotamesh.envfile import MAX_BYTES
 from quotamesh.library import LibraryError
 from quotamesh.recovery import export
 from quotamesh.scan import SKIPPED, read_pasted
 from quotamesh.security import api_error, browser_authorized, management_authorized
 from quotamesh.services import CATEGORIES, services
+from quotamesh.sync import SHARED, CodeNeeded, likely_places, make_share, open_share
 from quotamesh.vault import MIN_PASSPHRASE
 
 NO_STORE = {"Cache-Control": "no-store"}
@@ -75,8 +75,11 @@ def snapshot(app) -> dict:
     return {
         "keys": keys,
         "projects": library.projects(keys),
+        "waiting": library.waiting(),
+        "elsewhere": library.elsewhere(),
         "folders": library.folders(),
         "events": library.events(),
+        "waved_off": library.waved_off(),
         "owners": library.owners(),
         "services": sorted(
             (
@@ -85,7 +88,8 @@ def snapshot(app) -> dict:
             ),
             key=lambda s: s["name"].lower(),
         ),
-        "kinds": CATEGORIES,
+        # A list, because the page sorts the names of an object and loses this order.
+        "kinds": [{"id": kind, "name": name} for kind, name in CATEGORIES.items()],
         "scan": app.state.scan,
         "checking": sorted(app.state.checking),
         "settings": {
@@ -94,8 +98,13 @@ def snapshot(app) -> dict:
             "min_passphrase": MIN_PASSPHRASE,
             "checks_enabled": library.checks_on(),
             "paid_checks": store.setting("paid_checks", "1") == "1",
+            "scan_code": store.setting("scan_code", "1") == "1",
+            "notify": store.setting("notify", "1") == "1",
+            # None until the person answered, so Home can ask once.
+            "tool_files": {"1": True, "0": False}.get(store.setting("tool_files") or ""),
             "autostart": autostart.enabled() if autostart.supported() and not demo else None,
         },
+        "sync": app.state.sync.view(),
         "demo": demo,
         "desktop": app.state.desktop.system if app.state.desktop else False,
     }
@@ -162,7 +171,8 @@ def remove_folder(request: Request, identifier: int):
 
 @router.post("/api/scan")
 def scan_now(request: Request):
-    return monitor.scan(request.app)
+    """Read all folders again, including code that did not change."""
+    return monitor.scan(request.app, everything=True)
 
 
 def _children(path: Path) -> list[dict[str, str]]:
@@ -209,22 +219,40 @@ def browse(path: str = ""):
 # --- Keys ----------------------------------------------------------------------------------
 
 
+Tags = Annotated[list[Annotated[str, Field(max_length=60)]], Field(max_length=20)]
+Chosen = Annotated[list[int], Field(min_length=1, max_length=2000)]
+
+
 class Pasted(Body):
-    text: str = Field(min_length=1, max_length=MAX_BYTES)
+    text: str = Field(min_length=1, max_length=2_000_000)
     owner: str | None = Field(None, max_length=100)
+    tags: Tags = []
+    code: str | None = Field(None, max_length=60)
 
 
 class Typed(Body):
     name: str = Field(min_length=1, max_length=200)
     value: str = Field(min_length=1, max_length=20_000)
     username: str | None = Field(None, max_length=400)
+    site: str | None = Field(None, max_length=2000)
     note: str | None = Field(None, max_length=1000)
     owner: str | None = Field(None, max_length=100)
+    tags: Tags = []
 
 
 class KeyChanges(Body):
     label: str | None = Field(None, max_length=200)
     owner: str | None = Field(None, max_length=100)
+    email: str | None = Field(None, max_length=400)
+    site: str | None = Field(None, max_length=2000)
+    password: str | None = Field(None, max_length=20_000)
+    value: str | None = Field(None, max_length=20_000)
+    tags: Tags | None = None
+    expires: str | None = Field(None, max_length=40)
+    renew: str | None = Field(None, max_length=40)
+    credit_ends: str | None = Field(None, max_length=40)
+    sign_in: str | None = Field(None, max_length=60)
+    replaced: bool | None = None
     username: str | None = Field(None, max_length=400)
     note: str | None = Field(None, max_length=1000)
     service: str | None = Field(None, max_length=60)
@@ -233,18 +261,87 @@ class KeyChanges(Body):
     credit_usd: Money | None = None
 
 
+class ManyChanges(Body):
+    ids: Chosen
+    owner: str | None = Field(None, max_length=100)
+    enabled: bool | None = None
+    renew: str | None = Field(None, max_length=40)
+    add_tags: Tags | None = None
+    remove_tags: Tags | None = None
+
+
+class Some(Body):
+    ids: Chosen
+
+
+class Share(Some):
+    person: str | None = Field(None, max_length=100)
+
+
+class Shown(Body):
+    text: str = Field(min_length=1, max_length=2_000_000)
+
+
 @router.post("/api/keys", status_code=201)
 def paste_keys(request: Request, body: Pasted):
-    """Save a pasted key, ``NAME=value`` line or whole ``.env`` file."""
-    result = request.app.state.library.add_pasted(read_pasted(body.text), body.owner)
+    """Save a pasted key, ``NAME=value`` line, whole ``.env`` file, or a share with its code."""
+    library = request.app.state.library
+    if SHARED in body.text:
+        if not body.code:
+            raise LibraryError("This is a share from QuotaMesh. Enter its code as well.")
+        result = open_share(library, body.text, body.code, body.owner)
+    else:
+        result = library.add_pasted(read_pasted(body.text), body.owner)
+    if body.tags and result["added"]:
+        library.update_keys(result["added"], {"add_tags": body.tags})
     request.app.state.activity.changed()
     return result
+
+
+@router.post("/api/keys/change")
+def update_keys(request: Request, body: ManyChanges):
+    """The same change for several keys."""
+    changes = body.model_dump(exclude_unset=True, exclude={"ids"})
+    request.app.state.library.update_keys(body.ids, changes)
+    request.app.state.activity.changed()
+    return {"saved": True}
+
+
+@router.post("/api/keys/remove")
+def remove_keys(request: Request, body: Some):
+    """Remove several keys. The ones a connected project needs stay."""
+    kept = []
+    for identifier in body.ids:
+        try:
+            request.app.state.library.remove_key(identifier)
+        except LibraryError as exc:
+            kept.append(str(exc))
+    request.app.state.activity.changed()
+    return {"removed": len(body.ids) - len(kept), "kept": sorted(set(kept))}
+
+
+@router.post("/api/keys/env", dependencies=[Depends(in_browser)])
+def keys_as_env(request: Request, body: Some):
+    """Chosen keys as ``.env`` lines, after an explicit click. This is Reveal for several keys."""
+    text = request.app.state.library.as_env(body.ids)
+    return JSONResponse({"text": text}, headers=NO_STORE)
+
+
+@router.post("/api/keys/share", dependencies=[Depends(in_browser)])
+def share_keys(request: Request, body: Share):
+    """Chosen keys as one encrypted text, and the code to give separately."""
+    share = make_share(request.app.state.library, body.ids, body.person)
+    request.app.state.activity.changed()
+    return JSONResponse(share, headers=NO_STORE)
 
 
 @router.post("/api/secrets", status_code=201)
 def add_secret(request: Request, body: Typed):
     """Save something typed by hand, such as a website password."""
-    identifier = request.app.state.library.add_secret(**body.model_dump())
+    library = request.app.state.library
+    identifier = library.add_secret(**body.model_dump(exclude={"tags"}))
+    if body.tags:
+        library.update_keys([identifier], {"add_tags": body.tags})
     request.app.state.activity.changed()
     return {"added": [identifier], "existing": []}
 
@@ -294,6 +391,9 @@ async def check_all(request: Request):
 class Preferences(Body):
     checks_enabled: bool | None = None
     paid_checks: bool | None = None
+    scan_code: bool | None = None
+    notify: bool | None = None
+    tool_files: bool | None = None
     autostart: bool | None = None
 
 
@@ -309,6 +409,13 @@ def save_settings(request: Request, body: Preferences):
             raise LibraryError("Your computer did not allow this change.") from None
     for name, value in values.items():
         request.app.state.store.set_setting(name, str(int(value)))
+    library = request.app.state.library
+    if "tool_files" in values and not request.app.state.demo_folder:
+        with library.scan_lock:
+            if values["tool_files"]:
+                library.scan_tools()
+            else:
+                library.forget_tools()
     request.app.state.activity.changed()
     return {"saved": True}
 
@@ -335,6 +442,14 @@ def update_project(request: Request, identifier: int, body: ProjectChanges):
     return {"saved": True}
 
 
+@router.delete("/api/projects/{identifier}")
+def forget_project(request: Request, identifier: int):
+    """For a project whose folder is gone. Its kept files go too, its keys stay."""
+    request.app.state.library.forget_project(identifier)
+    request.app.state.activity.changed()
+    return {"removed": True}
+
+
 @router.post("/api/projects/owner")
 def set_owner(request: Request, body: Owners):
     """Say who pays for several projects at once."""
@@ -355,6 +470,7 @@ class Version(Body):
 
 class Replacement(Version):
     key: int = Field(ge=1)
+    retire: bool = False
 
 
 @router.get("/api/projects/{identifier}/connect")
@@ -373,9 +489,15 @@ def connect_project(request: Request, identifier: int, body: Version):
     return result
 
 
+class Ending(Body):
+    leave: bool = False  # give up on lines that cannot be put back
+
+
 @router.post("/api/projects/{identifier}/disconnect")
-def disconnect_project(request: Request, identifier: int):
-    result = wiring.disconnect(request.app.state.library, identifier)
+def disconnect_project(request: Request, identifier: int, body: Ending | None = None):
+    """``left`` in the answer lists the lines to change by hand; Undo works again after that."""
+    leave = body is not None and body.leave
+    result = wiring.disconnect(request.app.state.library, identifier, leave=leave)
     request.app.state.activity.changed()
     return result
 
@@ -389,9 +511,120 @@ def preview_replace(request: Request, identifier: int, key: int):
 
 @router.post("/api/keys/{identifier}/replace")
 def replace_key(request: Request, identifier: int, body: Replacement):
-    result = wiring.replace(request.app.state.library, identifier, body.key, body.version)
+    library = request.app.state.library
+    result = wiring.replace(library, identifier, body.key, body.version, retire=body.retire)
     request.app.state.activity.changed()
     return result
+
+
+# --- Copies that were left behind ------------------------------------------------------------------
+
+
+@router.post("/api/leftovers", dependencies=[Depends(in_browser)])
+def find_leftovers(request: Request):
+    """Look for saved keys in chats with AI assistants and command histories, after a press.
+
+    The demo has its own made-up chats beside its projects and never reads the real ones.
+    """
+    home = request.app.state.demo_folder or Path.home()
+    return JSONResponse(leftovers.search(request.app.state.library, home), headers=NO_STORE)
+
+
+@router.post("/api/projects/{identifier}/history", dependencies=[Depends(in_browser)])
+def find_in_history(request: Request, identifier: int):
+    """Look for saved keys in the old commits of one project, after a press."""
+    return JSONResponse(leftovers.history(request.app.state.library, identifier), headers=NO_STORE)
+
+
+# --- Kept .env files -------------------------------------------------------------------------
+
+
+class Target(Body):
+    folder: str | None = Field(None, max_length=1000)
+
+
+@router.get("/api/files/{identifier}/versions")
+def file_versions(request: Request, identifier: int):
+    return {"versions": request.app.state.library.file_versions(identifier)}
+
+
+@router.post("/api/files/{identifier}/reveal", dependencies=[Depends(in_browser)])
+def reveal_file(request: Request, identifier: int):
+    """The text of one kept file after an explicit click."""
+    file = request.app.state.library.kept_file(identifier)
+    text = {"file": file["file"], "content": file["content"], "saved_at": file["saved_at"]}
+    return JSONResponse(text, headers=NO_STORE)
+
+
+@router.post("/api/files/{identifier}/create")
+def create_file(request: Request, identifier: int, body: Target):
+    """Create a kept file where it is missing. Files that exist are never changed."""
+    library, demo = request.app.state.library, request.app.state.demo_folder
+    if demo and body.folder and not Path(body.folder).resolve().is_relative_to(demo):
+        raise LibraryError("The demo uses its own sample folder. Run `quotamesh start` for yours.")
+    with library.scan_lock:
+        path, disconnected = library.put_back(identifier, body.folder)
+    request.app.state.activity.changed()
+    return {"path": path, "disconnected": disconnected}
+
+
+# --- Devices ---------------------------------------------------------------------------------
+
+
+class SharedFolder(Body):
+    folder: str = Field(min_length=1, max_length=1000)
+    code: str | None = Field(None, max_length=60)
+
+
+class DeviceName(Body):
+    name: str = Field(max_length=100)
+
+
+@router.get("/api/devices/places")
+def device_places():
+    """Folders on this computer that a sync service carries to other devices."""
+    return {"places": likely_places(Path.home())}
+
+
+@router.post("/api/devices", dependencies=[Depends(in_browser)])
+def share_devices(request: Request, body: SharedFolder):
+    """Start sharing through a folder. The code is shown once here, and again on request."""
+    if request.app.state.demo_folder:
+        raise LibraryError("The demo's made-up keys are not shared with other devices.")
+    try:
+        result = request.app.state.sync.start(body.folder, body.code)
+    except CodeNeeded as exc:
+        return JSONResponse({"needs_code": True, "message": str(exc)}, headers=NO_STORE)
+    request.app.state.activity.changed()
+    return JSONResponse(result, headers=NO_STORE)
+
+
+@router.post("/api/devices/sync")
+def sync_devices(request: Request):
+    request.app.state.sync.run()
+    request.app.state.activity.changed()
+    return {"problem": request.app.state.store.setting("sync_problem")}
+
+
+@router.post("/api/devices/code", dependencies=[Depends(in_browser)])
+def device_code(request: Request):
+    """The code for one more device."""
+    return JSONResponse({"code": request.app.state.sync.code()}, headers=NO_STORE)
+
+
+@router.post("/api/devices/name")
+def name_device(request: Request, body: DeviceName):
+    request.app.state.sync.rename(body.name)
+    request.app.state.activity.changed()
+    return {"saved": True}
+
+
+@router.delete("/api/devices")
+def leave_devices(request: Request):
+    """Take this device out. Its keys stay here."""
+    request.app.state.sync.stop()
+    request.app.state.activity.changed()
+    return {"removed": True}
 
 
 # --- Recovery ------------------------------------------------------------------------------

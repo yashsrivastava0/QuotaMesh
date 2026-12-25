@@ -10,13 +10,19 @@ When this document and the code differ, the code is right.
 
 | File in `src/quotamesh/` | Job |
 | --- | --- |
-| `scan.py`, `recognize.py`, `envfile.py`, `services.py`, `registry/services.toml` | Find files, read them, recognise about 55 services from data |
-| `vault.py`, `recovery.py` | Encryption, the master key, the recovery file |
-| `store.py` | SQLite schema (version 6), migrations, attempts and usage totals |
+| `scan.py`, `formats.py`, `recognize.py`, `envfile.py`, `services.py`, `registry/services.toml`, `registry/pages.toml` | Find files, read each format, recognise 355 services, IDs, accounts and end dates from data |
+| `tools.py`, `gitinfo.py` | Settings of this computer's tools; a repository's address and tracked files |
+| `vault.py` | Encryption, the master key, codes |
+| `exchange.py`, `sync.py`, `recovery.py` | Saved keys as one package; the shared folder and one-time shares; the recovery file |
+| `checkup.py`, `care.py`, `fill.py`, `routes/care.py` | The check-up of a project's files, and the changes it offers |
+| `leftovers.py` | Copies of saved keys in chats, command histories and old commits, after a press |
+| `lists.py`, `routes/lists.py` | The calendar, the list of accounts and keys, and the export of everything |
+| `review.py`, `launch.py` | `quotamesh check` and `quotamesh run` |
+| `store.py` | SQLite schema (version 8), migrations, attempts and usage totals |
 | `library.py` | Keys, projects, owners, folders, credit, events: what the dashboard shows |
 | `check.py`, `monitor.py` | One check per service, balances, and when to repeat them |
 | `routes/proxy.py`, `metering.py`, `registry/prices.toml` | Connected projects: choose, switch, forward, count tokens and dollars |
-| `wiring.py`, `envwrite.py`, `autostart.py` | Connect, Undo, Use another key, start with Windows |
+| `wiring.py`, `envwrite.py`, `autostart.py` | Connect, Undo, Change this key, start with Windows |
 | `routes/library.py`, `routes/dashboard.py`, `routes/session.py`, `security.py`, `ui/` | Dashboard API, page shell, sign-in |
 | `routes/gateway.py`, `routing.py`, `engine/` | The older `/v1/chat/completions` with `qm/<name>` models |
 | `desktop.py`, `macos.py`, `windows.py`, `instance.py`, `routes/desktop.py` | The [Mac](mac-app.md) and [Windows](windows-app.md) apps: window, native dialogs and clipboard |
@@ -27,21 +33,95 @@ When this document and the code differ, the code is right.
 ## Finding keys
 
 - Only inside folders the user added, or that a desktop app added on its first start. A whole drive is refused, and folders cannot overlap.
-- Read: `.env`, `.env.*`, `*.env`, `.envrc`, `.dev.vars`, `.streamlit/secrets.toml` and JSON files
-  named like service accounts. Files over 64 KiB are skipped.
+- Read: `.env`, `.env.*`, `*.env`, `.envrc`, `.dev.vars`; settings files of common frameworks by
+  name (YAML, TOML, INI, JSON, plist, PEM); JSON files named like service accounts; and files that
+  link a folder to a project, such as `.vercel/project.json`. `.env` files over 64 KiB and other
+  files over 1 MiB are skipped.
+- Code is searched for values whose own format proves what they are; a name such as `password` is
+  not enough there. After the first scan only code that changed is read again. Settings can turn
+  it off.
+- `tools.py` lists the places in the home folder where command-line tools, AI programs and shells
+  keep keys. They are read only when the setting `tool_files` is on, which Home asks once. Their
+  keys belong to a project called "This computer".
 - Skipped: templates (`.env.example` and similar), links, `node_modules`, `.git`, virtual
   environments and build folders. The walk goes 10 levels deep.
 - A file belongs to its Git repository, or else to the topmost project-like folder, so
   `frontend/.env` and `backend/.env` are one project.
+- A file that cannot be read never ends a scan. It is listed with the reason in `folders.unread`.
+  Only ordinary files are opened, because a named pipe would keep the scan waiting. What a folder
+  holds that cannot be opened right now stays as it was. A `.env` file in UTF-16 or an old Windows
+  encoding is read, but never kept or changed.
+- A project whose folder was moved or renamed keeps its owner, limits, kept files and connection:
+  the new folder has its token, the same Git address, or else the same kept `.env` text.
 - Recognition order: the value's own pattern, the variable name, a neighbouring address such as
   `LLM_BASE_URL`, then general words such as SECRET or PASSWORD. Ordinary settings such as `PORT`
   and placeholders are ignored.
 - An address found in a file only helps to name a service. A key is never sent to it.
-- Claude subscription sign-in tokens (`sk-ant-oat…` and similar) are ignored on purpose.
+- Sign-in tokens of Claude (`sk-ant-oat…`) and ChatGPT subscriptions are ignored on purpose.
+- IDs and public keys have the kind `id`: saved with their full value in view, never counted,
+  announced, checked or used for switching.
+- The account of a key comes from a comment beside it, from a line such as `CLOUDFLARE_EMAIL`, from
+  the service's own reply to the check, or from the user, who always wins.
+- Two logins may share a password, so a password is the same entry only with the same user name and
+  website. For everything else the value decides. An entry that somebody corrected stays with its
+  place in the file.
+- Every `.env` file of a project is kept, sealed, with its last ten versions. A connected file is
+  kept with its real lines. **Put it back** creates the file only when it is missing, and ends
+  Connect for it, because the file no longer goes through QuotaMesh.
 - The same value in several files is one key with several places. A key that disappears from a
   file is marked as gone, not deleted. A removed key is not added again by the next scan.
 - While QuotaMesh runs, known files are looked at every 10 seconds and folders are scanned again
   every 10 minutes.
+
+## Looking after files
+
+`checkup.py` holds pure functions about `.env` files. Their results name files, lines and variables,
+never a value. `care.py` runs the cheap ones after every scan and saves the result with the project,
+so the dashboard shows it without reading files again:
+
+- **Missing:** an example file (`.env.example` and its many other names) asks for a variable that no
+  `.env` file beside or above it sets. A gap is news only when the example is newer than the file.
+- **Odd:** values that will not work, such as curly quotes, a hidden character, or a quote that is
+  never closed.
+- **Lost:** variables that one of the last ten kept versions had, and that no file here has now. Half
+  of a file at once counts as an accident and is told on the screen; a single line does not.
+- **Open** and **baked:** files that the next `git add` or `docker build` would take along. The rules
+  of `.gitignore` were compared with Git itself on 15,000 random cases.
+- **Overridden:** the shell or Windows sets the same variable to something else, which most programs
+  prefer to the file.
+- **Deployed:** where the project also runs, told by its own files (Vercel, Netlify, GitHub Actions
+  and others), so nobody forgets to change a key there.
+- **Source:** another copy of the same repository that has `.env` files, for a fresh clone or worktree.
+
+Reading the code for variables that no file sets, and comparing files, happens only when somebody
+opens the check-up. It stops after 6 seconds or 6,000 files and says so.
+
+`fill.py` prepares every change: fill, bring back, repair, keep out of Git or Docker, make an example
+file, copy from another copy. `POST /api/projects/{id}/checkup` returns the lines first; the same
+request with the shown version makes the change. A saved key is offered beforehand only when it is
+paid by the project's owner and is not known to be broken.
+
+## Changing a key
+
+1. `add_successor` saves the new key with the service, owner, account and tags of the old one. It is
+   checked at once, so a rejected key never reaches a file.
+2. `wiring.plan_replace` shows the lines, and `replace` writes them in every file that has the old key.
+   A connected file holds a token instead, so there the key changes in the saved lines that Undo
+   puts back, and in the kept copy.
+3. With `retire`, the old key is marked as replaced. It keeps being tested. Until its service refuses
+   it, Home says that it still works. The refusal is then good news, not an alarm.
+4. The page lists what only a person can do: other devices, servers, files in unusual formats, and
+   deleting the old key.
+
+## Forgotten copies
+
+`leftovers.py` looks only for values that are saved already, so it needs no guessing. It reads the
+places where AI assistants, shells and database consoles keep what was typed (each with its source in
+the file) for at most 20 seconds, newest first, and streams `git log` of one project for at most 60.
+Values shorter than 12 characters and common words are left out, because they also appear by chance.
+No key is on a command line, the settings of a repository cannot start a program, nothing is fetched,
+and a reply names the key, the tool and the file, never a value or the text around it. Files over
+200 MB are named as not read. Windsurf encrypts its chats and Zed compresses them, so both are missing.
 
 ## Vault
 
@@ -51,13 +131,41 @@ When this document and the code differ, the code is right.
   can read. `QUOTAMESH_KEYCHAIN=off` forces the file.
 - A master key is never regenerated for an existing vault. If it is missing, opening fails and
   asks for the recovery file.
-- The recovery file holds the master key and every saved key, plus what connected projects need,
-  encrypted with a key derived from a passphrase (scrypt).
+- The recovery file holds the master key, every saved key with its account and tags, the `.env`
+  files, and what connected projects need, encrypted with a key derived from a passphrase (scrypt).
+
+## Other devices
+
+QuotaMesh stays on `127.0.0.1`. Devices exchange files through a folder that something else
+carries: OneDrive, iCloud Drive, Dropbox, a network folder or a USB stick.
+
+- The folder `QuotaMesh Sync` has one header and one file per device, `<device id>.qms`. A device
+  writes only its own file, so there are no conflicts to merge.
+- The first device makes a code of 20 letters and digits (about 99 bits). The key of the files is
+  derived from it with scrypt and a salt in the header. Each file is sealed with AES-256-GCM
+  together with the device id, so it cannot pass as another device's. On each device the key and
+  the code are sealed in its own vault.
+- A file holds everything the device knows: keys, tags, accounts, places, `.env` files and what was
+  removed. Every ten seconds a device reads the files that changed and writes its own when needed.
+- Entries are the same when their identity is the same, or their `uid`. The latest change made by a
+  person (`edited_at`) wins. Every change is written as later than what it changes, so clocks that
+  differ do no harm. A value that a project here still uses is never replaced or removed
+  from outside; it stays as an entry of its own.
+- A project of another device is one here by its Git address, or by its name together with a key or
+  file that both have. Otherwise the person chooses the folder.
+- What arrives is checked like typed input. An address to send a key to is never taken from it.
+- A **one-time share** is the same package for chosen keys, without notes, credit and the password of the account,
+  sealed with a fresh code of 16 letters and digits, as text that starts with `quotamesh-share:`.
 
 ## Checking keys
 
-- 18 services have a check, described as data in `services.toml` with a documentation link and a
-  date. Redirects are never followed with a key.
+- 108 services have a check, described as data in `services.toml` with a documentation link and a
+  date. Redirects are never followed with a key. The header of that file explains every field.
+- A check also reads the account and the end date where the reply has them. `only` keeps values away
+  from a check that cannot judge them, such as a webhook secret of a service with an API.
+- A service with several regions is asked in each. A key counts as rejected only when all refuse.
+- `library.note_endings` records once that a key in use ends within a week, and that it has ended.
+  The desktop apps show these and new refusals as a notification.
 - Claude and OpenAI show an empty balance only when asked to generate, so QuotaMesh asks for one
   token: for new keys, for keys that are not working and when the user presses Check. The daily
   look at a working key is free. Settings can turn the paid request, or all checks, off.
@@ -69,6 +177,7 @@ When this document and the code differ, the code is right.
 | `no_credit` | No credit | 30 minutes |
 | `limited` | Rate limited | 30 minutes |
 | `rejected`, `blocked` | Rejected, Blocked | 24 hours |
+| past its end date | Expired | never, until the date or value changes |
 | unclear reply | (unchanged) | 15 minutes |
 
 Passwords and other secrets without a service are "Saved" and never checked.
@@ -114,7 +223,11 @@ and monthly limits (UTC) are checked before each call; calls already running can
 - Every change is planned and shown first. Applying it needs the version of the shown plan, so a
   file that changed in between is never edited blindly. All files are written, or none.
 - A file is replaced in one step, and only the edited lines change.
-- Undo restores the saved lines, newest change first. Lines changed by hand are left and named.
+- Undo restores the saved lines, newest change first. A line is found by its content, else by its
+  variable and value, also when the file or the variable was renamed. A key and its address go back
+  together or not at all. What cannot be put back is named (`left`) and stays saved, so Undo works
+  again later; `{"leave": true}` gives it up.
+- Use another key changes only the variables that hold the key and its user name.
 - Connect refuses until a recovery file exists that contains the keys.
 - Only Claude, OpenAI and Gemini have a standard address variable. Other switchable services need
   an address line that is already in the file.
@@ -124,14 +237,16 @@ and monthly limits (UTC) are checked before each call; calls already running can
 
 ## Storage
 
-Schema version 6, in `quotamesh.db` in the data folder.
+Schema version 8, in `quotamesh.db` in the data folder.
 
 | Table | Holds |
 | --- | --- |
-| `credentials` | Every kind of secret: service, owner, state, credit |
+| `credentials` | Every kind of secret: service, owner, account, tags, end date, state, credit |
 | `secrets` | The encrypted value, or a variable name |
 | `project_profiles` | Projects (path, owner, token) and the older `qm/` profiles |
 | `folders`, `sightings` | Watched folders; which key is in which file and line |
+| `env_files` | Sealed copies of `.env` files, with versions; also those of other devices |
+| `devices`, `remote_places` | The person's other devices, and where they use each key |
 | `connections` | The encrypted original lines, for Undo |
 | `events` | Found, empty, recharged, switched, connected |
 | `attempts`, `usage_rollups`, `daily_usage` | One row per upstream call (no content), and totals |
@@ -150,10 +265,17 @@ All on `127.0.0.1`, with the browser session or the local key (`quotamesh key`) 
 | `GET /api/state`, `GET /events` | Everything the pages show; a signal when something changed |
 | `POST /api/folders`, `DELETE /api/folders/{id}`, `POST /api/scan`, `GET /api/browse` | Folders and scanning |
 | `POST /api/keys`, `POST /api/secrets`, `PATCH` and `DELETE /api/keys/{id}` | Paste keys, save a password, change, remove |
+| `POST /api/keys/change`, `POST /api/keys/remove` | The same for several keys |
 | `POST /api/keys/{id}/check`, `POST /api/check` | Check one or all |
-| `POST /api/keys/{id}/reveal`, `POST /api/recovery` | Browser session only |
+| `POST /api/keys/{id}/reveal`, `/api/keys/env`, `/api/keys/share`, `/api/files/{id}/reveal`, `/api/recovery` | Values and shares. Browser session only |
+| `GET /api/files/{id}/versions`, `POST /api/files/{id}/create` | Kept `.env` files |
+| `GET /api/devices/places`, `POST` and `DELETE /api/devices`, `POST /api/devices/sync`, `code`, `name` | Other devices. Starting and the code need the browser session |
 | `GET` and `POST /api/keys/{id}/replace` | Show, then write another key |
-| `PATCH /api/projects/{id}`, `POST /api/projects/owner` | Owner and spending limits |
+| `PATCH` and `DELETE /api/projects/{id}`, `POST /api/projects/owner` | Owner and spending limits; take a project off the list whose folder is gone; its keys stay |
+| `POST /api/projects/{id}/checkup` | The check-up; with a change, its lines, then the change |
+| `POST /api/leftovers`, `POST /api/projects/{id}/history` | Copies of saved keys: tool or file, and which key. Browser session only |
+| `GET /api/calendar`, `GET /api/handover` | End dates as a calendar file; the list of accounts and keys, without values |
+| `POST /api/passwords` | Everything as readable CSV. Browser session and a clear yes only |
 | `GET` and `POST /api/projects/{id}/connect`, `POST /api/projects/{id}/disconnect` | Show, connect, undo |
 | `POST /api/settings`, `POST /api/session/link` | Settings; a one-time link for `quotamesh open` |
 
@@ -169,8 +291,11 @@ call cannot be recorded, paid use pauses.
 - Loopback only. Other `Host` names, foreign `Origin` and cross-site writes are refused.
 - The dashboard needs a session from a one-time link. The session cookie is `HttpOnly`,
   `SameSite=Strict`, named per port and lasts 180 days. Pages have a strict content policy.
-- Secret values reach a page only when the user presses Reveal or Copy.
+- Secret values reach a page only when the user asks for them: Reveal, Copy, Copy as .env, or Show
+  for a kept file.
 - Logs and history never hold secrets, prompts, replies or authorization headers.
 - Anyone who can act as the same operating-system user can read the vault. This is not a defence
   against that.
 - No telemetry. The only outside calls are key checks and the calls of connected projects.
+- Whoever has both the shared folder and the devices' code has the keys. One without the other is
+  not enough.

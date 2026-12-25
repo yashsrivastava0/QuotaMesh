@@ -11,7 +11,9 @@ import base64
 import sqlite3
 from pathlib import Path
 
-from quotamesh.store import DuplicateCredential, Store, utc_now
+from quotamesh.exchange import RECOVERED, collect, collect_files, join, join_device
+from quotamesh.library import Library
+from quotamesh.store import Store, utc_now
 from quotamesh.vault import (
     Vault,
     VaultError,
@@ -22,43 +24,22 @@ from quotamesh.vault import (
 )
 
 PROJECT_FIELDS = ("name", "slug", "path", "owner", "connected_at")
-FIELDS = (
-    "provider_id",
-    "label",
-    "plan_type",
-    "base_url",
-    "kind",
-    "owner",
-    "username",
-    "note",
-    "starting_credit_usd",
-)
 
 
 def export(store: Store, passphrase: str) -> bytes:
-    keys = []
-    with store.connection() as conn:
-        rows = [
-            dict(row)
-            for row in conn.execute(
-                f"SELECT id,{','.join(FIELDS)} FROM credentials WHERE deleted_at IS NULL"
-            )
-        ]
-    for row in rows:
-        value = store.reveal(row.pop("id"))
-        if value is not None:
-            keys.append(row | {"value": value})
+    library, now = Library(store), utc_now()
     content = write_recovery(
         {
             "projects": _connected_projects(store),
             "vault_id": store.setting("vault_id"),
             "master": base64.b64encode(store.vault.master_key()).decode("ascii"),
-            "created_at": utc_now(),
-            "keys": keys,
+            "created_at": now,
+            "files": collect_files(library),
+            **collect(library),
         },
         passphrase,
     )
-    store.set_setting("recovery_saved_at", utc_now())
+    store.set_setting("recovery_saved_at", now)
     return content
 
 
@@ -91,19 +72,35 @@ def _restore_projects(store: Store, projects: list[dict]) -> None:
     with store.connection() as conn:
         for project in projects:
             if conn.execute(
-                "SELECT 1 FROM project_profiles WHERE path=? OR slug=?",
-                (project["path"], project["slug"]),
+                "SELECT 1 FROM project_profiles WHERE token_digest=? AND connected_at IS NOT NULL "
+                "AND deleted_at IS NULL",
+                (store.vault.digest(project["token"]),),
             ).fetchone():
                 continue
-            conn.execute(
-                "INSERT OR IGNORE INTO project_profiles(id,name,slug,max_attempts) "
-                "VALUES(1,'Default','default',5)"
-            )
-            identifier = conn.execute(
-                f"INSERT INTO project_profiles({','.join(PROJECT_FIELDS)},allow_paid,max_attempts) "
-                f"VALUES({','.join('?' for _ in PROJECT_FIELDS)},1,5)",
-                [project[name] for name in PROJECT_FIELDS],
-            ).lastrowid
+            here = conn.execute(
+                "SELECT * FROM project_profiles WHERE path=?", (project["path"],)
+            ).fetchone()
+            if here and here["connected_at"]:
+                continue  # connected again here since then, with lines of its own
+            if here:
+                # QuotaMesh has scanned the folder before the restore. Its files hold the token.
+                identifier = here["id"]
+                conn.execute(
+                    "UPDATE project_profiles SET owner=COALESCE(?,owner),connected_at=?,"
+                    "deleted_at=NULL WHERE id=?",
+                    (project["owner"], project["connected_at"], identifier),
+                )
+            else:
+                conn.execute(
+                    "INSERT OR IGNORE INTO project_profiles(id,name,slug,max_attempts) "
+                    "VALUES(1,'Default','default',5)"
+                )
+                slug = Library.free_slug(conn, project["slug"])
+                identifier = conn.execute(
+                    f"INSERT INTO project_profiles({','.join(PROJECT_FIELDS)},allow_paid,"
+                    f"max_attempts) VALUES({','.join('?' for _ in PROJECT_FIELDS)},1,5)",
+                    [(project | {"slug": slug})[name] for name in PROJECT_FIELDS],
+                ).lastrowid
             conn.execute(
                 "UPDATE project_profiles SET token=?,token_digest=? WHERE id=?",
                 (
@@ -154,18 +151,13 @@ def restore(data_dir: Path, content: bytes, passphrase: str) -> dict[str, int | 
     try:
         unlocked = _unlock(data_dir, payload)
         store = Store(data_dir)
-        added = 0
-        for key in payload["keys"]:
-            values = {name: key.get(name) for name in FIELDS}
-            try:
-                store.add_credential(
-                    **values, source="recovery", secret_value=key["value"], env_name=None
-                )
-                added += 1
-            except DuplicateCredential:
-                continue
+        library = Library(store)
+        merged, _ = join(library, payload, "recovery")
         _restore_projects(store, payload.get("projects", []))
+        if payload.get("files") and not unlocked:
+            # A new computer: its .env files wait in Projects until they are put somewhere.
+            join_device(library, RECOVERED, {"files": payload["files"]})
     except (KeyError, TypeError):
         raise VaultError("The recovery file is damaged.") from None
     store.close()
-    return {"unlocked": unlocked, "added": added, "total": len(payload["keys"])}
+    return {"unlocked": unlocked, "added": len(merged.added), "total": len(payload["keys"])}
