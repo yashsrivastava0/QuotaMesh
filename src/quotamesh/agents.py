@@ -205,10 +205,10 @@ def _handler(agent: str, event: str, seconds: int, **extra) -> dict:
         if windows:
             handler["commandWindows"] = handler["command"]
         return handler
-    # Without Git Bash a failing hook would otherwise block the call.
-    handler["onFailure"] = "continue"
     if windows and not _git_bash():  # Claude Code then runs hooks with PowerShell
-        handler |= {"command": "& " + handler["command"], "shell": "powershell"}
+        # There a failing hook would block the call, unless told otherwise (Claude Code 2.1.295).
+        powershell = {"command": "& " + handler["command"], "shell": "powershell"}
+        handler |= powershell | {"onFailure": "continue"}
     return handler | extra
 
 

@@ -31,6 +31,10 @@ KEPT_SETTINGS = ("QUOTAMESH_DATA_DIR", "QUOTAMESH_KEYCHAIN")  # what a service h
 PROXIES = frozenset(["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"])
 # The person's own settings of the coding agents. Their other variables describe one session.
 AGENT_SETTINGS = frozenset(["CLAUDE_CONFIG_DIR", "CLAUDE_CODE_GIT_BASH_PATH", "CODEX_HOME"])
+# A proxy on this computer itself, such as the one a coding agent's sandbox runs.
+LOCAL_PROXY = re.compile(
+    r"(?i)^(?:[a-z0-9+.-]+://)?(?:[^@/]*@)?(?:127(?:\.\d+){3}|localhost|\[::1\])(?::\d+)?/?$"
+)
 BREAKAWAY = 0x01000000  # Windows: stay alive when the program that started us is closed
 
 
@@ -91,15 +95,21 @@ def _settings() -> dict[str, str]:
 def _environment() -> dict[str, str]:
     """This shell's, for a server that stays long after the command.
 
-    A coding agent's proxy goes away with its session, and its variables say that it is running.
+    Started by a coding agent, it must not keep the session's variables, or a proxy on this
+    computer that ends with the session. A company's proxy is somewhere else, and stays.
     """
 
-    def of_the_session(name: str) -> bool:
+    def of_an_agent(name: str) -> bool:
         upper = name.upper()
-        agent = upper.startswith(("CLAUDE", "CODEX")) and upper not in AGENT_SETTINGS
-        return agent or upper in PROXIES
+        return upper.startswith(("CLAUDE", "CODEX")) and upper not in AGENT_SETTINGS
 
-    kept = {name: value for name, value in os.environ.items() if not of_the_session(name)}
+    in_agent = any(map(of_an_agent, os.environ))
+
+    def of_the_session(name: str, value: str) -> bool:
+        local = name.upper() in PROXIES and LOCAL_PROXY.match(value)
+        return of_an_agent(name) or bool(in_agent and local)
+
+    kept = {name: value for name, value in os.environ.items() if not of_the_session(name, value)}
     return kept | _settings()
 
 

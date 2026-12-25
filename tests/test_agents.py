@@ -160,11 +160,11 @@ def test_on_windows_the_commands_run_in_git_bash_powershell_and_cmd(world, monke
         "type": "command",
         "command": quoted,
         "timeout": 60,
-        "onFailure": "continue",
     }
     monkeypatch.setattr(agents, "_git_bash", lambda: False)
     handler = agents._handler("claude", "commit", 60)
     assert handler["command"] == "& " + quoted and handler["shell"] == "powershell"
+    assert handler["onFailure"] == "continue"
     assert agents._handler("codex", "commit", 60)["commandWindows"] == quoted
     assert agents._ours(handler) and "put `&` before" in agents.skill_text()
 
@@ -190,7 +190,8 @@ def test_a_hook_that_cannot_run_blocks_nothing(world):
     world.run("agent", "on", "--claude")
     data = json.loads(settings(world, "claude").read_text(encoding="utf-8"))
     groups = [group for event in data["hooks"].values() for group in event]
-    assert {h["onFailure"] for group in groups for h in group["hooks"]} == {"continue"}
+    # Unset means the call goes ahead. No hook ever asks to block it when it cannot run.
+    assert {h.get("onFailure") for group in groups for h in group["hooks"]} == {None}
 
 
 def test_the_windows_uninstaller_takes_the_hooks_along():
