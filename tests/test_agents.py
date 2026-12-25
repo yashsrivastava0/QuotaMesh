@@ -160,12 +160,79 @@ def test_on_windows_the_commands_run_in_git_bash_powershell_and_cmd(world, monke
         "type": "command",
         "command": quoted,
         "timeout": 60,
+        "onFailure": "continue",
     }
     monkeypatch.setattr(agents, "_git_bash", lambda: False)
     handler = agents._handler("claude", "commit", 60)
     assert handler["command"] == "& " + quoted and handler["shell"] == "powershell"
     assert agents._handler("codex", "commit", 60)["commandWindows"] == quoted
     assert agents._ours(handler) and "put `&` before" in agents.skill_text()
+
+
+def test_the_bash_of_windows_itself_is_not_git_bash(monkeypatch, tmp_path):
+    """``System32\\bash.exe`` starts Linux, where a hook would not find this program."""
+    for name in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
+        monkeypatch.setenv(name, str(tmp_path / "none"))
+    monkeypatch.delenv("CLAUDE_CODE_GIT_BASH_PATH", raising=False)
+    wsl = str(write(tmp_path / "Windows/System32/bash.exe", ""))
+    found = {"bash": wsl}
+    monkeypatch.setattr(agents.shutil, "which", found.get)
+    assert not agents._git_bash()
+    monkeypatch.setenv("CLAUDE_CODE_GIT_BASH_PATH", str(tmp_path / "gone/bash.exe"))
+    assert not agents._git_bash()
+    write(tmp_path / "Tools/Git/bin/bash.exe", "")
+    for git in ("Tools/Git/cmd/git.exe", "Tools/Git/mingw64/bin/git.exe"):
+        found["git"] = str(write(tmp_path / git, ""))
+        assert agents._git_bash()
+
+
+def test_a_hook_that_cannot_run_blocks_nothing(world):
+    world.run("agent", "on", "--claude")
+    data = json.loads(settings(world, "claude").read_text(encoding="utf-8"))
+    groups = [group for event in data["hooks"].values() for group in event]
+    assert {h["onFailure"] for group in groups for h in group["hooks"]} == {"continue"}
+
+
+def test_the_windows_uninstaller_takes_the_hooks_along():
+    recipe = (Path(__file__).parents[1] / "packaging/windows/QuotaMesh.iss").read_text("utf-8")
+    section = recipe.partition("[UninstallRun]")[2].partition("\n[")[0]
+    assert 'Filename: "{app}\\quotamesh-cli.exe"; Parameters: "agent off"' in section
+
+
+@pytest.mark.skipif(os.name == "nt", reason="symbolic links need extra rights on Windows")
+def test_empty_settings_behind_a_link_are_not_taken_away(world):
+    target = write(world.home / "dotfiles/claude.json", "{}\n")
+    link = settings(world, "claude")
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(target)
+    world.run("agent", "on", "--claude")
+    world.run("agent", "off")
+    assert link.is_symlink() and json.loads(link.read_text(encoding="utf-8")) == {}
+
+
+@pytest.mark.parametrize("agent", ["claude", "codex"])
+def test_a_character_that_is_half_a_pair_stays_as_it_was(world, agent):
+    write(settings(world, agent), '{"note": "\\ud800", "name": "caf\u00e9"}')
+    for action in ("on", "off"):
+        assert world.run("agent", action, f"--{agent}").exit_code == 0
+        data = json.loads(settings(world, agent).read_text(encoding="utf-8"))
+        assert (data["note"], data["name"]) == ("\ud800", "caf\u00e9")
+    assert not list(settings(world, agent).parent.glob("*.quotamesh-new"))
+
+
+def test_a_settings_file_that_cannot_be_replaced_leaves_nothing_behind(world, monkeypatch):
+    write(settings(world, "claude"), '{"model": "opus"}')
+    replace = os.replace
+
+    def refuse(source, target):
+        if str(source).endswith(".quotamesh-new"):
+            raise PermissionError("locked")
+        replace(source, target)
+
+    monkeypatch.setattr(agents.os, "replace", refuse)
+    assert world.run("agent", "on", "--claude").exit_code != 0
+    assert settings(world, "claude").read_text() == '{"model": "opus"}'
+    assert not list(settings(world, "claude").parent.glob("*.quotamesh-new"))
 
 
 @pytest.mark.skipif(os.name == "nt", reason="symbolic links need extra rights on Windows")

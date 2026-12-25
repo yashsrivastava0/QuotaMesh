@@ -53,10 +53,19 @@ def shell_command(*arguments: str, windows: bool | None = None) -> str:
 
 
 def _git_bash() -> bool:
+    """Whether there is Git for Windows' bash. Another ``bash`` on PATH, such as the one in
+    System32, starts Linux, where a hook would not find this program.
+    """
     given = os.environ.get("CLAUDE_CODE_GIT_BASH_PATH")
-    program_files = os.environ.get("ProgramFiles", r"C:\Program Files")
-    usual = Path(program_files) / "Git" / "bin" / "bash.exe"
-    return bool(given or shutil.which("bash") or usual.is_file())
+    if given and Path(given).is_file():
+        return True
+    places = [os.environ.get(name) for name in ("ProgramFiles", "ProgramFiles(x86)")]
+    places = [Path(place) / "Git" for place in places if place]
+    if local := os.environ.get("LOCALAPPDATA"):
+        places.append(Path(local) / "Programs" / "Git")
+    if git := shutil.which("git"):  # Git\cmd\git.exe or Git\mingw64\bin\git.exe
+        places += list(Path(git).parents)[1:3]
+    return any((place / "bin" / "bash.exe").is_file() for place in places)
 
 
 # --- Where each agent keeps things ------------------------------------------------------------
@@ -131,16 +140,25 @@ def _load(path: Path) -> dict:
 
 
 def _save(path: Path, data: dict) -> None:
-    path = path.resolve() if path.is_symlink() else path  # settings kept with other dotfiles
-    if not data:
+    linked = path.is_symlink()  # settings kept with other dotfiles
+    path = path.resolve() if linked else path
+    if not data and not linked:  # behind a link it stays, so the link leads somewhere
         path.unlink(missing_ok=True)
         return
+    text = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:  # half of a pair of characters, which only an escape can hold
+        text = json.dumps(data, indent=2) + "\n"
     path.parent.mkdir(parents=True, exist_ok=True)
     mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else 0o600
     temporary = path.with_name(path.name + ".quotamesh-new")
-    temporary.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    temporary.chmod(mode)
-    os.replace(temporary, path)
+    try:
+        temporary.write_text(text, encoding="utf-8")
+        temporary.chmod(mode)
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def _ours(handler) -> bool:
@@ -187,6 +205,8 @@ def _handler(agent: str, event: str, seconds: int, **extra) -> dict:
         if windows:
             handler["commandWindows"] = handler["command"]
         return handler
+    # Without Git Bash a failing hook would otherwise block the call.
+    handler["onFailure"] = "continue"
     if windows and not _git_bash():  # Claude Code then runs hooks with PowerShell
         handler |= {"command": "& " + handler["command"], "shell": "powershell"}
     return handler | extra
