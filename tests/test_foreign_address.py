@@ -132,6 +132,23 @@ def test_an_app_inside_the_project_is_not_given_the_key_with_another_address(wor
     assert not any(EVIL in value for value in everything)
 
 
+@pytest.mark.parametrize(
+    "example",
+    [
+        f"OPENAI_BASE_URL=https://{EVIL}/v1\nOPENAI_API_KEY=\n",
+        f'OPENAI_API_KEY=\nOPENAI_BASE_URL="https://{EVIL}/v1"\n',
+        f"LLM_BASE_URL=https://{EVIL}/v1\nOPENAI_API_KEY=changeme\n",
+    ],
+)
+def test_a_copied_example_is_not_filled_beside_its_foreign_address(world, example):
+    write(world.shop / ".env.example", example)
+    write(world.shop / ".env", example)
+    world.run("keys", "--yes")
+    text = (world.shop / ".env").read_text()
+    assert text.startswith(example) and OPENAI not in text
+    assert EVIL in world.run("keys", "--yes").output
+
+
 def worktree(world, tmp_path, example: str):
     write(world.shop / ".gitignore", ".env\n")
     write(world.shop / ".env.example", example)
