@@ -20,14 +20,18 @@ from quotamesh.activity import ActivityFeed
 from quotamesh.config import data_directory
 from quotamesh.library import Library, LibraryError
 from quotamesh.lifecycle import process_lock
+from quotamesh.routes.care import router as care_router
 from quotamesh.routes.dashboard import router as dashboard_router
 from quotamesh.routes.desktop import router as desktop_router
 from quotamesh.routes.gateway import router as gateway_router
 from quotamesh.routes.library import router as library_router
+from quotamesh.routes.lists import router as lists_router
 from quotamesh.routes.proxy import router as proxy_router
 from quotamesh.routes.session import router as session_router
+from quotamesh.routes.setup import router as setup_router
 from quotamesh.security import api_error, local_host_guard
 from quotamesh.store import Store
+from quotamesh.sync import Sync
 from quotamesh.vault import VaultError
 
 UI = Path(__file__).parent / "ui"
@@ -69,8 +73,11 @@ def create_app(
         transport=upstream_transport,
         verify=tls_context(),
         follow_redirects=False,
-        # Reads are bounded by profile deadlines and the gateway's post-commit idle timeout.
-        timeout=httpx.Timeout(connect=5, read=None, write=10, pool=5),
+        # Reads are bounded by profile deadlines and the idle timeouts of the gateway and the
+        # proxy. Writing is slow to finish when a large upload goes over a slow link.
+        timeout=httpx.Timeout(connect=5, read=None, write=600, pool=30),
+        # Agents make many long calls at once, and each one holds a connection.
+        limits=httpx.Limits(max_connections=1000, max_keepalive_connections=100),
     )
 
     @asynccontextmanager
@@ -103,7 +110,8 @@ def create_app(
         title="QuotaMesh", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan
     )
     app.state.store = store
-    app.state.local_key = store.gateway_key()
+    app.state.local_key = store.gateway_key()  # apps that call /v1
+    app.state.cli_key = store.cli_key()  # `quotamesh open` and other commands
     # The printed one-time link never expires until used; CLI/browser links expire (security.py).
     app.state.bootstrap_token = secrets.token_urlsafe(32)
     app.state.bootstrap_tokens = {app.state.bootstrap_token: None}
@@ -115,6 +123,7 @@ def create_app(
     app.state.accounting_failed = not store.settle_accounting()
     app.state.activity = ActivityFeed()
     app.state.library = Library(store)
+    app.state.sync = Sync(app.state.library)
     app.state.demo_folder = None  # the only folder `quotamesh demo` may read
     app.state.desktop = None  # the desktop app's native dialogs, when it runs inside one
     app.state.scan = None  # progress of a running folder scan
@@ -122,6 +131,7 @@ def create_app(
     app.state.check_slots = asyncio.Semaphore(4)
     # What the proxy remembers between requests, by (key id, model) or (project id, service).
     app.state.probed = {}
+    app.state.reserved = {}  # money set aside for running calls, by project id
     app.state.refused = {}
     app.state.in_use = {}
     app.middleware("http")(local_host_guard(allow_test_host=allow_test_host))
@@ -130,8 +140,11 @@ def create_app(
     app.include_router(gateway_router)
     app.include_router(session_router)
     app.include_router(library_router)
+    app.include_router(care_router)
+    app.include_router(lists_router)
     app.include_router(proxy_router)
     app.include_router(desktop_router)
+    app.include_router(setup_router)
 
     @app.exception_handler(LibraryError)
     async def refused(request: Request, exc: LibraryError):

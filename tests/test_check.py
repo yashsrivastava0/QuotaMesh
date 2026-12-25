@@ -80,7 +80,7 @@ async def check(service, secret, handler, username=None, **options):
     ],
 )
 async def test_balances_are_read_in_the_service_own_unit(service, body, remaining, limit, unit):
-    secret = fake("", 32)
+    secret = fake("SG" + ".", 32) if service == "sendgrid" else fake("", 32)
 
     def handler(request):
         assert request.method == "GET" and request.url.host == httpx.URL(url).host
@@ -124,7 +124,8 @@ async def test_an_empty_balance_means_no_credit():
     ],
 )
 async def test_replies_become_plain_states(service, status, body, expected):
-    result = await check(service, "k" * 30, lambda r: reply(status, body))
+    secret = fake("gh" + "p_", 36) if service == "github" else "k" * 30
+    result = await check(service, secret, lambda r: reply(status, body))
     assert result.state == expected
 
 
@@ -175,6 +176,25 @@ async def test_claude_credit_is_proven_with_one_token(status, body, expected):
     sent.clear()
     assert (await check("anthropic", CLAUDE, handler)).state == "working"
     assert not sent  # Without permission only the free listing is used.
+
+
+async def test_claude_and_openai_name_the_organization():
+    """Neither tells an email address, but keys with the same ID belong to the same account."""
+    uuid = "0f0e0d0c-1111-2222-3333-44445555abcd"
+
+    def handler(request):
+        if request.method == "GET":
+            return reply(body=MODELS, **{"anthropic-organization-id": uuid})
+        return reply(body={"error": None})
+
+    for generate in (False, True):
+        found = await check("anthropic", CLAUDE, handler, generate=generate)
+        assert found.account == {"id": uuid, "name": "Organisation 5555abcd"}
+    named = await check(
+        "openai", OPENAI, lambda r: reply(body=MODELS, **{"openai-organization": "acme"})
+    )
+    assert named.account == {"id": "acme", "name": "Organisation acme"}
+    assert (await check("openai", OPENAI, lambda r: reply(body=MODELS))).account is None
 
 
 async def test_an_unusable_model_falls_through_to_the_next():
@@ -309,7 +329,7 @@ async def test_new_keys_are_checked_and_a_recharge_is_noticed(app, world):
 async def test_switching_checks_off_is_respected(app, world):
     claude = add(app, CLAUDE)
     async with client_for(app) as client:
-        client.headers["Authorization"] = "Bearer " + app.state.local_key
+        client.headers["Authorization"] = "Bearer " + app.state.cli_key
         await client.post("/api/settings", json={"checks_enabled": False, "paid_checks": False})
         assert await monitor.check_due(app) == 0 and not world.requests
         # A click still works, without the paid part.

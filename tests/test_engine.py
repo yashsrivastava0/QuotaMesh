@@ -98,10 +98,12 @@ def test_classifier_matrix(provider, status, error, kind, scope, state, retry):
 def test_unknown_429_ladder_success_reset_and_explicit_reset():
     outcome = classify("custom", 429, {}, b"{}", NOW)
     current = {}
+    moment = NOW
     for seconds in (5, 15, 60, 300, 1800, 7200, 7200):
-        current = next_quota_state(current, outcome, NOW)
+        current = next_quota_state(current, outcome, moment)
         assert current["status"] == "COOLDOWN"
-        assert datetime.fromisoformat(current["until"]) == NOW + timedelta(seconds=seconds)
+        assert datetime.fromisoformat(current["until"]) == moment + timedelta(seconds=seconds)
+        moment += timedelta(seconds=seconds)  # throttled again once that wait is over
     current = next_quota_state(current, classify("custom", 200, {}, b"{}", NOW), NOW)
     assert current["strikes"] == 0
     result = classify("custom", 429, {"retry-after": "120"}, b"{}", NOW)
@@ -111,6 +113,29 @@ def test_unknown_429_ladder_success_reset_and_explicit_reset():
     )
     for value in ("NaN", "infinity", "invalid"):
         assert retry_after({"retry-after": value}, NOW) is None
+
+
+def test_throttles_that_arrive_together_are_one_strike():
+    outcome = classify("custom", 429, {}, b"{}", NOW)
+    current = next_quota_state({}, outcome, NOW)
+    for _ in range(29):
+        current = next_quota_state(current, outcome, NOW + timedelta(seconds=1))
+    assert current["strikes"] == 1
+    assert current["until"] == (NOW + timedelta(seconds=5)).isoformat()
+    later = next_quota_state(current, outcome, NOW + timedelta(seconds=6))
+    assert later["strikes"] == 2
+    assert later["until"] == (NOW + timedelta(seconds=21)).isoformat()
+
+
+def test_a_stated_wait_is_taken_and_a_longer_block_is_not_shortened():
+    short = classify("custom", 429, {}, b"{}", NOW)
+    stated = classify("custom", 429, {"retry-after": "120"}, b"{}", NOW)
+    current = next_quota_state(next_quota_state({}, short, NOW), stated, NOW)
+    assert current["strikes"] == 1
+    assert current["until"] == (NOW + timedelta(seconds=120)).isoformat()
+    daily = b'{"error": {"message": "Quota exceeded: requests per day"}}'
+    exhausted = next_quota_state({}, classify("gemini", 429, {}, daily, NOW), NOW)
+    assert next_quota_state(exhausted, short, NOW) == exhausted
 
 
 def test_daily_reset_is_evidence_based_and_pacific_dst_aware():

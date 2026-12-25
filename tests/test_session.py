@@ -1,5 +1,6 @@
 """Login links, port-scoped session cookies and constant-time local authorization."""
 
+import os
 import socket
 import time
 from urllib.parse import parse_qs, urlsplit
@@ -12,7 +13,7 @@ from typer.testing import CliRunner
 from quotamesh import security
 from quotamesh.app import create_app
 from quotamesh.cli import app as cli
-from quotamesh.cli import run_server
+from quotamesh.cli import local_client, run_server
 from quotamesh.store import Store
 
 
@@ -77,7 +78,7 @@ async def test_used_or_invalid_links_and_locked_pages_explain_the_way_back(app):
 
 async def test_non_ascii_credentials_are_rejected_not_errors(app):
     async with client_for(app) as client:
-        for value in ("Bearer \xe9t\xe9", "Bearer ÿ" + app.state.local_key):
+        for value in ("Bearer \xe9t\xe9", "Bearer ÿ" + app.state.cli_key):
             response = await client.get(
                 "/api/state", headers={"Authorization": value.encode("latin-1")}
             )
@@ -91,7 +92,7 @@ async def test_non_ascii_credentials_are_rejected_not_errors(app):
 
 
 async def test_session_link_is_bearer_only_single_use_and_expires(app, monkeypatch):
-    auth = {"Authorization": "Bearer " + app.state.local_key}
+    auth = {"Authorization": "Bearer " + app.state.cli_key}
     async with client_for(app, "http://127.0.0.1:8787") as cli_client:
         response = await cli_client.post("/api/session/link", headers=auth)
         assert response.status_code == 201
@@ -142,7 +143,7 @@ def test_auto_opened_browser_gets_its_own_token(app, monkeypatch):
                     return
                 time.sleep(0.02)
 
-    monkeypatch.setattr("quotamesh.cli.uvicorn.Server", FakeServer)
+    monkeypatch.setattr("uvicorn.Server", FakeServer)
     monkeypatch.setattr("quotamesh.cli.webbrowser.open", opened.append)
     printed = app.state.bootstrap_token
     run_server(app, 8787, True)
@@ -152,7 +153,7 @@ def test_auto_opened_browser_gets_its_own_token(app, monkeypatch):
 
 
 def cli_against(app, monkeypatch):
-    auth = {"Authorization": "Bearer " + app.state.local_key}
+    auth = {"Authorization": "Bearer " + app.state.cli_key}
     monkeypatch.setattr(
         "quotamesh.cli.local_client",
         lambda port: TestClient(app, base_url=f"http://127.0.0.1:{port}", headers=auth),
@@ -176,10 +177,35 @@ def test_cli_open_prints_or_opens_a_fresh_link(app, monkeypatch):
 
 def test_cli_open_explains_a_stopped_server(tmp_path, monkeypatch):
     monkeypatch.setenv("QUOTAMESH_DATA_DIR", str(tmp_path))
-    Store(tmp_path).gateway_key()
+    Store(tmp_path).cli_key()
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
     result = CliRunner().invoke(cli, ["open", "--port", str(port)])
     assert result.exit_code == 1
     assert f"QuotaMesh is not running on port {port}" in result.stdout
+
+
+async def test_the_command_line_and_the_printed_key_open_different_doors(app):
+    """The key that apps get for /v1 must not manage keys or sign a browser in."""
+    printed = {"Authorization": "Bearer " + app.state.store.gateway_key()}
+    own = {"Authorization": "Bearer " + app.state.store.cli_key()}
+    async with client_for(app) as program:
+        for headers, models, manage in ((printed, 200, 401), (own, 401, 200)):
+            assert (await program.get("/v1/models", headers=headers)).status_code == models
+            assert (await program.get("/api/state", headers=headers)).status_code == manage
+            link = await program.post("/api/session/link", headers=headers)
+            assert link.status_code == (201 if manage == 200 else manage)
+
+
+def test_the_command_line_has_a_key_of_its_own(tmp_path, monkeypatch):
+    monkeypatch.setenv("QUOTAMESH_DATA_DIR", str(tmp_path))
+    store = Store(tmp_path)
+    printed, own = store.gateway_key(), store.cli_key()
+    assert own != printed and own == store.cli_key() and len(own) >= 32
+    if os.name != "nt":
+        assert (tmp_path / "cli-key").stat().st_mode & 0o777 == 0o600
+    with local_client(8787) as client:
+        assert client.headers["authorization"] == "Bearer " + own
+    shown = CliRunner().invoke(cli, ["key"])
+    assert shown.stdout.strip() == printed and own not in shown.output

@@ -1,0 +1,680 @@
+# Where a person makes, changes and pays for the keys of a service. QuotaMesh only opens these pages
+# in the browser; it never sends anything to them.
+#
+# keys      the page of the keys. It replaces `manage_url` in services.toml
+# billing   the page of the credit or bill; left out where none could be confirmed
+# limits    the page where a person sets a spending limit, with `limits_source`
+# source    where the address was read. When it is the page itself, the service answered with it or
+#           with its sign-in, while a made-up address beside it did not exist.
+# checked   the day it was read. No page was opened while signed in.
+# credit_days  how long bought credit lasts, with `credit_source`
+#
+# [[notices]] at the end: kinds of keys and models that a service is about to switch off.
+
+[pages.openai]
+keys = "https://platform.openai.com/api-keys"
+billing = "https://platform.openai.com/settings/organization/billing/overview"
+source = "https://developers.openai.com/api/docs/quickstart"
+checked = "2026-12-24"
+credit_days = 365
+credit_source = "https://help.openai.com/en/articles/8264644"
+limits = "https://platform.openai.com/settings/organization/limits"
+limits_source = "https://developers.openai.com/api/docs/guides/spend-limits"
+
+[pages.anthropic]
+keys = "https://platform.claude.com/keys/api-keys"
+billing = "https://platform.claude.com/spending/billing"
+source = "https://platform.claude.com/docs/en/home.md"
+checked = "2026-12-24"
+credit_days = 365
+credit_source = "https://support.claude.com/en/articles/8977456"
+limits = "https://platform.claude.com/spending/spend-limits"
+limits_source = "https://platform.claude.com/docs/en/api/rate-limits"
+
+[pages.gemini]
+keys = "https://aistudio.google.com/api-keys"
+billing = "https://aistudio.google.com/billing"
+source = "https://aistudio.google.com/docs/billing"
+checked = "2026-12-24"
+credit_days = 365
+credit_source = "https://aistudio.google.com/docs/billing"
+limits = "https://aistudio.google.com/spend"
+limits_source = "https://aistudio.google.com/docs/billing"
+
+[pages.google_api]
+keys = "https://console.cloud.google.com/apis/credentials"
+billing = "https://console.cloud.google.com/billing"
+source = "https://docs.cloud.google.com/docs/authentication/api-keys"
+checked = "2026-12-24"
+
+[pages.google_cloud]
+keys = "https://console.cloud.google.com/iam-admin/serviceaccounts"
+billing = "https://console.cloud.google.com/billing"
+source = "https://docs.cloud.google.com/iam/docs/keys-create-delete"
+checked = "2026-12-24"
+
+[pages.google_oauth]
+keys = "https://console.cloud.google.com/apis/credentials"
+source = "https://docs.cloud.google.com/docs/authentication/api-keys"
+checked = "2026-12-24"
+
+[pages.openrouter]
+keys = "https://openrouter.ai/settings/keys"
+billing = "https://openrouter.ai/settings/credits"
+source = "https://openrouter.ai/docs/api_reference/authentication.md"
+checked = "2026-12-24"
+credit_days = 365
+credit_source = "https://openrouter.ai/terms"
+
+[pages.groq]
+keys = "https://console.groq.com/keys"
+billing = "https://console.groq.com/settings/billing"
+source = "https://console.groq.com/docs/quickstart"
+checked = "2026-12-24"
+limits = "https://console.groq.com/settings/billing/limits"
+limits_source = "https://console.groq.com/docs/spend-limits"
+
+[pages.mistral]
+keys = "https://admin.mistral.ai/organization/api-keys"
+billing = "https://admin.mistral.ai/organization/billing"
+source = "https://docs.mistral.ai/admin/identity-access/api-keys"
+checked = "2026-12-24"
+limits = "https://admin.mistral.ai/organization/spending-limits"
+limits_source = "https://docs.mistral.ai/admin/billing-usage/limits"
+
+[pages.xai]
+keys = "https://console.x.ai/team/default/api-keys"
+billing = "https://console.x.ai/team/default/billing"
+source = "https://docs.grok.com/console/billing"
+checked = "2026-12-24"
+
+[pages.deepseek]
+keys = "https://platform.deepseek.com/api_keys"
+billing = "https://platform.deepseek.com/top_up"
+source = "https://api-docs.deepseek.com/quick_start/error_codes/"
+checked = "2026-12-24"
+
+[pages.cohere]
+keys = "https://dashboard.cohere.com/api-keys"
+billing = "https://dashboard.cohere.com/billing"
+source = "https://docs.cohere.com/docs/rate-limits"
+checked = "2026-12-24"
+
+[pages.perplexity]
+keys = "https://console.perplexity.ai/project/keys"
+billing = "https://console.perplexity.ai/project/billing"
+source = "https://docs.perplexity.ai/docs/getting-started/quickstart.md"
+checked = "2026-12-24"
+
+[pages.together]
+keys = "https://api.together.ai/settings/projects/~current/api-keys"
+billing = "https://api.together.ai/settings/organization/~current/billing"
+source = "https://docs.together.ai/docs/administration/api-keys"
+checked = "2026-12-24"
+
+[pages.huggingface]
+keys = "https://huggingface.co/settings/tokens"
+billing = "https://huggingface.co/settings/billing"
+source = "https://huggingface.co/docs/hub/security-tokens"
+checked = "2026-12-24"
+
+[pages.replicate]
+keys = "https://replicate.com/account/api-tokens"
+billing = "https://replicate.com/account/billing"
+source = "https://replicate.com/docs/topics/security/api-tokens"
+checked = "2026-12-24"
+
+[pages.elevenlabs]
+keys = "https://elevenlabs.io/app/api/api-keys"
+billing = "https://elevenlabs.io/app/subscription"
+source = "https://elevenlabs.io/docs/eleven-api/quickstart"
+checked = "2026-12-24"
+credit_days = 365
+credit_source = "https://elevenlabs.io/docs/help-center/account/general/how-does-credit-rollover-work"
+
+[pages.deepgram]
+keys = "https://console.deepgram.com/"
+source = "https://developers.deepgram.com/docs/create-additional-api-keys"
+checked = "2026-12-24"
+
+[pages.moonshot]
+keys = "https://platform.kimi.ai/console/api-keys"
+billing = "https://platform.kimi.ai/console/account"
+source = "https://platform.kimi.ai/docs/get-your-api-key"
+checked = "2026-12-24"
+
+[pages.fireworks]
+keys = "https://app.fireworks.ai/settings/users/api-keys"
+billing = "https://app.fireworks.ai/account/billing"
+source = "https://docs.fireworks.ai/getting-started/quickstart.md"
+checked = "2026-12-24"
+
+[pages.deepinfra]
+keys = "https://deepinfra.com/dash/keys"
+billing = "https://deepinfra.com/dash/billing"
+source = "https://deepinfra.com/dash/keys"
+checked = "2026-12-24"
+
+[pages.cartesia]
+keys = "https://play.cartesia.ai/keys"
+source = "https://docs.cartesia.ai/get-started/realtime-text-to-speech-quickstart.md"
+checked = "2026-12-24"
+
+[pages.luma]
+keys = "https://lumalabs.ai/dream-machine/api/keys"
+source = "https://docs.lumalabs.ai/docs/api"
+checked = "2026-12-24"
+
+[pages.exa]
+keys = "https://dashboard.exa.ai/api-keys"
+source = "https://docs.exa.ai/docs/get-started/quickstart.md"
+checked = "2026-12-24"
+
+[pages.brave]
+keys = "https://api-dashboard.search.brave.com/app/keys"
+billing = "https://api-dashboard.search.brave.com/app/subscriptions/subscribe"
+source = "https://api-dashboard.search.brave.com/documentation/quickstart"
+checked = "2026-12-24"
+
+[pages.e2b]
+keys = "https://console.e2b.dev/?tab=keys"
+source = "https://docs.e2b.dev/api-key.md"
+checked = "2026-12-24"
+
+[pages.voyage]
+keys = "https://dashboard.voyageai.com/organization/api-keys"
+source = "https://docs.voyageai.com/docs/api-key-and-installation"
+checked = "2026-12-24"
+
+[pages.zai]
+keys = "https://z.ai/manage-apikey/apikey-list"
+billing = "https://z.ai/manage-apikey/billing"
+source = "https://docs.z.ai/guides/overview/quick-start.md"
+checked = "2026-12-24"
+
+[pages.fal]
+keys = "https://fal.ai/dashboard/keys"
+source = "https://fal.ai/docs/documentation/setting-up/authentication"
+checked = "2026-12-24"
+
+[pages.modal]
+keys = "https://modal.com/settings/tokens"
+billing = "https://modal.com/settings/billing"
+source = "https://modal.com/settings/tokens"
+checked = "2026-12-24"
+
+[pages.runpod]
+keys = "https://console.runpod.io/user/credentials"
+billing = "https://console.runpod.io/user/billing"
+source = "https://docs.runpod.io/get-started/credentials.md"
+checked = "2026-12-24"
+
+[pages.ollama]
+keys = "https://ollama.com/settings/keys"
+source = "https://docs.ollama.com/api/authentication.md"
+checked = "2026-12-24"
+
+[pages.kaggle]
+keys = "https://www.kaggle.com/settings/api"
+source = "https://raw.githubusercontent.com/Kaggle/kaggle-api/main/docs/README.md"
+checked = "2026-12-24"
+
+[pages.helicone]
+keys = "https://us.helicone.ai/settings/api-keys"
+source = "https://us.helicone.ai/settings/api-keys"
+checked = "2026-12-24"
+
+[pages.sambanova]
+keys = "https://cloud.sambanova.ai/apis"
+source = "https://cloud.sambanova.ai/apis"
+checked = "2026-12-24"
+
+[pages.langsmith]
+keys = "https://smith.langchain.com/settings"
+source = "https://docs.langchain.com/langsmith/create-account-api-key.md"
+checked = "2026-12-24"
+
+[pages.browserbase]
+keys = "https://www.browserbase.com/overview"
+source = "https://docs.browserbase.com/welcome/getting-started.md"
+checked = "2026-12-24"
+
+[pages.deepl]
+keys = "https://www.deepl.com/your-account/keys"
+source = "https://developers.deepl.com/docs/getting-started/auth.md"
+checked = "2026-12-24"
+
+[pages.tavily]
+keys = "https://app.tavily.com/home"
+billing = "https://app.tavily.com/billing"
+source = "https://app.tavily.com/home"
+checked = "2026-12-24"
+
+[pages.serper]
+keys = "https://serper.dev/api-keys"
+billing = "https://serper.dev/billing"
+source = "https://serper.dev/api-keys"
+checked = "2026-12-24"
+
+[pages.serpapi]
+keys = "https://serpapi.com/manage-api-key"
+billing = "https://serpapi.com/plan"
+source = "https://serpapi.com/manage-api-key"
+checked = "2026-12-24"
+
+[pages.firecrawl]
+keys = "https://www.firecrawl.dev/app/api-keys"
+billing = "https://www.firecrawl.dev/app/billing"
+source = "https://docs.firecrawl.dev/billing.md"
+checked = "2026-12-24"
+
+[pages.vercel]
+keys = "https://vercel.com/account/tokens"
+billing = "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fsettings%2Fbilling&title=Go+to+Billing"
+source = "https://vercel.com/docs/accounts/access-tokens"
+checked = "2026-12-24"
+
+[pages.render]
+keys = "https://dashboard.render.com/u/settings?add-api-key"
+source = "https://render.com/docs/api"
+checked = "2026-12-24"
+
+[pages.netlify]
+keys = "https://app.netlify.com/user/applications#personal-access-tokens"
+source = "https://docs.netlify.com/api-and-cli-guides/api-guides/get-started-with-api/"
+checked = "2026-12-24"
+
+[pages.railway]
+keys = "https://railway.com/account/tokens"
+billing = "https://railway.com/workspace/billing"
+source = "https://docs.railway.com/integrations/api"
+checked = "2026-12-24"
+limits = "https://railway.com/workspace/usage"
+limits_source = "https://docs.railway.com/pricing/cost-control"
+
+[pages.fly]
+keys = "https://fly.io/user/personal_access_tokens"
+billing = "https://fly.io/dashboard/personal/billing"
+source = "https://fly.io/user/personal_access_tokens"
+checked = "2026-12-24"
+
+[pages.heroku]
+keys = "https://dashboard.heroku.com/account/applications"
+billing = "https://dashboard.heroku.com/account/billing"
+source = "https://raw.githubusercontent.com/heroku/heroku-mcp-server/main/README.md"
+checked = "2026-12-24"
+
+[pages.digitalocean]
+keys = "https://cloud.digitalocean.com/account/api/tokens"
+billing = "https://cloud.digitalocean.com/account/billing"
+source = "https://raw.githubusercontent.com/digitalocean/doctl/main/README.md"
+checked = "2026-12-24"
+
+[pages.cloudflare]
+keys = "https://dash.cloudflare.com/?to=/:account/settings/profile/api-tokens"
+source = "https://developers.cloudflare.com/fundamentals/api/get-started/create-token/"
+checked = "2026-12-24"
+
+[pages.supabase]
+keys = "https://supabase.com/dashboard/project/_/settings/api-keys"
+billing = "https://supabase.com/dashboard/org/_/billing"
+source = "https://supabase.com/docs/guides/getting-started/api-keys"
+checked = "2026-12-24"
+
+[pages.neon]
+keys = "https://console.neon.tech/app/settings?modal=create_api_key"
+billing = "https://console.neon.tech/app/billing"
+source = "https://raw.githubusercontent.com/neondatabase/mcp-server-neon/main/README.md"
+checked = "2026-12-24"
+
+[pages.upstash]
+keys = "https://console.upstash.com/account/api"
+source = "https://raw.githubusercontent.com/upstash/mcp-server/main/README.md"
+checked = "2026-12-24"
+
+[pages.planetscale]
+keys = "https://app.planetscale.com"
+source = "https://planetscale.com/docs/api/reference/service-tokens"
+checked = "2026-12-24"
+
+[pages.firebase]
+keys = "https://console.firebase.google.com/project/_/settings/serviceaccounts/adminsdk"
+source = "https://firebase.google.com/docs/admin/setup"
+checked = "2026-12-24"
+
+[pages.github]
+keys = "https://github.com/settings/tokens"
+billing = "https://github.com/settings/billing"
+source = "https://raw.githubusercontent.com/cli/cli/trunk/pkg/cmd/auth/shared/login_flow.go"
+checked = "2026-12-24"
+
+[pages.gitlab]
+keys = "https://gitlab.com/-/user_settings/personal_access_tokens"
+source = "https://docs.gitlab.com/user/profile/personal_access_tokens/"
+checked = "2026-12-24"
+
+[pages.npm]
+keys = "https://www.npmjs.com/settings/~/tokens"
+source = "https://github.blog/changelog/2025-12-09-npm-classic-tokens-revoked-session-based-auth-and-cli-token-management-now-available/"
+checked = "2026-12-24"
+
+[pages.pypi]
+keys = "https://pypi.org/manage/account/"
+source = "https://pypi.org/manage/account/"
+checked = "2026-12-24"
+
+[pages.docker]
+keys = "https://app.docker.com/settings/personal-access-tokens"
+source = "https://app.docker.com/settings/personal-access-tokens"
+checked = "2026-12-24"
+
+[pages.stripe]
+keys = "https://dashboard.stripe.com/apikeys"
+source = "https://docs.stripe.com/keys.md"
+checked = "2026-12-24"
+
+[pages.razorpay]
+keys = "https://dashboard.razorpay.com/#/app/keys"
+source = "https://raw.githubusercontent.com/razorpay/razorpay-node/master/README.md"
+checked = "2026-12-24"
+
+[pages.paypal]
+keys = "https://developer.paypal.com/dashboard/"
+source = "https://developer.paypal.com/api/rest/"
+checked = "2026-12-24"
+
+[pages.slack]
+keys = "https://api.slack.com/apps"
+source = "https://docs.slack.dev/quickstart/"
+checked = "2026-12-24"
+
+[pages.discord]
+keys = "https://discord.com/developers/applications"
+source = "https://docs.discord.com/developers/quick-start/getting-started.md"
+checked = "2026-12-24"
+
+[pages.twilio]
+keys = "https://1console.twilio.com/go?to=/account/__account__/settings/us1/api-keys/list"
+source = "https://www.twilio.com/docs/iam/api-keys/keys-in-console"
+checked = "2026-12-24"
+
+[pages.sendgrid]
+keys = "https://app.sendgrid.com/settings/api_keys"
+billing = "https://app.sendgrid.com/account/billing"
+source = "https://www.twilio.com/docs/sendgrid/ui/account-and-settings/api-keys"
+checked = "2026-12-24"
+
+[pages.resend]
+keys = "https://resend.com/api-keys"
+billing = "https://resend.com/settings/billing"
+source = "https://resend.com/docs/dashboard/api-keys/introduction.md"
+checked = "2026-12-24"
+
+[pages.mailgun]
+keys = "https://app.mailgun.com/settings/api_security"
+source = "https://raw.githubusercontent.com/mailgun/mailgun-mcp-server/main/README.md"
+checked = "2026-12-24"
+
+[pages.postmark]
+keys = "https://account.postmarkapp.com/api_tokens"
+source = "https://postmarkapp.com/developer/api/overview"
+checked = "2026-12-24"
+
+[pages.brevo]
+keys = "https://app.brevo.com/settings/keys/api"
+source = "https://developers.brevo.com/docs/getting-started"
+checked = "2026-12-24"
+
+[pages.notion]
+keys = "https://www.notion.so/developers/tokens"
+source = "https://developers.notion.com/guides/notion-api/quick-start.md"
+checked = "2026-12-24"
+
+[pages.linear]
+keys = "https://linear.app/settings/account/security"
+billing = "https://linear.app/settings/billing"
+source = "https://linear.app/developers/graphql"
+checked = "2026-12-24"
+
+[pages.figma]
+keys = "https://www.figma.com/settings"
+source = "https://www.figma.com/settings"
+checked = "2026-12-24"
+
+[pages.airtable]
+keys = "https://airtable.com/create/tokens"
+source = "https://support.airtable.com/articles/9934989703-creating-personal-access-tokens"
+checked = "2026-12-24"
+
+[pages.sentry]
+keys = "https://sentry.io/settings/account/api/auth-tokens/"
+billing = "https://sentry.io/orgredirect/organizations/:orgslug/settings/billing/overview/"
+source = "https://docs.sentry.io/account/auth-tokens/"
+checked = "2026-12-24"
+
+[pages.posthog]
+keys = "https://us.posthog.com/settings/user-api-keys"
+billing = "https://app.posthog.com/organization/billing"
+source = "https://posthog.com/docs/api/personal-api-keys"
+checked = "2026-12-24"
+
+[pages.pinecone]
+keys = "https://app.pinecone.io/organizations/-/projects"
+source = "https://docs.pinecone.io/admin/projects/manage-api-keys.md"
+checked = "2026-12-24"
+
+[pages.clerk]
+keys = "https://dashboard.clerk.com/~/api-keys"
+source = "https://clerk.com/docs/guides/development/clerk-environment-variables"
+checked = "2026-12-24"
+
+[pages.auth0]
+keys = "https://manage.auth0.com/#/applications"
+source = "https://auth0.com/docs/get-started/applications/rotate-client-secret"
+checked = "2026-12-24"
+
+[pages.shopify]
+keys = "https://dev.shopify.com/dashboard/"
+source = "https://shopify.dev/docs/apps/build/authentication-authorization/manage-credentials"
+checked = "2026-12-24"
+
+[pages.algolia]
+keys = "https://dashboard.algolia.com/account/api-keys/"
+source = "https://www.algolia.com/doc/guides/security/api-keys"
+checked = "2026-12-24"
+
+[pages.mapbox]
+keys = "https://console.mapbox.com/account/access-tokens/"
+billing = "https://console.mapbox.com/account/settings/billing/"
+source = "https://docs.mapbox.com/accounts/guides/tokens/"
+checked = "2026-12-24"
+
+[pages.hetzner]
+keys = "https://console.hetzner.com/"
+source = "https://docs.hetzner.com/cloud/api/getting-started/generating-api-token/"
+checked = "2026-12-24"
+
+[pages.expo]
+keys = "https://expo.dev/settings/access-tokens"
+source = "https://docs.expo.dev/accounts/programmatic-access/"
+checked = "2026-12-24"
+
+[pages.ngrok]
+keys = "https://dashboard.ngrok.com/get-started/your-authtoken"
+source = "https://ngrok.com/docs/start"
+checked = "2026-12-24"
+
+[pages.convex]
+keys = "https://dashboard.convex.dev/deployment/settings"
+source = "https://docs.convex.dev/cli/deploy-key-types.md"
+checked = "2026-12-24"
+
+[pages.sanity]
+keys = "https://www.sanity.io/manage"
+source = "https://www.sanity.io/docs/content-lake/http-auth"
+checked = "2026-12-24"
+
+[pages.openweather]
+keys = "https://home.openweathermap.org/api_keys"
+source = "https://openweathermap.org/appid"
+checked = "2026-12-24"
+
+[pages.tmdb]
+keys = "https://www.themoviedb.org/settings/api"
+source = "https://www.themoviedb.org/settings/api"
+checked = "2026-12-24"
+
+[pages.newsapi]
+keys = "https://newsapi.org/account"
+source = "https://newsapi.org/account"
+checked = "2026-12-24"
+
+[pages.unsplash]
+keys = "https://unsplash.com/oauth/applications"
+source = "https://unsplash.com/documentation"
+checked = "2026-12-24"
+
+[pages.lemonsqueezy]
+keys = "https://app.lemonsqueezy.com/settings/api"
+source = "https://docs.lemonsqueezy.com/guides/developer-guide/getting-started"
+checked = "2026-12-24"
+
+[pages.polar]
+keys = "https://polar.sh/to/dashboard/settings/access-tokens"
+source = "https://polar.sh/docs/integrate/oat.md"
+checked = "2026-12-24"
+
+[pages.plaid]
+keys = "https://dashboard.plaid.com/developers/keys"
+source = "https://plaid.com/docs/quickstart/"
+checked = "2026-12-24"
+
+[pages.klaviyo]
+keys = "https://www.klaviyo.com/settings/account/api-keys"
+source = "https://developers.klaviyo.com/en/docs/authenticate_"
+checked = "2026-12-24"
+
+[pages.mailjet]
+keys = "https://app.mailjet.com/account/apikeys"
+source = "https://app.mailjet.com/account/apikeys"
+checked = "2026-12-24"
+
+[pages.intercom]
+keys = "https://app.intercom.com/a/apps/_/developer-hub"
+source = "https://developers.intercom.com/docs/build-an-integration/learn-more/authentication"
+checked = "2026-12-24"
+
+[pages.typeform]
+keys = "https://admin.typeform.com/user/tokens"
+source = "https://www.typeform.com/developers/get-started/personal-access-token/"
+checked = "2026-12-24"
+
+[pages.asana]
+keys = "https://app.asana.com/0/my-apps"
+source = "https://developers.asana.com/docs/personal-access-token"
+checked = "2026-12-24"
+
+[pages.clickup]
+keys = "https://app.clickup.com/settings/apps"
+source = "https://developer.clickup.com/docs/authentication"
+checked = "2026-12-24"
+
+[pages.postman]
+keys = "https://go.postman.co/settings/me/api-keys"
+source = "https://learning.postman.com/docs/reference/postman-api/authentication/"
+checked = "2026-12-24"
+
+[pages.circleci]
+keys = "https://app.circleci.com/settings/user/tokens"
+source = "https://circleci.com/docs/guides/toolkit/managing-api-tokens/"
+checked = "2026-12-24"
+
+[pages.buildkite]
+keys = "https://buildkite.com/user/api-access-tokens"
+source = "https://buildkite.com/docs/apis/managing-api-tokens"
+checked = "2026-12-24"
+
+[pages.snyk]
+keys = "https://app.snyk.io/account"
+source = "https://docs.snyk.io/developer-tools/snyk-api/authentication-for-api"
+checked = "2026-12-24"
+
+[pages.atlassian]
+keys = "https://id.atlassian.com/manage-profile/security/api-tokens"
+source = "https://support.atlassian.com/atlassian-account/docs/manage-api-tokens-for-your-atlassian-account/"
+checked = "2026-12-24"
+
+[pages.datadog]
+keys = "https://app.datadoghq.com/organization-settings/api-keys"
+source = "https://docs.datadoghq.com/account_management/api-app-keys/"
+checked = "2026-12-24"
+
+[pages.newrelic]
+keys = "https://one.newrelic.com/api-keys"
+source = "https://docs.newrelic.com/docs/apis/intro-apis/new-relic-api-keys/"
+checked = "2026-12-24"
+
+[pages.launchdarkly]
+keys = "https://app.launchdarkly.com/settings/authorization"
+source = "https://app.launchdarkly.com/settings/authorization"
+checked = "2026-12-24"
+
+[pages.ibm_cloud]
+keys = "https://cloud.ibm.com/iam/apikeys"
+source = "https://cloud.ibm.com/iam/apikeys"
+checked = "2026-12-24"
+
+[pages.porkbun]
+keys = "https://porkbun.com/account/api"
+source = "https://porkbun.com/account/api"
+checked = "2026-12-24"
+
+[pages.spotify]
+keys = "https://developer.spotify.com/dashboard"
+source = "https://developer.spotify.com/documentation/web-api/tutorials/getting-started"
+checked = "2026-12-24"
+
+[pages.meta]
+keys = "https://developers.facebook.com/apps"
+source = "https://developers.facebook.com/apps"
+checked = "2026-12-24"
+
+[[notices]]
+service = "supabase"
+starts = "eyJ"  # anon and service_role keys
+text = "Supabase retires this kind of key in early 2027. Make an sb_publishable_ or sb_secret_ key instead."
+source = "https://supabase.com/docs/guides/getting-started/migrating-to-new-api-keys"
+checked = "2026-12-24"
+
+[[notices]]
+service = "stripe"
+kind = "power"
+starts = "sk_live_"
+text = "This key can do everything in your Stripe account, with real money. Stripe advises a key with only the permissions that the app needs."
+source = "https://docs.stripe.com/keys-best-practices"
+checked = "2026-12-24"
+
+[[notices]]
+service = "github"
+kind = "power"
+starts = "ghp_"
+text = "A classic token can open every repository that you can open. A fine-grained token (github_pat_) opens only the ones you choose."
+source = "https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens"
+checked = "2026-12-24"
+
+[[notices]]
+service = "anthropic_admin"
+kind = "power"
+text = "An Admin key manages the people, workspaces and keys of your whole organisation. An app that only talks to Claude needs an ordinary key."
+source = "https://platform.claude.com/docs/en/manage-claude/admin-api"
+checked = "2026-12-24"
+
+[[notices]]
+service = "openai"
+models = [
+  "gpt-4o", "gpt-4o-2024-08-06", "gpt-4o-2024-11-20", "gpt-4o-mini", "gpt-4o-mini-2024-07-18",
+  "gpt-4.1", "gpt-4.1-2025-04-14", "gpt-4.1-mini", "gpt-4.1-mini-2025-04-14",
+]
+ends = "2027-01-14"
+source = "https://developers.openai.com/api/docs/deprecations"
+checked = "2026-12-24"

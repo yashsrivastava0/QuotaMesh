@@ -30,7 +30,9 @@ keys use one token. Both can be turned off in **Settings**.
 - Closing the window leaves QuotaMesh running, because connected projects need it. The key icon in
   the menu bar and the Dock icon bring the window back.
 - **Quit QuotaMesh** stops it. Connected projects fail until it is open again.
-- **Settings, Open at login** starts it in the menu bar without a window.
+- **Settings, Keep running** can start it in the menu bar, without a window, when you sign in.
+- A short notification says when a key runs out of credit, is rejected or is about to end.
+  **Settings, Tell me when a key needs me** turns that off.
 - **File, Restore Recovery File…**, also in **Settings**, brings your keys to a new Mac.
 
 It uses the same data folder as the command-line version (`~/.local/share/quotamesh`), so only one
@@ -39,6 +41,13 @@ of them can run at a time. The app also answers the commands:
 ```sh
 /Applications/QuotaMesh.app/Contents/MacOS/QuotaMesh list
 ```
+
+## Coding agents
+
+**Settings, Coding agents** sets up Claude Code and Codex with one button. Then type `/keys` in
+Claude Code, or `$keys` in Codex, inside any project. The same button adds a `quotamesh` command
+for your terminal. **Settings, Who pays** says who pays for each folder, so the agent never has to
+stop and ask. See [Claude Code and Codex](../README.md#claude-code-and-codex).
 
 ## Build it
 

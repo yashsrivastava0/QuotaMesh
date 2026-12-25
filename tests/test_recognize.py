@@ -2,12 +2,20 @@
 
 from __future__ import annotations
 
+import tomllib
+from datetime import date
+from pathlib import Path
+
 import pytest
 
+import quotamesh
 from quotamesh.envfile import assignments
 from quotamesh.recognize import addresses, entropy, label_for, recognize, words
 from quotamesh.scan import read_pasted
-from quotamesh.services import services
+from quotamesh.services import notice_for, notices, services
+from quotamesh.vault import mask
+
+REGISTRY = Path(quotamesh.__file__).parent / "registry"
 
 HEX = "0123456789abcdef"
 MIXED = "aB3dE5gH7jK9mN1pQ4rS6tV8wX0yZ2cF" * 4  # synthetic, high-entropy filler
@@ -43,7 +51,6 @@ GOOGLE = fake("AI" + "za", 35)
         ("A", fake("xox" + "b-", 40), "slack"),
         # One Google format, told apart by the name.
         ("GOOGLE_MAPS_API_KEY", GOOGLE, "google_api"),
-        ("NEXT_PUBLIC_FIREBASE_API_KEY", GOOGLE, "google_api"),
         # Unmarked values need the name.
         ("SERPER_API_KEY", fake("", 40, HEX), "serper"),
         ("COMPANY_DEEPSEEK_KEY", fake("sk-", 32, HEX), "deepseek"),
@@ -105,6 +112,12 @@ def test_a_neighbouring_address_corrects_a_misleading_name():
     assert recognize("LLM_API_KEY", key, addresses(env)).service == "moonshot"
 
 
+def test_only_the_header_itself_is_an_authorization():
+    assert recognize("Authorization", fake("", 40)).service == "unknown"
+    assert recognize("AUTHORIZATION_SERVER", "auth.example.com") is None
+    assert recognize("AUTHORIZATION_MODE", "role-based-access") is None
+
+
 def test_labels_keep_what_the_variable_name_adds():
     claude = recognize("X", CLAUDE)
     assert label_for("ANTHROPIC_API_KEY", claude) == "Claude"
@@ -153,16 +166,69 @@ def test_pasting_accepts_a_key_a_line_or_a_file(text, services_found):
 
 
 def test_pasting_a_placeholder_explains_itself():
-    assert "placeholder" in read_pasted("your-api-key-here").problem
+    for text in ("your-api-key-here", "sk-ant-…", CLAUDE[:12] + "…" + CLAUDE[-4:], "sk-..."):
+        result = read_pasted(text)
+        assert "placeholder" in result.problem and not result.found
     assert not read_pasted("PORT=1\nDEBUG=true").found
+    assert not read_pasted("TAVILY_API_KEY=tvly-…").found
+
+
+def test_pasting_plain_text_saves_nothing():
+    for text in ("hello world", "OPENAI_API_KEY: " + OPENAI, "please use this one"):
+        result = read_pasted(text)
+        assert "No key was found" in result.problem and not result.found
+        assert text not in result.problem
+    # Spaces belong to some secrets: a name says so, or the format does.
+    assert read_pasted("BACKUP_PHRASE=correct horse battery staple").found
+    pem = "-----BEGIN PRIVATE KEY-----" + fake("", 64) + "-----END PRIVATE KEY-----"
+    assert read_pasted(pem).found
+
+
+def test_pages_for_keys_and_credit_are_dated_and_complete():
+    rows = tomllib.loads((REGISTRY / "pages.toml").read_text(encoding="utf-8"))
+    assert len(rows["pages"]) >= 110
+    for name, page in rows["pages"].items():
+        assert name in services() and page["checked"] >= "2026-12-24", name
+        for field in ("keys", "billing", "limits", "source", "credit_source", "limits_source"):
+            assert page.get(field, "https://").startswith("https://"), name
+        assert ("credit_days" in page) == ("credit_source" in page), name
+        assert ("limits" in page) == ("limits_source" in page), name
+        assert services()[name].manage_url == page["keys"]
+    claude = services()["anthropic"]
+    assert "billing" in claude.billing_url and claude.credit_days == 365
+    for notice in notices():
+        assert notice.service in services() and notice.source.startswith("https://")
+        assert notice.text or notice.models and date.fromisoformat(notice.ends)
+        assert notice.kind in {"ends", "power"}
+
+
+@pytest.mark.parametrize(
+    "service,value,kind",
+    [
+        ("stripe", fake("sk" + "_live_", 30), "power"),
+        ("stripe", fake("rk" + "_live_", 30), None),
+        ("stripe", fake("sk" + "_test_", 30), None),
+        ("github", fake("gh" + "p_", 36), "power"),
+        ("github", fake("github" + "_pat_", 82), None),
+        ("supabase", fake("ey" + "J", 60) + ".a.b", "ends"),
+        ("supabase", fake("sb" + "_secret_", 30), None),
+        ("anthropic_admin", fake("sk-ant-" + "admin01-", 90), "power"),
+    ],
+)
+def test_notes_on_powerful_and_ending_keys(service, value, kind):
+    """The start that a shortened key shows is enough to tell."""
+    note = notice_for(service, mask(value))
+    assert (note and note["kind"]) == kind
 
 
 def test_catalogue_checks_are_dated_https_and_documented():
-    assert len(services()) >= 35
+    assert len(services()) >= 350
+    assert sum(1 for item in services().values() if item.check) >= 100
     for item in services().values():
         assert item.check is None or (
             item.check.verified and item.check.docs.startswith("https://")
         )
         assert not item.manage_url or item.manage_url.startswith("https://")
     # Services without a documented check must not pretend to have one.
-    assert services()["serper"].check is None and services()["xai"].check is None
+    for unproven in ("serper", "nim", "brave", "wandb", "langsmith"):
+        assert services()[unproven].check is None

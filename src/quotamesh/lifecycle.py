@@ -50,16 +50,15 @@ def process_lock(directory):
 
 
 async def until_disconnected(request, operation):
-    """Run provider work, but stop it when the client hangs up. None means it did."""
-    stopping = asyncio.Event()
+    """Run provider work, but stop it when the client hangs up. None means it did.
+
+    The request's body must have been read, so that the next thing to arrive is the hang-up.
+    Waiting for it is needed: behind an HTTP middleware ``is_disconnected()`` never sees it.
+    """
 
     async def disconnected():
-        while not stopping.is_set():
-            if await request.is_disconnected():
-                return
-            if stopping.is_set():
-                return
-            await asyncio.sleep(0.1)
+        while (await request.receive())["type"] != "http.disconnect":
+            pass
 
     task = asyncio.create_task(operation)
     watcher = asyncio.create_task(disconnected())
@@ -69,7 +68,6 @@ async def until_disconnected(request, operation):
             return await task
         return None
     finally:
-        stopping.set()
         task.cancel()
         watcher.cancel()
         with suppress(asyncio.CancelledError):

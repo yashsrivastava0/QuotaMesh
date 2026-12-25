@@ -299,9 +299,11 @@ async def test_idle_timeout_bounds_each_read_after_commit(tmp_path, monkeypatch,
 
 async def test_reads_are_bounded_by_profile_deadlines_not_httpx(tmp_path):
     app = create_app(tmp_path)
-    timeout = app.state.client.timeout
+    timeout, pool = app.state.client.timeout, app.state.client._transport._pool
     await app.state.client.aclose()
-    assert (timeout.connect, timeout.read, timeout.write, timeout.pool) == (5, None, 10, 5)
+    # Writing is long, for a large upload over a slow link, and agents call in parallel.
+    assert (timeout.connect, timeout.read, timeout.write, timeout.pool) == (5, None, 600, 30)
+    assert (pool._max_connections, pool._max_keepalive_connections) == (1000, 100)
 
 
 async def test_stream_completes_at_done_without_waiting_for_upstream_close(tmp_path):

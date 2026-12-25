@@ -11,6 +11,7 @@ import asyncio
 import logging
 import os
 import time
+from datetime import datetime
 
 from starlette.concurrency import run_in_threadpool
 
@@ -19,13 +20,16 @@ from quotamesh.check import run_all
 FILES_EVERY = 10
 FOLDERS_EVERY = 600
 CHECKS_EVERY = 5
+DEVICES_EVERY = 10
+NEWS_EVERY = 10
+UNSEEN = object()
 logger = logging.getLogger("quotamesh")
 
 
-def scan(app, identifiers: list[int] | None = None) -> dict[str, int]:
+def scan(app, identifiers: list[int] | None = None, *, everything: bool = False) -> dict[str, int]:
     """Scan the given folders, or all of them, publishing progress for the dashboard."""
     library, feed = app.state.library, app.state.activity
-    totals = {"files": 0, "keys": 0, "new": 0, "ms": 0}
+    totals = {"files": 0, "keys": 0, "new": 0, "unread": 0, "ms": 0}
     with library.scan_lock:
         folders = [f for f in library.folders() if identifiers is None or f["id"] in identifiers]
         try:
@@ -36,7 +40,11 @@ def scan(app, identifiers: list[int] | None = None) -> dict[str, int]:
                 def progress(files: int, keys: int, path=folder["path"]) -> None:
                     app.state.scan = {"folder": path, "files": files, "keys": keys}
 
-                for name, value in library.scan_folder(folder["id"], progress).items():
+                found = library.scan_folder(folder["id"], progress, everything=everything)
+                for name, value in found.items():
+                    totals[name] += value
+            if identifiers is None and not app.state.demo_folder:
+                for name, value in library.scan_tools().items():
                     totals[name] += value
         finally:
             app.state.scan = None
@@ -52,23 +60,51 @@ def fingerprint(path: str) -> tuple[int, int] | None:
     return info.st_mtime_ns, info.st_size
 
 
+def nanoseconds(moment: str) -> int:
+    return int(datetime.fromisoformat(moment).timestamp() * 1e9)
+
+
 class FileWatch:
     """Remembers what each known file looked like and re-reads the ones that changed."""
 
     def __init__(self, library):
         self.library = library
         self.seen: dict[str, tuple[int, int] | None] = {}
+        self.near: dict[str, tuple[int, int] | None] = {}  # see Library.beside
 
     def check(self) -> int:
-        changed = 0
-        known = self.library.known_files()
-        for path in known:
-            current = fingerprint(path)
-            if path in self.seen and self.seen[path] != current or current is None:
-                with self.library.scan_lock:
-                    self.library.scan_file(path)
+        return self.check_known() + self.check_beside()
+
+    def check_beside(self) -> int:
+        changed, looked = 0, {}
+        for path, project in self.library.beside().items():
+            looked[path] = fingerprint(path)
+            if self.near.get(path, looked[path]) != looked[path]:
                 changed += 1
+                self.read(self.library.look_beside, path, project)
+        self.near = looked
+        return changed
+
+    def read(self, how, *what) -> None:
+        try:
+            with self.library.scan_lock:
+                how(*what)
+        except Exception as exc:  # noqa: BLE001 - the other files are looked at anyway
+            logger.warning("File check failed: %s", type(exc).__name__)
+
+    def check_known(self) -> int:
+        changed = 0
+        known = self.library.watched()
+        for path, read in known.items():
+            current, before = fingerprint(path), self.seen.get(path, UNSEEN)
+            if before is UNSEEN and current:
+                # It may have changed since it was read, for instance during a long first scan.
+                before = current if current[0] <= nanoseconds(read) else None
             self.seen[path] = current
+            if before == current:
+                continue
+            changed += 1
+            self.read(self.library.scan_file, path)
         for path in set(self.seen) - set(known):
             del self.seen[path]
         return changed
@@ -108,5 +144,31 @@ async def watch_folders(app) -> None:
         await asyncio.sleep(FILES_EVERY)
 
 
+async def watch_devices(app) -> None:
+    """Exchange with the person's other devices, when a shared folder is set."""
+    while True:
+        try:
+            if await run_in_threadpool(app.state.sync.run):
+                app.state.activity.changed()
+        except Exception as exc:  # noqa: BLE001 - one bad round must not end the exchange
+            logger.warning("Device sync failed: %s", type(exc).__name__)
+        await asyncio.sleep(DEVICES_EVERY)
+
+
+async def watch_news(app) -> None:
+    """Notice end dates, and let the desktop app say when a key needs its owner."""
+    library, last = app.state.library, None
+    while True:
+        try:
+            await run_in_threadpool(library.note_endings)
+            last, text = await run_in_threadpool(library.news, last)
+            shell = app.state.desktop
+            if text and shell and library.store.setting("notify", "1") == "1":
+                await run_in_threadpool(shell.notify, text)
+        except Exception as exc:  # noqa: BLE001 - one bad round must not end the news
+            logger.warning("Notification failed: %s", type(exc).__name__)
+        await asyncio.sleep(NEWS_EVERY)
+
+
 async def run(app) -> None:
-    await asyncio.gather(watch_folders(app), watch_checks(app))
+    await asyncio.gather(watch_folders(app), watch_checks(app), watch_devices(app), watch_news(app))

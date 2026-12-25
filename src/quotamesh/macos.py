@@ -13,10 +13,11 @@ from pathlib import Path
 
 import AppKit
 import Foundation
+import objc
 import WebKit
 from PyObjCTools import AppHelper
 
-from quotamesh.desktop import DesktopApp
+from quotamesh.desktop import SAVED_FILES, DesktopApp, forget_later
 
 NAME = "QuotaMesh"
 SIZE, SMALLEST = (1180, 800), (720, 520)
@@ -72,19 +73,44 @@ class MacShell:
             bring_forward()
             panel = AppKit.NSSavePanel.savePanel()
             panel.setNameFieldStringValue_(name)
-            panel.setMessage_("Keep this file somewhere other than this computer.")
+            panel.setMessage_(SAVED_FILES[Path(name).suffix][1] + ".")
             return Path(str(panel.URL().path())) if panel.runModal() == OK else None
 
         return self.app.on_main(ask)
 
-    def copy(self, text: str) -> None:
+    def copy(self, text: str, *, secret: bool = False) -> None:
+        board = AppKit.NSPasteboard.generalPasteboard()
+
         def write():
-            board = AppKit.NSPasteboard.generalPasteboard()
             board.clearContents()
             board.setString_forType_(text, AppKit.NSPasteboardTypeString)
             board.setString_forType_("", CONCEALED)
+            return board.changeCount()
 
-        self.app.on_main(write)
+        def forget():
+            if board.changeCount() == ours:  # nothing else was copied since
+                board.clearContents()
+
+        ours = self.app.on_main(write)
+        if secret:
+            forget_later(lambda: self.app.later(forget))
+
+    def notify(self, text: str) -> None:
+        def show():
+            # The newer notification service needs a signed app, so use the older one if present.
+            try:
+                center = objc.lookUpClass(
+                    "NSUserNotificationCenter"
+                ).defaultUserNotificationCenter()
+                note = objc.lookUpClass("NSUserNotification").alloc().init()
+            except objc.nosuchclass_error:
+                return
+            if center is not None:
+                note.setTitle_("QuotaMesh")
+                note.setInformativeText_(text)
+                center.deliverNotification_(note)
+
+        self.app.later(show)
 
     def restore(self) -> None:
         self.app.later(self.app.restore)

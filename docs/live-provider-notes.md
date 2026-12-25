@@ -1,5 +1,54 @@
 # Live provider notes
 
+## 2026-12-24: who a Claude or OpenAI key belongs to, and pages for limits
+
+Read in the documentation, not tried with a real key:
+
+- Every reply of the Claude API has the header `anthropic-organization-id`: "The ID of the organization
+  that the request's credential belongs to."
+  <https://platform.claude.com/docs/en/api/overview>
+- OpenAI lists `openai-organization` under its common response headers: "The organization associated
+  with the request". <https://developers.openai.com/api/reference/overview>
+
+Neither names an email address. QuotaMesh saves the ID when it checks a key, so keys of the same
+organisation are seen as one account, and an email typed at one of them holds for the others.
+
+`registry/pages.toml` has the page for a spending limit of six services, as their documentation gives
+it. At OpenAI a limit stops calls only after "Enforce a hard limit" is on. Google calls its project cap
+experimental and warns that it can be exceeded. Vercel's budget does not stop anything by itself, and
+no address could be confirmed for OpenRouter and xAI, so these three have no link.
+
+## 2026-12-24: 101 services asked with made-up keys
+
+Every check in `registry/services.toml` was sent through `check_key` with a random key of the
+right shape, from a Linux server. No real key was available that day, so the **accepted** side
+(account, balance, expiry fields) rests on each service's documentation, linked as `docs` beside
+the check. The refusals below were observed.
+
+- 101 of 108 services refused the made-up key in words QuotaMesh reads as **Rejected**.
+- Terraform, Mailgun, GitLab, Sentry and PostHog refused it too, but stay **unknown**: a key for a
+  self-hosted server or a sending-only key gets the same answer from the public address.
+- Railway answers `200` with `"Not Authorized"` for a wrong key and also for a project token, so it
+  stays unknown as well.
+- GitHub could not be asked from there, because the server's own proxy signs requests to it.
+
+Services that do not use `401` for a wrong key:
+
+| Service | Answer to a wrong key |
+| --- | --- |
+| Resend | `400`, "API key is invalid" (it was `401` before) |
+| ElevenLabs | `400`, `detail.code = invalid_api_key` (it was `401` before) |
+| xAI | `400`, "Incorrect API key provided" |
+| Meta Graph | `400`, `error.code = 190` |
+| Vercel | `403` with `"invalidToken": true`; a narrow token gets `403` without it |
+| Typeform, DeepL, Luma, Figma | `403` with their own text |
+| Slack, Telegram, Etherscan, Mapbox | `200` or `404` with the refusal in the body |
+| Discord webhook | `404`, "Unknown Webhook" |
+
+Left without a check on purpose, because a wrong key could not be told from a good one:
+NVIDIA NIM (lists models for anyone), Serper and LangSmith (`403` on every path), Weights & Biases
+(`200` with an empty viewer), Brave Search (`422`, and every accepted request is billed).
+
 ## 2026-12-23: connected projects, Gemini's own API
 
 The live suite ran through `/px/gemini` with a real key (macOS). Google refused a made-up key on

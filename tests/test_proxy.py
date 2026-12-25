@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import UTC, datetime, timedelta
 
@@ -170,6 +171,24 @@ async def test_other_methods_encoded_paths_and_missing_versions(call, upstream):
     ]
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        "%6Fpenai%2F@evil.example/x",
+        "openai%2F@evil.example/x",
+        "openai%2Fv1/models",
+        "%6F%70%65%6E%61%69/v1/models",
+    ],
+)
+async def test_an_encoded_path_cannot_send_the_key_elsewhere(library, call, upstream, path):
+    """The service is named plainly, so nothing after it can become part of the host."""
+    add(library, OPENAIS[0])
+    headers = {"authorization": "Bearer " + call.token}
+    response = await call.client.get("/px/" + path, headers=headers)
+    assert [r.url.host for r in upstream.requests] == []
+    assert response.status_code == 404 and response.json()["error"]["type"] == "not_found"
+
+
 async def test_strangers_are_refused(app, call, upstream):
     for headers in (
         {},
@@ -262,6 +281,16 @@ async def test_a_key_of_another_owner_is_never_used(library, project, call, upst
     assert (await call()).status_code == 200
     library.update_project(project, {"owner": None})
     assert (await call()).status_code == 401
+
+
+async def test_a_replaced_key_is_never_used_again(library, call, upstream):
+    """It may have leaked, so a project that lost its key does not fall back to it."""
+    old = add(library, CLAUDES[1])
+    library.update_key(old, {"replaced": True})
+    upstream.answers[CLAUDES[0]] = REVOKED
+    assert (await call()).status_code == 401 and upstream.used == [CLAUDES[0]]
+    library.update_key(old, {"replaced": False})
+    assert (await call()).status_code == 200 and upstream.used[-1] == CLAUDES[1]
 
 
 async def test_rate_limits_move_on_and_come_back(app, library, call, upstream):
@@ -476,6 +505,83 @@ async def test_openai_streams_are_counted_without_showing_it(library, call, upst
     assert json.loads(upstream.requests[-1].content) == asked
 
 
+class Slow(httpx.AsyncByteStream):
+    """Chunks with a pause before each. ``hang`` then sends nothing more until closed."""
+
+    def __init__(self, chunks, pause=0.0, hang=False):
+        self.chunks, self.pause, self.hang, self.closed = chunks, pause, hang, False
+
+    async def __aiter__(self):
+        for chunk in self.chunks:
+            await asyncio.sleep(self.pause)
+            yield chunk
+        if self.hang:
+            await asyncio.Event().wait()
+
+    async def aclose(self):
+        self.closed = True
+
+
+def slow(stream, kind="text/event-stream"):
+    return httpx.Response(200, headers={"content-type": kind}, stream=stream)
+
+
+@pytest.fixture
+def impatient(monkeypatch):
+    monkeypatch.setattr("quotamesh.routes.proxy.STREAM_IDLE", 0.2)
+
+
+async def test_a_stream_that_goes_quiet_ends_with_an_error(impatient, library, call, upstream):
+    start = events(*STREAM[:2])
+    stream = Slow([start], hang=True)
+    upstream.answers[CLAUDES[0]] = slow(stream)
+    body = {"model": "claude-haiku-4-5", "stream": True}
+    response = await asyncio.wait_for(call(body=body), 5)
+    assert response.content.startswith(start) and b"interrupted" in response.content
+    assert stream.closed
+    assert library.store.recent_attempts()[0]["outcome"] == "MID_STREAM_FAILURE"
+
+
+async def test_a_stream_that_never_starts_is_given_up(impatient, call, upstream):
+    stream = Slow([], hang=True)
+    upstream.answers[CLAUDES[0]] = slow(stream)
+    response = await asyncio.wait_for(call(body={"model": "claude-haiku-4-5", "stream": True}), 5)
+    assert response.status_code == 502 and stream.closed
+
+
+async def test_a_plain_reply_that_goes_quiet_is_cut_off(impatient, library, call, upstream):
+    stream = Slow([b'{"type": '], hang=True)
+    upstream.answers[CLAUDES[0]] = slow(stream, "application/json")
+    with pytest.raises(httpx.ReadTimeout):
+        await asyncio.wait_for(call(), 5)
+    assert stream.closed
+    assert library.store.recent_attempts()[0]["outcome"] == "MID_STREAM_FAILURE"
+
+
+async def test_a_slow_stream_that_keeps_coming_is_left_alone(impatient, call, upstream):
+    chunks = [events(item) for item in STREAM] + [events({"type": "ping"})] * 2
+    upstream.answers[CLAUDES[0]] = slow(Slow(chunks, 0.05))  # 0.3 seconds in all
+    response = await call(body={"model": "claude-haiku-4-5", "stream": True})
+    assert response.content == b"".join(chunks)
+
+
+async def test_a_burst_of_throttled_calls_blocks_the_key_briefly(app, call):
+    gate = asyncio.Event()
+
+    async def throttled(request):
+        await gate.wait()
+        return httpx.Response(429, json={"error": {"type": "rate_limit_error"}})
+
+    app.state.client = httpx.AsyncClient(transport=httpx.MockTransport(throttled))
+    calls = [asyncio.create_task(call()) for _ in range(30)]
+    await asyncio.sleep(0.5)
+    gate.set()
+    assert {r.status_code for r in await asyncio.gather(*calls)} == {429}
+    with app.state.store.connection() as conn:
+        assert [row["strikes"] for row in conn.execute("SELECT strikes FROM quota_state")] == [1]
+    await app.state.client.aclose()
+
+
 # --- Counting ------------------------------------------------------------------------------
 
 
@@ -569,3 +675,26 @@ async def test_scanned_projects_are_not_gateway_models(app, call):
     headers = {"authorization": "Bearer " + app.state.local_key}
     assert (await call.client.get("/v1/models", headers=headers)).json()["data"] == []
     assert GOOGLE  # shared synthetic values stay importable
+
+
+@pytest.mark.parametrize(
+    ("status", "error"),
+    [
+        (400, {"message": "Invalid schema for function 'get_billing_info': required is missing"}),
+        (400, {"message": "prompt cache key has expired"}),
+        (401, {"message": "Missing scopes: model.request", "code": "missing_scope"}),
+    ],
+    ids=["schema", "cache key", "scope"],
+)
+async def test_a_mistake_in_one_request_leaves_the_keys_alone(
+    library, call, upstream, status, error
+):
+    first, second = library.all_keys()[0]["id"], add(library, CLAUDES[1])
+    upstream.answers[CLAUDES[0]] = (status, {"error": error})
+    response = await call()
+    assert response.status_code == status and response.json() == {"error": error}
+    assert upstream.used == [CLAUDES[0]]
+    assert {state(library, first), state(library, second)} <= {"working", "unchecked"}
+    assert not {"rejected", "empty"} & set(kinds(library))
+    upstream.answers.clear()
+    assert (await call()).status_code == 200 and upstream.used == [CLAUDES[0]] * 2

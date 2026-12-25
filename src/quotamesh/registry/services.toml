@@ -1,15 +1,27 @@
 # What QuotaMesh recognises, and what it can find out about each kind of key.
 #
 # value    patterns that identify a value on their own; they are matched against the whole value
+# public   patterns of IDs and public keys: worth finding, but not secret
 # needs_name  the pattern is shared by several services, so the variable name must agree too
 # names    words in a variable name that point at the service, in order (HUGGING_FACE)
 # hosts    API hosts; a neighbouring *_BASE_URL on one of these identifies an unclear key
+# manage_url  where the keys are, for services that pages.toml does not list
 # username the sibling variable that belongs to the secret (AWS access key ID, Twilio SID)
 # check    how to test a key. Only documented endpoints; `docs` and `verified` say where and when.
 #            kind = "read"     a free request that proves the key is accepted
 #            kind = "generate" also needs a one-token request, because the service reports an
 #                              empty balance only when something is generated
+#            auth     bearer, basic (username:key), query:<name>, <header> or <header>:<prefix>
+#            only     the shape a value must have; {name} in the address is one of its groups
+#            regions  more addresses for the same key
 #            remaining / used+limit = where the balance is in the reply; unit says what it counts
+#            email, account, expires = whose key it is and until when; expires_url asks separately
+#            organization  the reply header with the ID of the organisation, where no name is told
+#            ok, refused, accepted, blocked = for services that do not simply answer 401 or 200
+#            self_hosted  a refusal may only mean "not a key of the public site"
+#
+# [recognised] at the end lists services that are named but not checked, one per line.
+#
 # proxy    services a connected project can reach through QuotaMesh. `base_env` is the variable
 #          the official SDKs read; `base_path` is what they expect in it after the host.
 #
@@ -25,7 +37,6 @@ category = "ai"
 value = ['sk-ant-api\d{2}-[\w-]{20,}']
 names = ["ANTHROPIC", "CLAUDE"]
 hosts = ["api.anthropic.com"]
-manage_url = "https://platform.claude.com/settings/billing"
 [services.anthropic.check]
 kind = "generate"
 url = "https://api.anthropic.com/v1/models"
@@ -33,6 +44,7 @@ auth = "bearer"
 headers = { anthropic-version = "2023-06-01" }
 generate_url = "https://api.anthropic.com/v1/messages"
 models = ["haiku", "sonnet"]
+organization = "anthropic-organization-id"  # https://platform.claude.com/docs/en/api/overview
 docs = "https://platform.claude.com/docs/en/api/models/list"
 verified = "2026-12-23"
 [services.anthropic.proxy]
@@ -50,15 +62,16 @@ manage_url = "https://platform.claude.com/settings/admin-keys"
 name = "OpenAI"
 category = "ai"
 value = ['sk-(?:proj|svcacct|None)-[\w-]{20,}', 'sk-[A-Za-z0-9]{20}T3BlbkFJ[A-Za-z0-9]{20}']
+public = ['org-[A-Za-z0-9]{24}', 'proj_[A-Za-z0-9]{24}']
 names = ["OPENAI"]
 hosts = ["api.openai.com"]
-manage_url = "https://platform.openai.com/settings/organization/billing"
 [services.openai.check]
 kind = "generate"
 url = "https://api.openai.com/v1/models"
 auth = "bearer"
 generate_url = "https://api.openai.com/v1/chat/completions"
 models = ["luna", "nano", "mini"]
+organization = "openai-organization"  # https://developers.openai.com/api/reference/overview
 docs = "https://developers.openai.com/api/docs/api-reference/models/list"
 verified = "2026-10-16"
 [services.openai.proxy]
@@ -78,8 +91,7 @@ name = "Google API"
 category = "cloud"
 value = ['AIza[\w-]{35}']
 needs_name = true
-names = ["MAPS", "PLACES", "FIREBASE", "YOUTUBE", "CSE", "GOOGLE_SEARCH", "CUSTOM_SEARCH", "RECAPTCHA"]
-manage_url = "https://console.cloud.google.com/apis/credentials"
+names = ["MAPS", "PLACES", "YOUTUBE", "CSE", "GOOGLE_SEARCH", "CUSTOM_SEARCH", "RECAPTCHA"]
 
 [services.gemini]
 name = "Gemini"
@@ -87,7 +99,6 @@ category = "ai"
 value = ['AIza[\w-]{35}', 'AQ\.[\w-]{20,}']
 names = ["GEMINI", "GOOGLE_API", "GOOGLE_GENAI", "GOOGLE_AI", "GOOGLE_GENERATIVE_AI", "GENAI"]
 hosts = ["generativelanguage.googleapis.com"]
-manage_url = "https://aistudio.google.com/apikey"
 free_tier = true
 [services.gemini.check]
 kind = "read"
@@ -106,7 +117,6 @@ category = "ai"
 value = ['sk-or-v1-[a-f0-9]{40,}']
 names = ["OPENROUTER", "OPEN_ROUTER"]
 hosts = ["openrouter.ai"]
-manage_url = "https://openrouter.ai/settings/credits"
 [services.openrouter.check]
 kind = "read"
 url = "https://openrouter.ai/api/v1/key"
@@ -114,6 +124,7 @@ auth = "bearer"
 remaining = "data.limit_remaining"
 limit = "data.limit"
 unit = "usd"
+expires = "data.expires_at"
 docs = "https://openrouter.ai/docs/api-reference/limits"
 verified = "2026-12-23"
 [services.openrouter.proxy]
@@ -125,7 +136,6 @@ category = "ai"
 value = ['gsk_[A-Za-z0-9]{30,}']
 names = ["GROQ"]
 hosts = ["api.groq.com"]
-manage_url = "https://console.groq.com/keys"
 free_tier = true
 [services.groq.check]
 kind = "read"
@@ -141,7 +151,6 @@ name = "Mistral"
 category = "ai"
 names = ["MISTRAL"]
 hosts = ["api.mistral.ai"]
-manage_url = "https://console.mistral.ai/api-keys"
 [services.mistral.check]
 kind = "read"
 url = "https://api.mistral.ai/v1/models"
@@ -156,7 +165,6 @@ name = "DeepSeek"
 category = "ai"
 names = ["DEEPSEEK", "DEEP_SEEK"]
 hosts = ["api.deepseek.com"]
-manage_url = "https://platform.deepseek.com/top_up"
 [services.deepseek.check]
 kind = "read"
 url = "https://api.deepseek.com/user/balance"
@@ -174,7 +182,6 @@ name = "Moonshot (Kimi)"
 category = "ai"
 names = ["MOONSHOT", "KIMI"]
 hosts = ["api.moonshot.ai"]
-manage_url = "https://platform.moonshot.ai/console/account"
 [services.moonshot.check]
 kind = "read"
 url = "https://api.moonshot.ai/v1/users/me/balance"
@@ -190,7 +197,7 @@ upstream = "https://api.moonshot.ai"
 name = "NVIDIA NIM"
 category = "ai"
 value = ['nvapi-[\w-]{40,}']
-names = ["NVIDIA", "NIM"]
+names = ["NVIDIA", "NIM", "NGC"]
 hosts = ["integrate.api.nvidia.com"]
 manage_url = "https://build.nvidia.com/settings/api-keys"
 [services.nim.proxy]
@@ -202,7 +209,14 @@ category = "ai"
 value = ['xai-[A-Za-z0-9]{40,}']
 names = ["XAI", "GROK"]
 hosts = ["api.x.ai", "api.grok.com"]
-manage_url = "https://console.x.ai"
+[services.xai.check]
+kind = "read"
+url = "https://api.x.ai/v1/api-key"
+auth = "bearer"
+account = "name"
+blocked = ["api_key_blocked", "api_key_disabled", "team_blocked"]
+docs = "https://docs.x.ai/developers/rest-api-reference/inference/other"
+verified = "2026-12-24"
 [services.xai.proxy]
 upstream = "https://api.x.ai"
 
@@ -213,23 +227,14 @@ value = ['csk-[A-Za-z0-9]{30,}']
 names = ["CEREBRAS"]
 hosts = ["api.cerebras.ai"]
 manage_url = "https://cloud.cerebras.ai"
+[services.cerebras.check]
+kind = "read"
+url = "https://api.cerebras.ai/v1/models"
+auth = "bearer"
+docs = "https://inference-docs.cerebras.ai/api-reference/models/list-models"
+verified = "2026-12-24"
 [services.cerebras.proxy]
 upstream = "https://api.cerebras.ai"
-
-[services.perplexity]
-name = "Perplexity"
-category = "ai"
-value = ['pplx-[A-Za-z0-9]{40,}']
-names = ["PERPLEXITY", "PPLX"]
-hosts = ["api.perplexity.ai"]
-manage_url = "https://www.perplexity.ai/settings/api"
-
-[services.cohere]
-name = "Cohere"
-category = "ai"
-names = ["COHERE"]
-hosts = ["api.cohere.com", "api.cohere.ai"]
-manage_url = "https://dashboard.cohere.com/api-keys"
 
 [services.huggingface]
 name = "Hugging Face"
@@ -237,11 +242,13 @@ category = "ai"
 value = ['hf_[A-Za-z0-9]{30,}']
 names = ["HUGGINGFACE", "HUGGING_FACE", "HUGGINGFACEHUB", "HF"]
 hosts = ["huggingface.co", "router.huggingface.co"]
-manage_url = "https://huggingface.co/settings/tokens"
 [services.huggingface.check]
 kind = "read"
 url = "https://huggingface.co/api/whoami-v2"
 auth = "bearer"
+email = "email"
+account = "name"
+expires = "auth.expiresAt"
 docs = "https://huggingface.co/docs/hub/api"
 verified = "2026-12-23"
 
@@ -250,11 +257,11 @@ name = "Replicate"
 category = "ai"
 value = ['r8_[A-Za-z0-9]{30,}']
 names = ["REPLICATE"]
-manage_url = "https://replicate.com/account/api-tokens"
 [services.replicate.check]
 kind = "read"
 url = "https://api.replicate.com/v1/account"
 auth = "bearer"
+account = "username"
 docs = "https://replicate.com/docs/reference/http#account.get"
 verified = "2026-12-23"
 
@@ -263,7 +270,6 @@ name = "ElevenLabs"
 category = "ai"
 value = ['sk_[a-f0-9]{48}']
 names = ["ELEVENLABS", "ELEVEN_LABS", "ELEVEN", "XI"]
-manage_url = "https://elevenlabs.io/app/settings/api-keys"
 [services.elevenlabs.check]
 kind = "read"
 url = "https://api.elevenlabs.io/v1/user/subscription"
@@ -272,6 +278,7 @@ used = "character_count"
 limit = "character_limit"
 resets = "next_character_count_reset_unix"
 unit = "characters"
+refused = ["invalid_api_key"]
 docs = "https://elevenlabs.io/docs/api-reference/user/subscription/get"
 verified = "2026-12-23"
 
@@ -280,7 +287,6 @@ name = "LangSmith"
 category = "ai"
 value = ['lsv2_(?:pt|sk)_[a-f0-9]{32}_[a-f0-9]{10}']
 names = ["LANGSMITH", "LANGCHAIN"]
-manage_url = "https://smith.langchain.com/settings"
 
 # --- Search and scraping -------------------------------------------------------------------------
 
@@ -289,7 +295,6 @@ name = "Tavily"
 category = "search"
 value = ['tvly-[\w-]{20,}']
 names = ["TAVILY"]
-manage_url = "https://app.tavily.com"
 [services.tavily.check]
 kind = "read"
 url = "https://api.tavily.com/usage"
@@ -305,13 +310,11 @@ verified = "2026-12-23"
 name = "Serper"
 category = "search"
 names = ["SERPER"]
-manage_url = "https://serper.dev/dashboard"
 
 [services.serpapi]
 name = "SerpApi"
 category = "search"
 names = ["SERPAPI", "SERP_API"]
-manage_url = "https://serpapi.com/dashboard"
 [services.serpapi.check]
 kind = "read"
 url = "https://serpapi.com/account.json"
@@ -327,7 +330,6 @@ name = "Firecrawl"
 category = "search"
 value = ['fc-[a-f0-9]{32}']
 names = ["FIRECRAWL"]
-manage_url = "https://www.firecrawl.dev/app/billing"
 [services.firecrawl.check]
 kind = "read"
 url = "https://api.firecrawl.dev/v2/team/credit-usage"
@@ -338,24 +340,11 @@ unit = "credits"
 docs = "https://docs.firecrawl.dev/api-reference/endpoint/credit-usage"
 verified = "2026-12-23"
 
-[services.exa]
-name = "Exa"
-category = "search"
-names = ["EXA"]
-manage_url = "https://dashboard.exa.ai"
-
-[services.brave]
-name = "Brave Search"
-category = "search"
-names = ["BRAVE"]
-manage_url = "https://api-dashboard.search.brave.com"
-
-# --- Cloud and databases -------------------------------------------------------------------------
-
 [services.aws]
 name = "AWS"
 category = "cloud"
-names = ["AWS_SECRET_ACCESS", "AWS_SECRET"]
+public = ['arn:aws[\w-]*:[\w:/.*+=@-]{8,}']
+names = ["AWS_SECRET_ACCESS", "AWS_SECRET", "AWS", "COGNITO", "BEDROCK"]
 username = "AWS_ACCESS_KEY_ID"
 manage_url = "https://console.aws.amazon.com/iam/home#/security_credentials"
 [services.aws.check]
@@ -366,56 +355,25 @@ docs = "https://docs.aws.amazon.com/STS/latest/APIReference/API_GetCallerIdentit
 verified = "2026-12-23"
 
 [services.google_cloud]
-name = "Google Cloud service account"
+name = "Google Cloud"
 category = "cloud"
-names = ["GOOGLE_SERVICE_ACCOUNT", "GCP_SERVICE_ACCOUNT", "GOOGLE_PRIVATE", "FIREBASE_PRIVATE"]
-manage_url = "https://console.cloud.google.com/iam-admin/serviceaccounts"
+names = ["GOOGLE_SERVICE_ACCOUNT", "GCP_SERVICE_ACCOUNT", "GOOGLE_PRIVATE", "FIREBASE_PRIVATE", "GCP", "GCLOUD", "GOOGLE_CLOUD", "GOOGLE_PROJECT", "VERTEX", "VERTEXAI"]
 
 [services.google_oauth]
 name = "Google sign-in"
 category = "cloud"
 value = ['GOCSPX-[\w-]{20,}']
-names = ["GOOGLE_CLIENT", "GOOGLE_OAUTH"]
-manage_url = "https://console.cloud.google.com/apis/credentials"
+public = ['\d+-[a-z0-9]+\.apps\.googleusercontent\.com']
+names = ["GOOGLE_CLIENT", "GOOGLE_OAUTH", "AUTH_GOOGLE"]
+username = "GOOGLE_CLIENT_ID"
 
 [services.azure]
 name = "Azure"
 category = "cloud"
-names = ["AZURE"]
+value = ['DefaultEndpointsProtocol=https?;.*AccountKey=[\w+/=]{40,}.*', 'Endpoint=sb://.*SharedAccessKey=[\w+/=]{40,}.*', '\w{3}8Q~[\w.~-]{31,34}']
+names = ["AZURE", "MICROSOFT", "ENTRA", "MSAL"]
+username = "AZURE_CLIENT_ID"
 manage_url = "https://portal.azure.com"
-
-[services.cloudflare]
-name = "Cloudflare"
-category = "cloud"
-names = ["CLOUDFLARE", "CF"]
-manage_url = "https://dash.cloudflare.com/profile/api-tokens"
-
-[services.digitalocean]
-name = "DigitalOcean"
-category = "cloud"
-value = ['do[opr]_v1_[a-f0-9]{64}']
-names = ["DIGITALOCEAN", "DIGITAL_OCEAN"]
-manage_url = "https://cloud.digitalocean.com/account/api/tokens"
-
-[services.vercel]
-name = "Vercel"
-category = "cloud"
-names = ["VERCEL"]
-manage_url = "https://vercel.com/account/tokens"
-
-[services.supabase]
-name = "Supabase"
-category = "database"
-value = ['sbp_[a-f0-9]{40}', 'sb_secret_[\w-]{20,}']
-names = ["SUPABASE"]
-manage_url = "https://supabase.com/dashboard"
-
-[services.pinecone]
-name = "Pinecone"
-category = "database"
-value = ['pcsk_[\w-]{30,}']
-names = ["PINECONE"]
-manage_url = "https://app.pinecone.io"
 
 [services.qdrant]
 name = "Qdrant"
@@ -435,26 +393,11 @@ category = "database"
 
 # --- Payments, messaging, developer tools --------------------------------------------------------
 
-[services.stripe]
-name = "Stripe"
-category = "payments"
-value = ['(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}', 'whsec_[A-Za-z0-9+/=]{20,}']
-names = ["STRIPE"]
-manage_url = "https://dashboard.stripe.com/apikeys"
-
-[services.razorpay]
-name = "Razorpay"
-category = "payments"
-names = ["RAZORPAY"]
-username = "RAZORPAY_KEY_ID"
-manage_url = "https://dashboard.razorpay.com/app/keys"
-
 [services.sendgrid]
 name = "SendGrid"
 category = "messaging"
 value = ['SG\.[\w-]{16,}\.[\w-]{30,}']
 names = ["SENDGRID"]
-manage_url = "https://app.sendgrid.com/settings/api_keys"
 [services.sendgrid.check]
 kind = "read"
 url = "https://api.sendgrid.com/v3/user/credits"
@@ -462,6 +405,8 @@ auth = "bearer"
 remaining = "remain"
 limit = "total"
 unit = "emails"
+accepted_status = [403]
+only = 'SG\..+'
 docs = "https://www.twilio.com/docs/sendgrid/api-reference/users-api/retrieve-your-credit-balance"
 verified = "2026-12-23"
 
@@ -470,77 +415,32 @@ name = "Resend"
 category = "messaging"
 value = ['re_[A-Za-z0-9_]{20,}']
 names = ["RESEND"]
-manage_url = "https://resend.com/api-keys"
 [services.resend.check]
 kind = "read"
 url = "https://api.resend.com/domains?limit=1"
 auth = "bearer"
 # A sending-only key is valid but may not list domains.
 accepted = ["restricted_api_key"]
+refused = ["API key is invalid"]
 docs = "https://resend.com/docs/api-reference/errors"
 verified = "2026-12-23"
-
-[services.twilio]
-name = "Twilio"
-category = "messaging"
-names = ["TWILIO"]
-username = "TWILIO_ACCOUNT_SID"
-manage_url = "https://console.twilio.com"
-
-[services.slack]
-name = "Slack"
-category = "messaging"
-value = ['xox[abeoprs]-[\w-]{10,}', 'xapp-[\w-]{10,}', 'https://hooks\.slack\.com/services/\S+']
-names = ["SLACK"]
-manage_url = "https://api.slack.com/apps"
-
-[services.discord]
-name = "Discord"
-category = "messaging"
-value = ['https://(?:\w+\.)?discord(?:app)?\.com/api/webhooks/\S+']
-names = ["DISCORD"]
-manage_url = "https://discord.com/developers/applications"
-
-[services.telegram]
-name = "Telegram"
-category = "messaging"
-value = ['\d{8,10}:[\w-]{35}']
-names = ["TELEGRAM"]
-manage_url = "https://t.me/BotFather"
 
 [services.github]
 name = "GitHub"
 category = "developer"
-value = ['gh[pousr]_[A-Za-z0-9]{36,}', 'github_pat_\w{60,}']
+value = ['ghp_[A-Za-z0-9]{36,}', 'gho_[A-Za-z0-9]{36,}', 'ghu_[A-Za-z0-9]{36,}', 'ghs_[A-Za-z0-9]{36,}', 'ghr_[A-Za-z0-9]{36,}', 'github_pat_\w{60,}']
 names = ["GITHUB", "GH"]
-manage_url = "https://github.com/settings/tokens"
+own_server = true  # GitHub Enterprise Server gives tokens of the same shape
 [services.github.check]
 kind = "read"
 url = "https://api.github.com/user"
 auth = "bearer"
+only = '(?:gh[pousr]|github_pat)_\w+'
+email = "email"
+account = "login"
+expires_header = "github-authentication-token-expiration"
 docs = "https://docs.github.com/en/rest/users/users#get-the-authenticated-user"
 verified = "2026-12-23"
-
-[services.gitlab]
-name = "GitLab"
-category = "developer"
-value = ['glpat-[\w.-]{20,}']
-names = ["GITLAB"]
-manage_url = "https://gitlab.com/-/user_settings/personal_access_tokens"
-
-[services.npm]
-name = "npm"
-category = "developer"
-value = ['npm_[A-Za-z0-9]{36}']
-names = ["NPM"]
-manage_url = "https://www.npmjs.com/settings/~/tokens"
-
-[services.notion]
-name = "Notion"
-category = "developer"
-value = ['ntn_[A-Za-z0-9]{40,}']
-names = ["NOTION"]
-manage_url = "https://www.notion.so/profile/integrations"
 
 [services.cloudinary]
 name = "Cloudinary"
@@ -548,6 +448,1358 @@ category = "cloud"
 value = ['cloudinary://\d+:[\w-]+@[\w-]+']
 names = ["CLOUDINARY"]
 manage_url = "https://console.cloudinary.com"
+
+# --- More services with a check -------------------------------------------------------------------
+#
+# Added on 2026-12-24. Each address was called once with a made-up key to see how the service
+# refuses it (docs/live-provider-notes.md); the reply fields come from the linked documentation.
+# Where a bad key gives 401, a 403 means "known, but this key may not read the account": it works.
+
+# AI
+
+[services.vercel_ai_gateway]
+name = "Vercel AI Gateway"
+category = "ai"
+value = ['vck_[\w-]{20,}']
+names = ["AI_GATEWAY"]
+hosts = ["ai-gateway.vercel.sh"]
+manage_url = "https://vercel.com/dashboard"
+[services.vercel_ai_gateway.check]
+kind = "read"
+url = "https://ai-gateway.vercel.sh/v1/credits"
+auth = "bearer"
+remaining = "balance"
+unit = "usd"
+docs = "https://vercel.com/docs/ai-gateway/sdks-and-apis/rest-api"
+verified = "2026-12-24"
+
+# Meta retired api.llama.com in 2026; its models are served from api.meta.ai now.
+[services.meta_ai]
+name = "Meta AI (Llama)"
+category = "ai"
+value = ['LLM\|\d{8,}\|[\w-]{20,}']
+names = ["META_AI", "LLAMA_API", "META_LLAMA", "META_MODEL"]
+hosts = ["api.meta.ai", "api.llama.com"]
+manage_url = "https://dev.meta.ai"
+[services.meta_ai.check]
+kind = "read"
+url = "https://api.meta.ai/v1/models"
+auth = "bearer"
+docs = "https://dev.meta.ai/docs/overview"
+verified = "2026-12-24"
+
+[services.cohere]
+name = "Cohere"
+category = "ai"
+names = ["COHERE", "CO_API"]
+hosts = ["api.cohere.com", "api.cohere.ai"]
+[services.cohere.check]
+kind = "read"
+url = "https://api.cohere.com/v1/models?page_size=1"
+auth = "bearer"
+accepted_status = [403]
+docs = "https://docs.cohere.com/reference/list-models"
+verified = "2026-12-24"
+
+[services.perplexity]
+name = "Perplexity"
+category = "ai"
+value = ['pplx-[A-Za-z0-9]{40,}']
+names = ["PERPLEXITY", "PPLX"]
+hosts = ["api.perplexity.ai"]
+[services.perplexity.check]
+kind = "read"
+url = "https://api.perplexity.ai/v1/models"
+auth = "bearer"
+docs = "https://docs.perplexity.ai/api-reference/models-get"
+verified = "2026-12-24"
+
+[services.together]
+name = "Together AI"
+category = "ai"
+value = ['tgp_v1_[\w-]{40,}']
+names = ["TOGETHER", "TOGETHERAI", "TOGETHER_AI"]
+hosts = ["api.together.xyz", "api.together.ai"]
+[services.together.check]
+kind = "read"
+url = "https://api.together.ai/v1/models"
+auth = "bearer"
+docs = "https://docs.together.ai/reference/models"
+verified = "2026-12-24"
+
+[services.fireworks]
+name = "Fireworks AI"
+category = "ai"
+value = ['fw_[A-Za-z0-9]{20,}']
+names = ["FIREWORKS", "FIREWORKSAI"]
+hosts = ["api.fireworks.ai"]
+[services.fireworks.check]
+kind = "read"
+url = "https://api.fireworks.ai/inference/v1/models"
+auth = "bearer"
+docs = "https://docs.fireworks.ai/tools-sdks/openai-compatibility"
+verified = "2026-12-24"
+
+[services.deepinfra]
+name = "DeepInfra"
+category = "ai"
+names = ["DEEPINFRA", "DEEP_INFRA"]
+hosts = ["api.deepinfra.com"]
+[services.deepinfra.check]
+kind = "read"
+url = "https://api.deepinfra.com/v1/me"
+auth = "bearer"
+email = "email"
+account = "display_name"
+docs = "https://api.deepinfra.com/openapi.json"
+verified = "2026-12-24"
+
+[services.novita]
+name = "Novita AI"
+category = "ai"
+names = ["NOVITA"]
+hosts = ["api.novita.ai"]
+manage_url = "https://novita.ai/settings/key-management"
+[services.novita.check]
+kind = "read"
+url = "https://api.novita.ai/openapi/v1/billing/balance/detail"
+auth = "bearer"
+remaining = "availableBalance"
+divide = 10000
+unit = "usd"
+docs = "https://docs.novita.ai/api-reference/basic-get-user-balance"
+verified = "2026-12-24"
+
+[services.assemblyai]
+name = "AssemblyAI"
+category = "ai"
+names = ["ASSEMBLYAI", "ASSEMBLY_AI", "ASSEMBLY"]
+manage_url = "https://www.assemblyai.com/dashboard"
+[services.assemblyai.check]
+kind = "read"
+url = "https://api.assemblyai.com/v2/transcript?limit=1"
+auth = "Authorization"
+docs = "https://www.assemblyai.com/docs/pre-recorded-audio/api-reference/transcripts/list"
+verified = "2026-12-24"
+
+[services.deepgram]
+name = "Deepgram"
+category = "ai"
+names = ["DEEPGRAM"]
+hosts = ["api.deepgram.com"]
+[services.deepgram.check]
+kind = "read"
+url = "https://api.deepgram.com/v1/projects"
+auth = "Authorization:Token"
+account = "projects.0.name"
+accepted = ["INSUFFICIENT_PERMISSIONS"]
+docs = "https://developers.deepgram.com/reference/manage/projects/list"
+verified = "2026-12-24"
+
+[services.cartesia]
+name = "Cartesia"
+category = "ai"
+value = ['sk_car_[\w-]{16,}']
+names = ["CARTESIA"]
+[services.cartesia.check]
+kind = "read"
+url = "https://api.cartesia.ai/voices?limit=1"
+auth = "X-API-Key"
+headers = { Cartesia-Version = "2024-11-13" }
+only = '(?!sk_car_admin_)\S+'
+docs = "https://docs.cartesia.ai/api-reference/voices/list"
+verified = "2026-12-24"
+
+[services.stability]
+name = "Stability AI"
+category = "ai"
+names = ["STABILITY", "STABILITYAI", "DREAMSTUDIO"]
+manage_url = "https://platform.stability.ai/account/keys"
+[services.stability.check]
+kind = "read"
+url = "https://api.stability.ai/v1/user/balance"
+auth = "bearer"
+remaining = "credits"
+unit = "credits"
+docs = "https://docs.stability.ai/api-reference/user/account-balance"
+verified = "2026-12-24"
+
+[services.runway]
+name = "Runway"
+category = "ai"
+value = ['key_[a-f0-9]{128}']
+names = ["RUNWAY", "RUNWAYML"]
+manage_url = "https://dev.runwayml.com"
+[services.runway.check]
+kind = "read"
+url = "https://api.dev.runwayml.com/v1/organization"
+auth = "bearer"
+headers = { X-Runway-Version = "2024-11-06" }
+remaining = "creditBalance"
+unit = "credits"
+docs = "https://docs.dev.runwayml.com/api/"
+verified = "2026-12-24"
+
+[services.luma]
+name = "Luma AI"
+category = "ai"
+value = ['luma-[a-f0-9-]{36}\S*']
+names = ["LUMA", "LUMAAI"]
+[services.luma.check]
+kind = "read"
+url = "https://api.lumalabs.ai/dream-machine/v1/credits"
+auth = "bearer"
+refused = ["Not authenticated"]
+remaining = "credit_balance"
+divide = 100
+unit = "usd"
+docs = "https://docs.lumalabs.ai/reference/getcredits"
+verified = "2026-12-24"
+
+[services.heygen]
+name = "HeyGen"
+category = "ai"
+names = ["HEYGEN"]
+manage_url = "https://app.heygen.com/settings"
+[services.heygen.check]
+kind = "read"
+url = "https://api.heygen.com/v3/users/me"
+auth = "X-Api-Key"
+email = "data.email"
+account = "data.username"
+docs = "https://developers.heygen.com/docs/reference/get-current-user"
+verified = "2026-12-24"
+
+[services.e2b]
+name = "E2B"
+category = "ai"
+value = ['e2b_[a-f0-9]{40}']
+names = ["E2B"]
+[services.e2b.check]
+kind = "read"
+url = "https://api.e2b.app/v2/sandboxes?limit=1"
+auth = "X-API-Key"
+docs = "https://e2b.dev/docs/api-reference/sandboxes/list-sandboxes-v2"
+verified = "2026-12-24"
+
+[services.vapi]
+name = "Vapi"
+category = "ai"
+names = ["VAPI"]
+manage_url = "https://dashboard.vapi.ai"
+[services.vapi.check]
+kind = "read"
+url = "https://api.vapi.ai/assistant?limit=1"
+auth = "bearer"
+docs = "https://docs.vapi.ai/api-reference/assistants/list"
+verified = "2026-12-24"
+
+[services.cursor]
+name = "Cursor"
+category = "ai"
+value = ['(?:key|crsr)_[a-f0-9]{64}']
+names = ["CURSOR"]
+manage_url = "https://cursor.com/dashboard"
+[services.cursor.check]
+kind = "read"
+url = "https://api.cursor.com/v1/me"
+auth = "bearer"
+email = "userEmail"
+account = "apiKeyName"
+docs = "https://cursor.com/docs/cloud-agent/api/endpoints"
+verified = "2026-12-24"
+
+[services.wandb]
+name = "Weights & Biases"
+category = "ai"
+value = ['wandb_v1_[\w-]{40,}']
+names = ["WANDB"]
+manage_url = "https://wandb.ai/authorize"
+
+# Search and data
+
+[services.exa]
+name = "Exa"
+category = "search"
+names = ["EXA"]
+[services.exa.check]
+kind = "read"
+url = "https://api.exa.ai/websets/v0/teams/me"
+auth = "x-api-key"
+account = "name"
+accepted_status = [403]
+docs = "https://exa.ai/docs/exa-spec.yaml"
+verified = "2026-12-24"
+
+[services.brave]
+name = "Brave Search"
+category = "search"
+value = ['BSA[\w-]{28}']
+names = ["BRAVE"]
+
+[services.apify]
+name = "Apify"
+category = "search"
+value = ['apify_api_[A-Za-z0-9]{36}']
+names = ["APIFY"]
+manage_url = "https://console.apify.com/settings/integrations"
+[services.apify.check]
+kind = "read"
+url = "https://api.apify.com/v2/users/me"
+auth = "bearer"
+email = "data.email"
+account = "data.username"
+accepted_status = [403]
+docs = "https://docs.apify.com/api/v2/users-me-get"
+verified = "2026-12-24"
+
+[services.scrapingbee]
+name = "ScrapingBee"
+category = "search"
+names = ["SCRAPINGBEE", "SCRAPING_BEE"]
+manage_url = "https://app.scrapingbee.com/account/manage/api_key"
+[services.scrapingbee.check]
+kind = "read"
+url = "https://app.scrapingbee.com/api/v1/usage"
+auth = "bearer"
+used = "used_api_credit"
+limit = "max_api_credit"
+unit = "credits"
+docs = "https://www.scrapingbee.com/documentation/#usage-endpoint"
+verified = "2026-12-24"
+
+[services.scraperapi]
+name = "ScraperAPI"
+category = "search"
+names = ["SCRAPERAPI", "SCRAPER_API"]
+manage_url = "https://dashboard.scraperapi.com"
+[services.scraperapi.check]
+kind = "read"
+url = "https://api.scraperapi.com/account"
+auth = "query:api_key"
+docs = "https://docs.scraperapi.com/account-management/credit-usage"
+verified = "2026-12-24"
+
+[services.browserbase]
+name = "Browserbase"
+category = "search"
+value = ['bb_(?:live|test)_[\w-]{20,}']
+names = ["BROWSERBASE"]
+[services.browserbase.check]
+kind = "read"
+url = "https://api.browserbase.com/v1/projects"
+auth = "X-BB-API-Key"
+account = "0.name"
+docs = "https://docs.browserbase.com/reference/api/list-projects"
+verified = "2026-12-24"
+
+[services.newsapi]
+name = "News API"
+category = "search"
+names = ["NEWSAPI", "NEWS_API", "NEWS"]
+[services.newsapi.check]
+kind = "read"
+url = "https://newsapi.org/v2/top-headlines/sources"
+auth = "query:apiKey"
+docs = "https://newsapi.org/docs/endpoints/sources"
+verified = "2026-12-24"
+
+[services.openweather]
+name = "OpenWeather"
+category = "search"
+names = ["OPENWEATHER", "OPENWEATHERMAP", "OPEN_WEATHER", "OWM"]
+[services.openweather.check]
+kind = "read"
+url = "https://api.openweathermap.org/data/2.5/weather?lat=0&lon=0"
+auth = "query:appid"
+docs = "https://openweathermap.org/api/current"
+verified = "2026-12-24"
+
+[services.tmdb]
+name = "TMDB"
+category = "search"
+names = ["TMDB", "THEMOVIEDB"]
+[services.tmdb.check]
+kind = "read"
+url = "https://api.themoviedb.org/3/authentication"
+auth = "query:api_key"
+only = '[a-f0-9]{32}'
+docs = "https://developer.themoviedb.org/reference/authentication-validate-key"
+verified = "2026-12-24"
+
+[services.pexels]
+name = "Pexels"
+category = "search"
+names = ["PEXELS"]
+manage_url = "https://www.pexels.com/api/key/"
+[services.pexels.check]
+kind = "read"
+url = "https://api.pexels.com/v1/curated?per_page=1"
+auth = "Authorization"
+docs = "https://www.pexels.com/api/documentation/#curated-photos"
+verified = "2026-12-24"
+
+[services.deepl]
+name = "DeepL"
+category = "search"
+value = ['[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}:fx']
+names = ["DEEPL"]
+[services.deepl.check]
+kind = "read"
+url = "https://api-free.deepl.com/v2/usage"
+regions = ["https://api.deepl.com/v2/usage"]
+auth = "Authorization:DeepL-Auth-Key"
+refused = ["provided API key is invalid"]
+used = "character_count"
+limit = "character_limit"
+unit = "characters"
+docs = "https://developers.deepl.com/api-reference/usage-and-quota"
+verified = "2026-12-24"
+
+# A refused token gets 200 as well; `code` tells them apart.
+[services.mapbox]
+name = "Mapbox"
+category = "search"
+value = ['sk\.eyJ[\w-]{40,}\.[\w-]{20,}']
+public = ['pk\.eyJ[\w-]{40,}\.[\w-]{20,}']
+names = ["MAPBOX"]
+[services.mapbox.check]
+kind = "read"
+url = "https://api.mapbox.com/tokens/v2"
+auth = "query:access_token"
+account = "token.user"
+expires = "token.expires"
+ok = "token"
+refused = ["TokenInvalid", "TokenMalformed", "TokenExpired", "TokenRevoked"]
+docs = "https://docs.mapbox.com/api/accounts/tokens/#retrieve-a-token"
+verified = "2026-12-24"
+
+[services.etherscan]
+name = "Etherscan"
+category = "search"
+names = ["ETHERSCAN"]
+manage_url = "https://etherscan.io/apidashboard"
+[services.etherscan.check]
+kind = "read"
+url = "https://api.etherscan.io/v2/api?chainid=1&module=getapilimit&action=getapilimit"
+auth = "query:apikey"
+refused = ["Invalid API Key"]
+ok = "result.creditLimit"
+remaining = "result.creditsAvailable"
+limit = "result.creditLimit"
+unit = "credits"
+docs = "https://docs.etherscan.io/api-reference/endpoint/getapilimit"
+verified = "2026-12-24"
+
+# Cloud and hosting
+
+[services.vercel]
+name = "Vercel"
+category = "cloud"
+value = ['vc[pia]_[\w-]{20,}']
+public = ['prj_[A-Za-z0-9]{20,}', 'team_[A-Za-z0-9]{20,}']
+names = ["VERCEL"]
+[services.vercel.check]
+kind = "read"
+url = "https://api.vercel.com/v2/user"
+auth = "bearer"
+only = '[A-Za-z0-9]{24}|vc[pia]_[\w-]{20,}'
+refused = ['"invalidToken":true']
+accepted_status = [403]
+email = "user.email"
+account = ["user.name", "user.username"]
+expires_url = "https://api.vercel.com/v5/user/tokens/current"
+expires = "token.expiresAt"
+docs = "https://vercel.com/docs/rest-api"
+verified = "2026-12-24"
+
+[services.render]
+name = "Render"
+category = "cloud"
+value = ['rnd_[A-Za-z0-9]{28,}']
+names = ["RENDER"]
+[services.render.check]
+kind = "read"
+url = "https://api.render.com/v1/owners?limit=1"
+auth = "bearer"
+email = "0.owner.email"
+account = "0.owner.name"
+docs = "https://api-docs.render.com/reference/list-owners"
+verified = "2026-12-24"
+
+[services.netlify]
+name = "Netlify"
+category = "cloud"
+value = ['nf[pcu]_[A-Za-z0-9]{36,}']
+names = ["NETLIFY"]
+[services.netlify.check]
+kind = "read"
+url = "https://api.netlify.com/api/v1/user"
+auth = "bearer"
+email = "email"
+account = "full_name"
+docs = "https://open-api.netlify.com/#tag/user/operation/getCurrentUser"
+verified = "2026-12-24"
+
+# Only tokens a user made. cfat_ belongs to an account and cfk_ is the global key; both need more.
+[services.cloudflare]
+name = "Cloudflare"
+category = "cloud"
+value = ['cf[ua]t_[\w-]{40,}', 'cfk_[\w-]{37,}']
+names = ["CLOUDFLARE", "CF"]
+[services.cloudflare.check]
+kind = "read"
+url = "https://api.cloudflare.com/client/v4/user/tokens/verify"
+auth = "bearer"
+only = '(?!cfat_|cfk_)[\w-]{40,}'
+ok = "success"
+expires = "result.expires_on"
+docs = "https://developers.cloudflare.com/fundamentals/api/get-started/account-owned-tokens/"
+verified = "2026-12-24"
+
+[services.digitalocean]
+name = "DigitalOcean"
+category = "cloud"
+value = ['do[opr]_v1_[a-f0-9]{64}']
+names = ["DIGITALOCEAN", "DIGITAL_OCEAN"]
+[services.digitalocean.check]
+kind = "read"
+url = "https://api.digitalocean.com/v2/account"
+auth = "bearer"
+only = 'do[op]_v1_[a-f0-9]{64}|[a-f0-9]{64}'
+accepted_status = [403]
+email = "account.email"
+account = "account.name"
+docs = "https://docs.digitalocean.com/reference/api/reference/account/"
+verified = "2026-12-24"
+
+[services.heroku]
+name = "Heroku"
+category = "cloud"
+value = ['HRKU-[\w-]{36,}']
+names = ["HEROKU"]
+[services.heroku.check]
+kind = "read"
+url = "https://api.heroku.com/account"
+auth = "bearer"
+headers = { Accept = "application/vnd.heroku+json; version=3" }
+accepted_status = [403]
+email = "email"
+account = "name"
+docs = "https://devcenter.heroku.com/articles/platform-api-reference#account"
+verified = "2026-12-24"
+
+[services.linode]
+name = "Linode (Akamai)"
+category = "cloud"
+names = ["LINODE"]
+manage_url = "https://cloud.linode.com/profile/tokens"
+[services.linode.check]
+kind = "read"
+url = "https://api.linode.com/v4/profile"
+auth = "bearer"
+accepted_status = [403]
+email = "email"
+account = "username"
+docs = "https://techdocs.akamai.com/linode-api/reference/get-profile"
+verified = "2026-12-24"
+
+[services.vultr]
+name = "Vultr"
+category = "cloud"
+names = ["VULTR"]
+manage_url = "https://my.vultr.com/settings/#settingsapi"
+[services.vultr.check]
+kind = "read"
+url = "https://api.vultr.com/v2/account"
+auth = "bearer"
+accepted_status = [403]
+email = "account.email"
+account = "account.name"
+docs = "https://www.vultr.com/api/#tag/account/operation/get-account"
+verified = "2026-12-24"
+
+[services.hetzner]
+name = "Hetzner Cloud"
+category = "cloud"
+names = ["HETZNER", "HCLOUD"]
+[services.hetzner.check]
+kind = "read"
+url = "https://api.hetzner.cloud/v1/locations?per_page=1"
+auth = "bearer"
+docs = "https://docs.hetzner.cloud/reference/cloud#tag/locations/list_locations"
+verified = "2026-12-24"
+
+[services.koyeb]
+name = "Koyeb"
+category = "cloud"
+names = ["KOYEB"]
+manage_url = "https://app.koyeb.com/user/settings/api"
+[services.koyeb.check]
+kind = "read"
+url = "https://app.koyeb.com/v1/account/profile"
+auth = "bearer"
+accepted_status = [403]
+email = "user.email"
+account = "user.name"
+docs = "https://github.com/koyeb/koyeb-api-client-go/blob/master/api/v1/koyeb/api/openapi.yaml"
+verified = "2026-12-24"
+
+# Workspace and project tokens cannot ask who they are, so a refusal proves nothing about them.
+[services.railway]
+name = "Railway"
+category = "cloud"
+names = ["RAILWAY"]
+[services.railway.check]
+kind = "read"
+method = "POST"
+url = "https://backboard.railway.com/graphql/v2"
+auth = "bearer"
+body = '{"query":"{ me { email name } }"}'
+ok = "data.me"
+email = "data.me.email"
+account = "data.me.name"
+docs = "https://docs.railway.com/integrations/api"
+verified = "2026-12-24"
+
+[services.doppler]
+name = "Doppler"
+category = "cloud"
+value = ['dp\.(?:ct|pt|sa|scim|audit)\.[A-Za-z0-9]{40,44}', 'dp\.st\.(?:[a-z0-9_-]{2,35}\.)?[A-Za-z0-9]{40,44}']
+names = ["DOPPLER"]
+manage_url = "https://dashboard.doppler.com"
+[services.doppler.check]
+kind = "read"
+url = "https://api.doppler.com/v3/me"
+auth = "bearer"
+account = "workplace.name"
+docs = "https://docs.doppler.com/reference/auth-me"
+verified = "2026-12-24"
+
+[services.terraform]
+name = "HCP Terraform"
+category = "cloud"
+value = ['[A-Za-z0-9]{14}\.atlasv1\.[\w-]{60,}']
+names = ["TERRAFORM", "TFE", "TF_TOKEN"]
+manage_url = "https://app.terraform.io/app/settings/tokens"
+[services.terraform.check]
+kind = "read"
+url = "https://app.terraform.io/api/v2/account/details"
+auth = "bearer"
+only = '[A-Za-z0-9]{14}\.atlasv1\.[\w-]{60,}'
+self_hosted = true
+email = "data.attributes.email"
+account = "data.attributes.username"
+docs = "https://developer.hashicorp.com/terraform/cloud-docs/api-docs/account"
+verified = "2026-12-24"
+
+[services.pulumi]
+name = "Pulumi"
+category = "cloud"
+value = ['pul-[a-f0-9]{40}']
+names = ["PULUMI"]
+manage_url = "https://app.pulumi.com/account/tokens"
+[services.pulumi.check]
+kind = "read"
+url = "https://api.pulumi.com/api/user"
+auth = "Authorization:token"
+email = "email"
+account = ["githubLogin", "name"]
+docs = "https://api.pulumi.com/api/openapi/pulumi-spec.json"
+verified = "2026-12-24"
+
+# Databases
+
+[services.neon]
+name = "Neon"
+category = "database"
+value = ['napi_[a-z0-9]{60,}']
+names = ["NEON"]
+[services.neon.check]
+kind = "read"
+url = "https://console.neon.tech/api/v2/users/me"
+auth = "bearer"
+only = 'napi_[a-z0-9]{60,}|[a-z0-9]{64}'
+accepted_status = [403]
+email = "email"
+account = "name"
+docs = "https://api-docs.neon.tech/reference/getcurrentuserinfo"
+verified = "2026-12-24"
+
+[services.supabase]
+name = "Supabase"
+category = "database"
+value = ['sbp_[a-f0-9]{40,}', 'sb_secret_[\w-]{20,}']
+public = ['sb_publishable_[\w-]{20,}']
+names = ["SUPABASE"]
+[services.supabase.check]
+kind = "read"
+url = "https://api.supabase.com/v1/organizations"
+auth = "bearer"
+only = 'sbp_[a-f0-9]{40,}'
+accepted_status = [403]
+account = "0.name"
+docs = "https://supabase.com/docs/reference/api/list-all-organizations"
+verified = "2026-12-24"
+
+[services.pinecone]
+name = "Pinecone"
+category = "database"
+value = ['pcsk_[\w-]{30,}']
+names = ["PINECONE"]
+[services.pinecone.check]
+kind = "read"
+url = "https://api.pinecone.io/indexes"
+auth = "Api-Key"
+accepted_status = [403]
+docs = "https://docs.pinecone.io/reference/api/2025-10/control-plane/list_indexes"
+verified = "2026-12-24"
+
+# Payments
+
+[services.stripe]
+name = "Stripe"
+category = "payments"
+value = ['sk_live_[A-Za-z0-9]{16,}', 'sk_test_[A-Za-z0-9]{16,}', 'rk_live_[A-Za-z0-9]{16,}', 'rk_test_[A-Za-z0-9]{16,}', 'whsec_[A-Za-z0-9+/=]{20,}']
+public = ['pk_(?:live|test)_[A-Za-z0-9]{16,}', '(?:price|prod|acct)_[A-Za-z0-9]{14,}']
+names = ["STRIPE"]
+[services.stripe.check]
+kind = "read"
+url = "https://api.stripe.com/v1/account"
+auth = "bearer"
+only = '(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}'
+accepted_status = [403]
+email = "email"
+account = ["settings.dashboard.display_name", "business_profile.name"]
+docs = "https://docs.stripe.com/api/accounts/retrieve"
+verified = "2026-12-24"
+
+[services.razorpay]
+name = "Razorpay"
+category = "payments"
+public = ['rzp_(?:live|test)_[A-Za-z0-9]{14}']
+names = ["RAZORPAY"]
+username = "RAZORPAY_KEY_ID"
+[services.razorpay.check]
+kind = "read"
+url = "https://api.razorpay.com/v1/payments?count=1"
+auth = "basic"
+docs = "https://razorpay.com/docs/api/payments/fetch-all-payments/"
+verified = "2026-12-24"
+
+[services.lemonsqueezy]
+name = "Lemon Squeezy"
+category = "payments"
+names = ["LEMONSQUEEZY", "LEMON_SQUEEZY", "LEMON"]
+[services.lemonsqueezy.check]
+kind = "read"
+url = "https://api.lemonsqueezy.com/v1/users/me"
+auth = "bearer"
+headers = { Accept = "application/vnd.api+json" }
+email = "data.attributes.email"
+account = "data.attributes.name"
+docs = "https://docs.lemonsqueezy.com/api/users/retrieve-user"
+verified = "2026-12-24"
+
+[services.paystack]
+name = "Paystack"
+category = "payments"
+value = ['sk_(?:live|test)_[a-f0-9]{40}']
+public = ['pk_(?:live|test)_[a-f0-9]{40}']
+needs_name = true
+names = ["PAYSTACK"]
+manage_url = "https://dashboard.paystack.com/#/settings/developers"
+[services.paystack.check]
+kind = "read"
+url = "https://api.paystack.co/balance"
+auth = "bearer"
+docs = "https://paystack.com/docs/api/transfer-control/#balance"
+verified = "2026-12-24"
+
+# Messaging
+
+[services.postmark]
+name = "Postmark"
+category = "messaging"
+names = ["POSTMARK"]
+[services.postmark.check]
+kind = "read"
+url = "https://api.postmarkapp.com/server"
+auth = "X-Postmark-Server-Token"
+only = '[a-f0-9-]{36}'
+account = "Name"
+docs = "https://postmarkapp.com/developer/api/server-api"
+verified = "2026-12-24"
+
+# A sending key of one domain may not list domains and looks refused, so a refusal is not final.
+[services.mailgun]
+name = "Mailgun"
+category = "messaging"
+value = ['key-[a-f0-9]{32}', '[a-f0-9]{32}-[a-f0-9]{8}-[a-f0-9]{8}']
+names = ["MAILGUN"]
+[services.mailgun.check]
+kind = "read"
+url = "https://api.mailgun.net/v3/domains?limit=1"
+regions = ["https://api.eu.mailgun.net/v3/domains?limit=1"]
+auth = "basic:api"
+self_hosted = true
+docs = "https://documentation.mailgun.com/docs/mailgun/api-reference/api-overview"
+verified = "2026-12-24"
+
+# The end of the key names the data centre that knows it.
+[services.mailchimp]
+name = "Mailchimp"
+category = "messaging"
+value = ['[a-f0-9]{32}-us\d{1,2}']
+names = ["MAILCHIMP"]
+manage_url = "https://admin.mailchimp.com/account/api/"
+[services.mailchimp.check]
+kind = "read"
+url = "https://{dc}.api.mailchimp.com/3.0/"
+auth = "basic:quotamesh"
+only = '[a-f0-9]{32}-(?P<dc>us\d{1,2})'
+email = "email"
+account = "account_name"
+docs = "https://mailchimp.com/developer/marketing/api/root/list-api-root-resources/"
+verified = "2026-12-24"
+
+[services.brevo]
+name = "Brevo"
+category = "messaging"
+value = ['xkeysib-[a-f0-9]{64}-[A-Za-z0-9]{16}', 'xsmtpsib-[a-f0-9]{64}-[A-Za-z0-9]{16}']
+names = ["BREVO", "SENDINBLUE"]
+[services.brevo.check]
+kind = "read"
+url = "https://api.brevo.com/v3/account"
+auth = "api-key"
+only = 'xkeysib-\S+'
+email = "email"
+account = "companyName"
+docs = "https://developers.brevo.com/reference/get-account"
+verified = "2026-12-24"
+
+[services.mailersend]
+name = "MailerSend"
+category = "messaging"
+value = ['mlsn\.[a-f0-9]{64}']
+names = ["MAILERSEND"]
+manage_url = "https://app.mailersend.com"
+[services.mailersend.check]
+kind = "read"
+url = "https://api.mailersend.com/v1/api-quota"
+auth = "bearer"
+accepted_status = [403]
+remaining = "remaining"
+limit = "quota"
+unit = "requests"
+docs = "https://developers.mailersend.com/guides/checking-api-quota"
+verified = "2026-12-24"
+
+[services.twilio]
+name = "Twilio"
+category = "messaging"
+public = ['AC[a-f0-9]{32}']
+names = ["TWILIO"]
+username = "TWILIO_ACCOUNT_SID"
+[services.twilio.check]
+kind = "read"
+url = "https://api.twilio.com/2010-04-01/Accounts/{username}.json"
+auth = "basic"
+only = '[a-f0-9]{32}'
+account = "friendly_name"
+docs = "https://www.twilio.com/docs/iam/api/account"
+verified = "2026-12-24"
+
+[services.vonage]
+name = "Vonage (Nexmo)"
+category = "messaging"
+names = ["VONAGE", "NEXMO"]
+username = "VONAGE_API_KEY"
+manage_url = "https://dashboard.nexmo.com"
+[services.vonage.check]
+kind = "read"
+url = "https://rest.nexmo.com/account/get-balance"
+auth = "basic"
+remaining = "value"
+unit = "EUR"
+docs = "https://developer.vonage.com/en/api/account#getAccountBalance"
+verified = "2026-12-24"
+
+[services.telnyx]
+name = "Telnyx"
+category = "messaging"
+value = ['KEY[A-F0-9]{32}_\w{20,}']
+names = ["TELNYX"]
+manage_url = "https://portal.telnyx.com"
+[services.telnyx.check]
+kind = "read"
+url = "https://api.telnyx.com/v2/balance"
+auth = "bearer"
+accepted_status = [403]
+remaining = "data.balance"
+unit = "usd"
+unit_field = "data.currency"
+docs = "https://developers.telnyx.com/api-reference/billing/get-user-balance-details"
+verified = "2026-12-24"
+
+[services.slack]
+name = "Slack"
+category = "messaging"
+value = ['xox[abeoprs]-[\w-]{10,}', 'xapp-[\w-]{10,}', 'https://hooks\.slack\.com/services/\S+']
+names = ["SLACK"]
+[services.slack.check]
+kind = "read"
+method = "POST"
+url = "https://slack.com/api/auth.test"
+auth = "bearer"
+only = 'xox[bpaso]-[\w-]{10,}'
+ok = "ok"
+refused = ["invalid_auth", "account_inactive", "token_revoked", "token_expired", "not_authed"]
+account = "team"
+docs = "https://docs.slack.dev/reference/methods/auth.test"
+verified = "2026-12-24"
+
+[services.discord]
+name = "Discord"
+category = "messaging"
+value = ['[MNO][A-Za-z\d_-]{23,27}\.[\w-]{6}\.[\w-]{27,40}']
+names = ["DISCORD"]
+[services.discord.check]
+kind = "read"
+url = "https://discord.com/api/v10/users/@me"
+auth = "Authorization:Bot"
+only = '[MNO][A-Za-z\d_-]{23,27}\.[\w-]{6}\.[\w-]{27,40}'
+account = "username"
+docs = "https://docs.discord.com/developers/resources/user#get-current-user"
+verified = "2026-12-24"
+
+# Asking for a webhook's name posts nothing.
+[services.discord_webhook]
+name = "Discord webhook"
+category = "messaging"
+value = ['https://(?:\w+\.)?discord(?:app)?\.com/api/webhooks/\S+']
+[services.discord_webhook.check]
+kind = "read"
+url = "https://discord.com/api/webhooks/{path}"
+auth = "none"
+only = 'https://(?:\w+\.)?discord(?:app)?\.com/api/webhooks/(?P<path>\d+/[\w-]+)'
+refused = ["Unknown Webhook"]
+account = "name"
+docs = "https://docs.discord.com/developers/resources/webhook#get-webhook-with-token"
+verified = "2026-12-24"
+
+[services.telegram]
+name = "Telegram"
+category = "messaging"
+value = ['\d{8,10}:[\w-]{35}']
+names = ["TELEGRAM"]
+manage_url = "https://t.me/BotFather"
+[services.telegram.check]
+kind = "read"
+url = "https://api.telegram.org/bot{key}/getMe"
+auth = "none"
+only = '(?P<key>\d{8,10}:[\w-]{35})'
+ok = "ok"
+account = "result.username"
+docs = "https://core.telegram.org/bots/api#getme"
+verified = "2026-12-24"
+
+# Facebook, Instagram and WhatsApp share one token format and one API.
+[services.meta]
+name = "Meta (Facebook, WhatsApp)"
+category = "messaging"
+value = ['EAA[A-Za-z0-9]{80,}']
+names = ["META", "FACEBOOK", "FB", "INSTAGRAM", "WHATSAPP", "WABA"]
+[services.meta.check]
+kind = "read"
+url = "https://graph.facebook.com/me"
+auth = "query:access_token"
+only = 'EAA[A-Za-z0-9]{80,}'
+refused = ['"code":190']
+account = "name"
+docs = "https://developers.facebook.com/docs/graph-api/overview/"
+verified = "2026-12-24"
+
+[services.intercom]
+name = "Intercom"
+category = "messaging"
+names = ["INTERCOM"]
+[services.intercom.check]
+kind = "read"
+url = "https://api.intercom.io/me"
+auth = "bearer"
+only = 'dG9r\S+'
+email = "email"
+account = "app.name"
+docs = "https://developers.intercom.com/docs/references/rest-api/api.intercom.io/admins/identifyadmin"
+verified = "2026-12-24"
+
+[services.hubspot]
+name = "HubSpot"
+category = "messaging"
+value = ['pat-[a-z]{2}\d-[a-f0-9-]{36}']
+names = ["HUBSPOT"]
+manage_url = "https://app.hubspot.com"
+[services.hubspot.check]
+kind = "read"
+url = "https://api.hubapi.com/account-info/v3/details"
+auth = "bearer"
+only = 'pat-\S+'
+accepted_status = [403]
+account = "portalId"
+docs = "https://developers.hubspot.com/docs/api-reference/account-account-info-v3/details/get-account-info-v3-details"
+verified = "2026-12-24"
+
+[services.pipedrive]
+name = "Pipedrive"
+category = "messaging"
+names = ["PIPEDRIVE"]
+manage_url = "https://app.pipedrive.com/settings/api"
+[services.pipedrive.check]
+kind = "read"
+url = "https://api.pipedrive.com/v1/users/me"
+auth = "x-api-token"
+only = '[a-f0-9]{40}'
+email = "data.email"
+account = "data.company_name"
+docs = "https://developers.pipedrive.com/docs/api/v1/openapi.yaml"
+verified = "2026-12-24"
+
+[services.calendly]
+name = "Calendly"
+category = "messaging"
+names = ["CALENDLY"]
+manage_url = "https://calendly.com/integrations/api_webhooks"
+[services.calendly.check]
+kind = "read"
+url = "https://api.calendly.com/users/me"
+auth = "bearer"
+accepted_status = [403]
+email = "resource.email"
+account = "resource.name"
+docs = "https://developer.calendly.com/api-docs/calendly-api/users/get-current-user"
+verified = "2026-12-24"
+
+[services.typeform]
+name = "Typeform"
+category = "messaging"
+value = ['tfp_[\w-]{40,}']
+names = ["TYPEFORM"]
+[services.typeform.check]
+kind = "read"
+url = "https://api.typeform.com/me"
+regions = ["https://api.eu.typeform.com/me"]
+auth = "bearer"
+refused = ["AUTHENTICATION_FAILED"]
+email = "email"
+account = "alias"
+docs = "https://www.typeform.com/developers/get-started/hands-on/"
+verified = "2026-12-24"
+
+# Developer
+
+# Many companies run their own GitLab, whose tokens gitlab.com does not know.
+[services.gitlab]
+name = "GitLab"
+category = "developer"
+value = ['glpat-[\w.-]{20,}', 'gl(?:dt|rt|cbt|ptt|agent)-[\w.-]{20,}']
+names = ["GITLAB"]
+[services.gitlab.check]
+kind = "read"
+url = "https://gitlab.com/api/v4/user"
+auth = "PRIVATE-TOKEN"
+only = 'glpat-[\w.-]{20,}'
+self_hosted = true
+accepted_status = [403]
+email = "email"
+account = "username"
+expires_url = "https://gitlab.com/api/v4/personal_access_tokens/self"
+expires = "expires_at"
+docs = "https://docs.gitlab.com/api/personal_access_tokens/#self-inform"
+verified = "2026-12-24"
+
+[services.npm]
+name = "npm"
+category = "developer"
+value = ['npm_[A-Za-z0-9]{36}']
+names = ["NPM"]
+[services.npm.check]
+kind = "read"
+url = "https://registry.npmjs.org/-/whoami"
+auth = "bearer"
+only = 'npm_[A-Za-z0-9]{36}'
+accepted_status = [403]
+account = "username"
+docs = "https://docs.npmjs.com/cli/v11/commands/npm-whoami"
+verified = "2026-12-24"
+
+[services.linear]
+name = "Linear"
+category = "developer"
+value = ['lin_api_[A-Za-z0-9]{40}', 'lin_wh_[A-Za-z0-9]{40}']
+names = ["LINEAR"]
+[services.linear.check]
+kind = "read"
+method = "POST"
+url = "https://api.linear.app/graphql"
+auth = "Authorization"
+body = '{"query":"{ viewer { email organization { name } } }"}'
+only = 'lin_api_\S+'
+ok = "data.viewer"
+email = "data.viewer.email"
+account = "data.viewer.organization.name"
+docs = "https://linear.app/developers/graphql"
+verified = "2026-12-24"
+
+[services.notion]
+name = "Notion"
+category = "developer"
+value = ['ntn_[A-Za-z0-9]{40,}', 'secret_[A-Za-z0-9]{43}']
+names = ["NOTION"]
+[services.notion.check]
+kind = "read"
+url = "https://api.notion.com/v1/users/me"
+auth = "bearer"
+headers = { Notion-Version = "2022-06-28" }
+only = '(?:ntn|secret)_[A-Za-z0-9]{40,}'
+accepted_status = [403]
+email = "bot.owner.user.person.email"
+account = ["bot.workspace_name", "name"]
+docs = "https://developers.notion.com/reference/get-self"
+verified = "2026-12-24"
+
+[services.asana]
+name = "Asana"
+category = "developer"
+value = ['\d/\d{10,}(?:/\d{10,})?:[a-z0-9]{32}']
+names = ["ASANA"]
+[services.asana.check]
+kind = "read"
+url = "https://app.asana.com/api/1.0/users/me"
+auth = "bearer"
+accepted_status = [403]
+email = "data.email"
+account = "data.name"
+docs = "https://developers.asana.com/reference/getuser"
+verified = "2026-12-24"
+
+[services.clickup]
+name = "ClickUp"
+category = "developer"
+value = ['pk_\d{5,}_[A-Z0-9]{32}']
+names = ["CLICKUP"]
+[services.clickup.check]
+kind = "read"
+url = "https://api.clickup.com/api/v2/user"
+auth = "Authorization"
+only = 'pk_\S+'
+email = "user.email"
+account = "user.username"
+docs = "https://developer.clickup.com/reference/getauthorizeduser"
+verified = "2026-12-24"
+
+[services.monday]
+name = "monday.com"
+category = "developer"
+names = ["MONDAY"]
+manage_url = "https://monday.com"
+[services.monday.check]
+kind = "read"
+method = "POST"
+url = "https://api.monday.com/v2"
+auth = "Authorization"
+body = '{"query":"{ me { email account { name } } }"}'
+only = 'eyJ\S+'
+ok = "data.me"
+email = "data.me.email"
+account = "data.me.account.name"
+docs = "https://developer.monday.com/api-reference/reference/me"
+verified = "2026-12-24"
+
+[services.airtable]
+name = "Airtable"
+category = "developer"
+value = ['pat[A-Za-z0-9]{14}\.[a-f0-9]{64}']
+names = ["AIRTABLE"]
+[services.airtable.check]
+kind = "read"
+url = "https://api.airtable.com/v0/meta/whoami"
+auth = "bearer"
+only = 'pat\S+'
+email = "email"
+docs = "https://airtable.com/developers/web/api/get-user-id-scopes"
+verified = "2026-12-24"
+
+[services.figma]
+name = "Figma"
+category = "developer"
+value = ['figd_[\w-]{40,}']
+names = ["FIGMA"]
+[services.figma.check]
+kind = "read"
+url = "https://api.figma.com/v1/me"
+auth = "X-Figma-Token"
+only = 'figd_\S+'
+refused = ["Invalid token", "Token expired"]
+accepted_status = [403]
+email = "email"
+account = "handle"
+docs = "https://developers.figma.com/docs/rest-api/users-endpoints/"
+verified = "2026-12-24"
+
+[services.postman]
+name = "Postman"
+category = "developer"
+value = ['PMAK-[a-f0-9]{24}-[a-f0-9]{34}']
+names = ["POSTMAN"]
+[services.postman.check]
+kind = "read"
+url = "https://api.getpostman.com/me"
+auth = "X-API-Key"
+email = "user.email"
+account = "user.username"
+docs = "https://learning.postman.com/api-docs/api-reference/users/get-authenticated-user"
+verified = "2026-12-24"
+
+[services.sentry]
+name = "Sentry"
+category = "developer"
+value = ['sntry[us]_[\w+/=-]{40,}']
+public = ['https://[a-f0-9]{32}(?::[a-f0-9]{32})?@[\w.-]+/\d+']
+names = ["SENTRY"]
+[services.sentry.check]
+kind = "read"
+url = "https://sentry.io/api/0/organizations/?per_page=1"
+regions = ["https://de.sentry.io/api/0/organizations/?per_page=1"]
+auth = "bearer"
+self_hosted = true
+accepted_status = [403]
+account = "0.name"
+docs = "https://docs.sentry.io/api/organizations/list-your-organizations/"
+verified = "2026-12-24"
+
+[services.posthog]
+name = "PostHog"
+category = "developer"
+value = ['phx_[\w-]{40,}']
+public = ['phc_[\w-]{40,}']
+names = ["POSTHOG"]
+[services.posthog.check]
+kind = "read"
+url = "https://us.posthog.com/api/users/@me/"
+regions = ["https://eu.posthog.com/api/users/@me/"]
+auth = "bearer"
+only = 'phx_\S+'
+self_hosted = true
+accepted_status = [403]
+email = "email"
+account = "organization.name"
+docs = "https://posthog.com/docs/api/users"
+verified = "2026-12-24"
+
+[services.circleci]
+name = "CircleCI"
+category = "developer"
+value = ['CCI(?:PAT|PRJ)_\w{20,}']
+names = ["CIRCLECI", "CIRCLE"]
+[services.circleci.check]
+kind = "read"
+url = "https://circleci.com/api/v2/me"
+auth = "Circle-Token"
+only = '(?!CCIPRJ_)\S+'
+account = ["login", "name"]
+docs = "https://circleci.com/docs/api/v2/"
+verified = "2026-12-24"
+
+[services.buildkite]
+name = "Buildkite"
+category = "developer"
+value = ['bkua_[a-f0-9]{40}']
+names = ["BUILDKITE"]
+[services.buildkite.check]
+kind = "read"
+url = "https://api.buildkite.com/v2/user"
+auth = "bearer"
+only = 'bkua_\S+'
+accepted_status = [403]
+email = "email"
+account = "name"
+docs = "https://buildkite.com/docs/apis/rest-api/user"
+verified = "2026-12-24"
+
+[services.snyk]
+name = "Snyk"
+category = "developer"
+names = ["SNYK"]
+[services.snyk.check]
+kind = "read"
+url = "https://api.snyk.io/rest/self?version=2024-10-15"
+regions = ["https://api.eu.snyk.io/rest/self?version=2024-10-15"]
+auth = "Authorization:token"
+accepted_status = [403]
+email = "data.attributes.email"
+account = "data.attributes.name"
+docs = "https://api.snyk.io/rest/openapi/2024-10-15"
+verified = "2026-12-24"
+
+[services.contentful]
+name = "Contentful"
+category = "developer"
+value = ['CFPAT-[\w-]{43}']
+names = ["CONTENTFUL"]
+manage_url = "https://app.contentful.com/account/profile/cma_tokens"
+[services.contentful.check]
+kind = "read"
+url = "https://api.contentful.com/users/me"
+auth = "bearer"
+only = 'CFPAT-\S+'
+email = "email"
+account = "firstName"
+docs = "https://www.contentful.com/developers/docs/references/content-management-api/users/get-the-authenticated-user/"
+verified = "2026-12-24"
+
+[services.launchdarkly]
+name = "LaunchDarkly"
+category = "developer"
+value = ['(?:api|sdk|mob)-[a-f0-9]{8}-[a-f0-9-]{27}']
+names = ["LAUNCHDARKLY", "LAUNCH_DARKLY", "LD"]
+[services.launchdarkly.check]
+kind = "read"
+url = "https://app.launchdarkly.com/api/v2/caller-identity"
+auth = "Authorization"
+only = 'api-\S+'
+account = "tokenName"
+expires = "expiresAt"
+docs = "https://launchdarkly.com/docs/api/other/get-caller-identity"
+verified = "2026-12-24"
+
+[services.browserstack]
+name = "BrowserStack"
+category = "developer"
+names = ["BROWSERSTACK"]
+username = "BROWSERSTACK_USERNAME"
+manage_url = "https://www.browserstack.com/accounts/profile/details"
+[services.browserstack.check]
+kind = "read"
+url = "https://api.browserstack.com/automate/plan.json"
+auth = "basic"
+docs = "https://www.browserstack.com/docs/automate/api-reference/selenium/plan"
+verified = "2026-12-24"
+
+[services.clerk]
+name = "Clerk"
+category = "developer"
+value = ['sk_(?:live|test)_[A-Za-z0-9]{40,}']
+public = ['pk_(?:live|test)_[A-Za-z0-9+/=]{16,}\$?']
+needs_name = true
+names = ["CLERK"]
+[services.clerk.check]
+kind = "read"
+url = "https://api.clerk.com/v1/users/count"
+auth = "bearer"
+only = 'sk_\S+'
+docs = "https://clerk.com/docs/reference/backend-api/tag/users/GET/users/count"
+verified = "2026-12-24"
 
 # --- Everything else -------------------------------------------------------------------------------
 
@@ -567,3 +1819,252 @@ category = "app"
 [services.unknown]
 name = "Unknown"
 category = "other"
+
+# --- Recognised and named, without a check --------------------------------------------------------
+#
+# One line each: QuotaMesh finds, names, groups and shares these keys, but cannot test them, because
+# the service has no free documented request, needs an address of your own, or costs money per call.
+
+[recognised]
+
+# AI
+azure_openai = { name = "Azure OpenAI", category = "ai", names = ["AZURE_OPENAI", "AZURE_API", "AOAI"], manage_url = "https://ai.azure.com" }
+sambanova = { name = "SambaNova", category = "ai", names = ["SAMBANOVA"], hosts = ["api.sambanova.ai"] }
+siliconflow = { name = "SiliconFlow", category = "ai", names = ["SILICONFLOW"], hosts = ["api.siliconflow.com", "api.siliconflow.cn"], manage_url = "https://cloud.siliconflow.com/account/ak" }
+zai = { name = "Z.ai (GLM)", category = "ai", names = ["ZAI", "Z_AI", "ZHIPU", "ZHIPUAI", "BIGMODEL", "GLM"], value = ['[a-f0-9]{32}\.[A-Za-z0-9]{16}'], hosts = ["api.z.ai", "open.bigmodel.cn"] }
+dashscope = { name = "Qwen (Alibaba)", category = "ai", names = ["DASHSCOPE", "QWEN", "ALIBABA"], hosts = ["dashscope.aliyuncs.com", "dashscope-intl.aliyuncs.com"], manage_url = "https://bailian.console.alibabacloud.com" }
+minimax = { name = "MiniMax", category = "ai", names = ["MINIMAX"], hosts = ["api.minimax.io"] }
+volcengine = { name = "Volcengine (Doubao)", category = "ai", names = ["VOLCENGINE", "VOLC", "DOUBAO", "ARK"], hosts = ["ark.cn-beijing.volces.com"] }
+hyperbolic = { name = "Hyperbolic", category = "ai", names = ["HYPERBOLIC"], hosts = ["api.hyperbolic.xyz"] }
+nebius = { name = "Nebius", category = "ai", names = ["NEBIUS"] }
+baseten = { name = "Baseten", category = "ai", names = ["BASETEN"] }
+anyscale = { name = "Anyscale", category = "ai", names = ["ANYSCALE"] }
+ai21 = { name = "AI21", category = "ai", names = ["AI21"], hosts = ["api.ai21.com"] }
+voyage = { name = "Voyage AI", category = "ai", names = ["VOYAGE", "VOYAGEAI"], value = ['pa-[\w-]{43}'], hosts = ["api.voyageai.com"] }
+jina = { name = "Jina AI", category = "ai", names = ["JINA"], value = ['jina_[a-f0-9]{32}[\w-]{20,}'], hosts = ["api.jina.ai"], manage_url = "https://jina.ai/api-dashboard" }
+nomic = { name = "Nomic", category = "ai", names = ["NOMIC"], value = ['nk-[\w-]{40,}'] }
+mem0 = { name = "Mem0", category = "ai", names = ["MEM0"], value = ['m0-[A-Za-z0-9]{36,}'], manage_url = "https://app.mem0.ai/dashboard/api-keys" }
+llamacloud = { name = "LlamaCloud", category = "ai", names = ["LLAMA_CLOUD", "LLAMAINDEX", "LLAMA_PARSE", "LLAMAPARSE"], value = ['llx-[A-Za-z0-9]{40,}'], manage_url = "https://cloud.llamaindex.ai" }
+unstructured = { name = "Unstructured", category = "ai", names = ["UNSTRUCTURED"] }
+composio = { name = "Composio", category = "ai", names = ["COMPOSIO"] }
+modal = { name = "Modal", category = "ai", names = ["MODAL"], value = ['as-[A-Za-z0-9]{22}'], public = ['ak-[A-Za-z0-9]{22}'], username = "MODAL_TOKEN_ID" }
+fal = { name = "fal", category = "ai", names = ["FAL"], value = ['[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}:[a-f0-9]{32}'] }
+ideogram = { name = "Ideogram", category = "ai", names = ["IDEOGRAM"] }
+bfl = { name = "Black Forest Labs (FLUX)", category = "ai", names = ["BFL", "FLUX"] }
+kling = { name = "Kling", category = "ai", names = ["KLING"] }
+suno = { name = "Suno", category = "ai", names = ["SUNO"] }
+playht = { name = "PlayHT", category = "ai", names = ["PLAYHT", "PLAY_HT"] }
+retell = { name = "Retell AI", category = "ai", names = ["RETELL"] }
+bland = { name = "Bland AI", category = "ai", names = ["BLAND"] }
+livekit = { name = "LiveKit", category = "ai", names = ["LIVEKIT"], username = "LIVEKIT_API_KEY", manage_url = "https://cloud.livekit.io" }
+sarvam = { name = "Sarvam AI", category = "ai", names = ["SARVAM"] }
+langfuse = { name = "Langfuse", category = "ai", names = ["LANGFUSE"], value = ['sk-lf-[a-f0-9-]{36}'], public = ['pk-lf-[a-f0-9-]{36}'], username = "LANGFUSE_PUBLIC_KEY", manage_url = "https://cloud.langfuse.com" }
+helicone = { name = "Helicone", category = "ai", names = ["HELICONE"], value = ['sk-helicone-[\w-]{20,}'] }
+portkey = { name = "Portkey", category = "ai", names = ["PORTKEY"] }
+litellm = { name = "LiteLLM", category = "ai", names = ["LITELLM"] }
+braintrust = { name = "Braintrust", category = "ai", names = ["BRAINTRUST"] }
+arize = { name = "Arize", category = "ai", names = ["ARIZE", "PHOENIX"] }
+comet = { name = "Comet", category = "ai", names = ["COMET", "OPIK"] }
+kaggle = { name = "Kaggle", category = "ai", names = ["KAGGLE"], value = ['KGAT_[a-f0-9]{32}'], username = "KAGGLE_USERNAME" }
+roboflow = { name = "Roboflow", category = "ai", names = ["ROBOFLOW"], value = ['rf_[A-Za-z0-9]{20,}'] }
+ollama = { name = "Ollama", category = "ai", names = ["OLLAMA"], hosts = ["ollama.com"] }
+runpod = { name = "RunPod", category = "ai", names = ["RUNPOD"], value = ['rpa_[A-Za-z0-9]{40,}'] }
+lambda_labs = { name = "Lambda", category = "ai", names = ["LAMBDA_LABS", "LAMBDA_CLOUD", "LAMBDALABS"], value = ['secret_[\w]+_[a-f0-9]{32}\.[A-Za-z0-9]{32}'] }
+
+# Search and data
+brightdata = { name = "Bright Data", category = "search", names = ["BRIGHTDATA", "BRIGHT_DATA"], manage_url = "https://brightdata.com/cp" }
+zenrows = { name = "ZenRows", category = "search", names = ["ZENROWS"], manage_url = "https://app.zenrows.com" }
+browserless = { name = "Browserless", category = "search", names = ["BROWSERLESS"] }
+crawlbase = { name = "Crawlbase", category = "search", names = ["CRAWLBASE"] }
+diffbot = { name = "Diffbot", category = "search", names = ["DIFFBOT"] }
+bing = { name = "Bing Search", category = "search", names = ["BING"] }
+you = { name = "You.com", category = "search", names = ["YDC", "YOU_COM"] }
+linkup = { name = "Linkup", category = "search", names = ["LINKUP"] }
+rapidapi = { name = "RapidAPI", category = "search", names = ["RAPIDAPI", "RAPID_API", "X_RAPIDAPI"], manage_url = "https://rapidapi.com/developer/apps" }
+alphavantage = { name = "Alpha Vantage", category = "search", names = ["ALPHAVANTAGE", "ALPHA_VANTAGE"] }
+finnhub = { name = "Finnhub", category = "search", names = ["FINNHUB"], manage_url = "https://finnhub.io/dashboard" }
+polygon = { name = "Polygon.io", category = "search", names = ["POLYGON"] }
+fmp = { name = "Financial Modeling Prep", category = "search", names = ["FMP"] }
+twelvedata = { name = "Twelve Data", category = "search", names = ["TWELVEDATA", "TWELVE_DATA"] }
+coingecko = { name = "CoinGecko", category = "search", names = ["COINGECKO"], value = ['CG-[A-Za-z0-9]{24}'], manage_url = "https://www.coingecko.com/en/developers/dashboard" }
+coinmarketcap = { name = "CoinMarketCap", category = "search", names = ["COINMARKETCAP", "CMC"] }
+exchangerate = { name = "ExchangeRate-API", category = "search", names = ["EXCHANGERATE", "EXCHANGE_RATE"] }
+ipinfo = { name = "IPinfo", category = "search", names = ["IPINFO"] }
+weatherapi = { name = "WeatherAPI", category = "search", names = ["WEATHERAPI", "WEATHER"] }
+unsplash = { name = "Unsplash", category = "search", names = ["UNSPLASH"] }
+pixabay = { name = "Pixabay", category = "search", names = ["PIXABAY"] }
+giphy = { name = "Giphy", category = "search", names = ["GIPHY"] }
+apollo = { name = "Apollo.io", category = "search", names = ["APOLLO"] }
+hunter = { name = "Hunter", category = "search", names = ["HUNTER"] }
+proxycurl = { name = "Proxycurl", category = "search", names = ["PROXYCURL"] }
+
+# Cloud and hosting
+oracle_cloud = { name = "Oracle Cloud", category = "cloud", names = ["OCI", "ORACLE"], public = ['ocid1\.[a-z]+\.oc1\.[\w.-]*'] }
+ibm_cloud = { name = "IBM Cloud", category = "cloud", names = ["IBM", "WATSON", "WATSONX"] }
+alibaba_cloud = { name = "Alibaba Cloud", category = "cloud", names = ["ALIYUN", "ALICLOUD", "ALIBABA_CLOUD"], public = ['LTAI[A-Za-z0-9]{12,24}'], username = "ALIBABA_CLOUD_ACCESS_KEY_ID" }
+fly = { name = "Fly.io", category = "cloud", names = ["FLY"], value = ['(?:FlyV1 )?fm[12][ar]?_[\w+/=,-]{40,}', 'fo1_[\w-]{40,}'] }
+firebase = { name = "Firebase", category = "cloud", names = ["FIREBASE_PROJECT", "FIREBASE_APP", "FIREBASE_AUTH", "FIREBASE_STORAGE", "FIREBASE_MESSAGING", "FIREBASE_MEASUREMENT", "FIREBASE_DATABASE", "FIREBASE_TOKEN"], public = ['1:\d+:(?:web|ios|android):[a-f0-9]+'] }
+google_analytics = { name = "Google Analytics", category = "developer", names = ["GA", "GTM", "GA4", "GOOGLE_ANALYTICS", "GOOGLE_TAG"], public = ['G-[A-Z0-9]{8,12}', 'GTM-[A-Z0-9]{5,8}', 'UA-\d{4,}-\d+'], manage_url = "https://analytics.google.com" }
+scaleway = { name = "Scaleway", category = "cloud", names = ["SCALEWAY", "SCW"], username = "SCW_ACCESS_KEY", manage_url = "https://console.scaleway.com/iam/api-keys" }
+ovh = { name = "OVHcloud", category = "cloud", names = ["OVH"] }
+contabo = { name = "Contabo", category = "cloud", names = ["CONTABO"] }
+hostinger = { name = "Hostinger", category = "cloud", names = ["HOSTINGER"], manage_url = "https://hpanel.hostinger.com" }
+northflank = { name = "Northflank", category = "cloud", names = ["NORTHFLANK"] }
+coolify = { name = "Coolify", category = "cloud", names = ["COOLIFY"] }
+dokploy = { name = "Dokploy", category = "cloud", names = ["DOKPLOY"] }
+deno_deploy = { name = "Deno Deploy", category = "cloud", names = ["DENO"], value = ['dd[pow]_[A-Za-z0-9]{36,}'] }
+expo = { name = "Expo", category = "cloud", names = ["EXPO", "EAS"] }
+backblaze = { name = "Backblaze B2", category = "cloud", names = ["B2", "BACKBLAZE"], username = "B2_APPLICATION_KEY_ID", manage_url = "https://secure.backblaze.com/app_keys.htm" }
+cloudflare_r2 = { name = "Cloudflare R2", category = "cloud", names = ["R2"], username = "R2_ACCESS_KEY_ID", manage_url = "https://dash.cloudflare.com" }
+wasabi = { name = "Wasabi", category = "cloud", names = ["WASABI"] }
+minio = { name = "MinIO", category = "cloud", names = ["MINIO"], username = "MINIO_ACCESS_KEY" }
+s3 = { name = "S3 storage", category = "cloud", names = ["S3"], username = "S3_ACCESS_KEY_ID" }
+bunny = { name = "Bunny.net", category = "cloud", names = ["BUNNY", "BUNNYCDN"] }
+fastly = { name = "Fastly", category = "cloud", names = ["FASTLY"] }
+uploadthing = { name = "UploadThing", category = "cloud", names = ["UPLOADTHING"] }
+imagekit = { name = "ImageKit", category = "cloud", names = ["IMAGEKIT"], username = "IMAGEKIT_PUBLIC_KEY" }
+imgbb = { name = "ImgBB", category = "cloud", names = ["IMGBB"] }
+mux = { name = "Mux", category = "cloud", names = ["MUX"], username = "MUX_TOKEN_ID" }
+godaddy = { name = "GoDaddy", category = "cloud", names = ["GODADDY"], username = "GODADDY_API_KEY", manage_url = "https://developer.godaddy.com/keys" }
+namecheap = { name = "Namecheap", category = "cloud", names = ["NAMECHEAP"] }
+porkbun = { name = "Porkbun", category = "cloud", names = ["PORKBUN"], value = ['sk1_[a-f0-9]{64}', 'pk1_[a-f0-9]{64}'] }
+ngrok = { name = "ngrok", category = "cloud", names = ["NGROK"] }
+tailscale = { name = "Tailscale", category = "cloud", names = ["TAILSCALE", "TS"], value = ['tskey-[a-z]+-[\w-]{20,}'], manage_url = "https://login.tailscale.com/admin/settings/keys" }
+vault_hashicorp = { name = "HashiCorp Vault", category = "cloud", names = ["VAULT"], value = ['hvs\.[\w-]{24,}', 'hvb\.[\w-]{24,}'] }
+infisical = { name = "Infisical", category = "cloud", names = ["INFISICAL"], manage_url = "https://app.infisical.com" }
+onepassword = { name = "1Password", category = "cloud", names = ["OP_SERVICE_ACCOUNT", "ONEPASSWORD"], value = ['ops_eyJ[\w-]{100,}'] }
+
+# Databases
+mongodb_atlas = { name = "MongoDB Atlas", category = "database", names = ["ATLAS", "MONGODB_ATLAS"], manage_url = "https://cloud.mongodb.com" }
+planetscale = { name = "PlanetScale", category = "database", names = ["PLANETSCALE", "PSCALE"], value = ['pscale_(?:tkn|pw|oauth)_[\w.-]{32,}'] }
+turso = { name = "Turso", category = "database", names = ["TURSO", "LIBSQL"], manage_url = "https://app.turso.tech" }
+upstash = { name = "Upstash", category = "database", names = ["UPSTASH", "QSTASH", "KV_REST"] }
+convex = { name = "Convex", category = "database", names = ["CONVEX"] }
+appwrite = { name = "Appwrite", category = "database", names = ["APPWRITE"], value = ['standard_[a-f0-9]{100,}'], manage_url = "https://cloud.appwrite.io" }
+nhost = { name = "Nhost", category = "database", names = ["NHOST"] }
+hasura = { name = "Hasura", category = "database", names = ["HASURA"] }
+xata = { name = "Xata", category = "database", names = ["XATA"], value = ['xau_[A-Za-z0-9]{30,}'] }
+prisma = { name = "Prisma", category = "database", names = ["PRISMA"] }
+sanity = { name = "Sanity", category = "database", names = ["SANITY"] }
+strapi = { name = "Strapi", category = "database", names = ["STRAPI"] }
+storyblok = { name = "Storyblok", category = "database", names = ["STORYBLOK"] }
+weaviate = { name = "Weaviate", category = "database", names = ["WEAVIATE", "WCD"] }
+milvus = { name = "Milvus / Zilliz", category = "database", names = ["MILVUS", "ZILLIZ"] }
+chroma = { name = "Chroma", category = "database", names = ["CHROMA"], value = ['ck-[A-Za-z0-9]{40,}'] }
+elastic = { name = "Elastic", category = "database", names = ["ELASTIC", "ELASTICSEARCH"] }
+algolia = { name = "Algolia", category = "database", names = ["ALGOLIA"] }
+meilisearch = { name = "Meilisearch", category = "database", names = ["MEILI", "MEILISEARCH"] }
+typesense = { name = "Typesense", category = "database", names = ["TYPESENSE"] }
+snowflake = { name = "Snowflake", category = "database", names = ["SNOWFLAKE"] }
+influxdb = { name = "InfluxDB", category = "database", names = ["INFLUX", "INFLUXDB"] }
+clickhouse = { name = "ClickHouse", category = "database", names = ["CLICKHOUSE"] }
+neo4j = { name = "Neo4j", category = "database", names = ["NEO4J"] }
+redis = { name = "Redis", category = "database", names = ["REDIS"] }
+
+# Payments
+paypal = { name = "PayPal", category = "payments", names = ["PAYPAL"], username = "PAYPAL_CLIENT_ID" }
+square = { name = "Square", category = "payments", names = ["SQUARE"], value = ['EAAA[\w-]{60}', 'sq0csp-[\w-]{43}'], public = ['sq0idp-[\w-]{22}'], manage_url = "https://developer.squareup.com/apps" }
+paddle = { name = "Paddle", category = "payments", names = ["PADDLE"], value = ['pdl_(?:live|sdbx)_apikey_[a-z0-9]{26}_[A-Za-z0-9]{22}_[A-Za-z0-9]{3}', 'pdl_ntfset_[a-z0-9]+_\S+'], manage_url = "https://vendors.paddle.com" }
+polar = { name = "Polar", category = "payments", names = ["POLAR"], value = ['polar_(?:oat|pat|whs)_[\w-]{30,}'] }
+dodo = { name = "Dodo Payments", category = "payments", names = ["DODO"] }
+creem = { name = "Creem", category = "payments", names = ["CREEM"], value = ['creem_(?:test_)?[A-Za-z0-9]{20,}'] }
+gumroad = { name = "Gumroad", category = "payments", names = ["GUMROAD"] }
+revenuecat = { name = "RevenueCat", category = "payments", names = ["REVENUECAT", "REVENUE_CAT"], public = ['(?:appl|goog|amzn|strp|rcb)_[A-Za-z]{28,}'], manage_url = "https://app.revenuecat.com" }
+flutterwave = { name = "Flutterwave", category = "payments", names = ["FLUTTERWAVE", "FLW"], value = ['FLWSECK(?:_TEST)?-[A-Za-z0-9-]{20,}'], public = ['FLWPUBK(?:_TEST)?-[A-Za-z0-9-]{20,}'] }
+cashfree = { name = "Cashfree", category = "payments", names = ["CASHFREE"], value = ['cfsk_ma_(?:prod|test)_[a-f0-9]{32}_[a-f0-9]{8}'], username = "CASHFREE_APP_ID" }
+phonepe = { name = "PhonePe", category = "payments", names = ["PHONEPE"] }
+paytm = { name = "Paytm", category = "payments", names = ["PAYTM"] }
+payu = { name = "PayU", category = "payments", names = ["PAYU"] }
+instamojo = { name = "Instamojo", category = "payments", names = ["INSTAMOJO"] }
+adyen = { name = "Adyen", category = "payments", names = ["ADYEN"], value = ['AQE[\w+/=*-]{60,}'] }
+braintree = { name = "Braintree", category = "payments", names = ["BRAINTREE"], username = "BRAINTREE_PUBLIC_KEY" }
+plaid = { name = "Plaid", category = "payments", names = ["PLAID"], username = "PLAID_CLIENT_ID" }
+wise = { name = "Wise", category = "payments", names = ["WISE"] }
+mollie = { name = "Mollie", category = "payments", names = ["MOLLIE"], value = ['(?:live|test)_[A-Za-z0-9]{30}'] }
+chargebee = { name = "Chargebee", category = "payments", names = ["CHARGEBEE"] }
+coinbase = { name = "Coinbase", category = "payments", names = ["COINBASE"], manage_url = "https://portal.cdp.coinbase.com" }
+binance = { name = "Binance", category = "payments", names = ["BINANCE"], username = "BINANCE_API_KEY" }
+shopify = { name = "Shopify", category = "payments", names = ["SHOPIFY"], value = ['shp(?:at|ca|pa|ss)_[a-fA-F0-9]{32}'] }
+woocommerce = { name = "WooCommerce", category = "payments", names = ["WOOCOMMERCE", "WC", "WOO"], value = ['c[ks]_[a-f0-9]{40}'] }
+
+# Messaging
+mailjet = { name = "Mailjet", category = "messaging", names = ["MAILJET", "MJ"], username = "MAILJET_API_KEY" }
+mandrill = { name = "Mandrill", category = "messaging", names = ["MANDRILL"], value = ['md-[\w-]{22}'] }
+loops = { name = "Loops", category = "messaging", names = ["LOOPS"] }
+plunk = { name = "Plunk", category = "messaging", names = ["PLUNK"] }
+klaviyo = { name = "Klaviyo", category = "messaging", names = ["KLAVIYO"], value = ['pk_[a-f0-9]{34}'] }
+customerio = { name = "Customer.io", category = "messaging", names = ["CUSTOMERIO", "CUSTOMER_IO"] }
+convertkit = { name = "Kit (ConvertKit)", category = "messaging", names = ["CONVERTKIT"] }
+smtp = { name = "Email server", category = "messaging", names = ["SMTP", "EMAIL_SERVER", "IMAP"] }
+onesignal = { name = "OneSignal", category = "messaging", names = ["ONESIGNAL", "ONE_SIGNAL"], value = ['os_v2_(?:app|org)_[a-z0-9]{50,}'], manage_url = "https://dashboard.onesignal.com" }
+vapid = { name = "Web push (VAPID)", category = "messaging", names = ["VAPID", "WEB_PUSH"] }
+fcm = { name = "Firebase Cloud Messaging", category = "messaging", names = ["FCM"], value = ['AAAA[\w-]{7}:[\w-]{140}'] }
+pusher = { name = "Pusher", category = "messaging", names = ["PUSHER"], username = "PUSHER_KEY", manage_url = "https://dashboard.pusher.com" }
+ably = { name = "Ably", category = "messaging", names = ["ABLY"], value = ['[\w-]{6}\.[\w-]{6}:[\w-]{43}'] }
+stream = { name = "Stream", category = "messaging", names = ["GETSTREAM", "STREAM_API"] }
+sendbird = { name = "Sendbird", category = "messaging", names = ["SENDBIRD"] }
+messagebird = { name = "Bird (MessageBird)", category = "messaging", names = ["MESSAGEBIRD"] }
+plivo = { name = "Plivo", category = "messaging", names = ["PLIVO"], username = "PLIVO_AUTH_ID" }
+msg91 = { name = "MSG91", category = "messaging", names = ["MSG91"] }
+gupshup = { name = "Gupshup", category = "messaging", names = ["GUPSHUP"] }
+fast2sms = { name = "Fast2SMS", category = "messaging", names = ["FAST2SMS"] }
+line = { name = "LINE", category = "messaging", names = ["LINE_CHANNEL", "LINE_ACCESS"] }
+zoom = { name = "Zoom", category = "messaging", names = ["ZOOM"], username = "ZOOM_CLIENT_ID", manage_url = "https://marketplace.zoom.us/user/build" }
+teams = { name = "Microsoft Teams", category = "messaging", names = ["TEAMS_WEBHOOK", "MSTEAMS"], value = ['https://[\w-]+\.webhook\.office\.com/webhookb2/\S+'] }
+zendesk = { name = "Zendesk", category = "messaging", names = ["ZENDESK"] }
+crisp = { name = "Crisp", category = "messaging", names = ["CRISP"] }
+freshdesk = { name = "Freshdesk", category = "messaging", names = ["FRESHDESK", "FRESHWORKS"] }
+salesforce = { name = "Salesforce", category = "messaging", names = ["SALESFORCE", "SFDC"] }
+twitter = { name = "X (Twitter)", category = "messaging", names = ["TWITTER", "X_BEARER", "X_CONSUMER", "X_ACCESS", "X_CLIENT"], value = ['A{20,}[\w%-]{60,}'], manage_url = "https://developer.x.com/en/portal/dashboard" }
+reddit = { name = "Reddit", category = "messaging", names = ["REDDIT"], username = "REDDIT_CLIENT_ID", manage_url = "https://www.reddit.com/prefs/apps" }
+linkedin = { name = "LinkedIn", category = "messaging", names = ["LINKEDIN"], value = ['WPL_AP1\.[\w.+/=-]{16,}'], username = "LINKEDIN_CLIENT_ID", manage_url = "https://www.linkedin.com/developers/apps" }
+tiktok = { name = "TikTok", category = "messaging", names = ["TIKTOK"], username = "TIKTOK_CLIENT_KEY" }
+twitch = { name = "Twitch", category = "messaging", names = ["TWITCH"], username = "TWITCH_CLIENT_ID" }
+spotify = { name = "Spotify", category = "messaging", names = ["SPOTIFY"], username = "SPOTIFY_CLIENT_ID" }
+
+# Developer
+bitbucket = { name = "Bitbucket", category = "developer", names = ["BITBUCKET"], value = ['ATBB[A-Za-z0-9]{32}', 'ATCTT3[\w=-]{100,}'] }
+atlassian = { name = "Atlassian (Jira)", category = "developer", names = ["ATLASSIAN", "JIRA", "CONFLUENCE"], value = ['ATATT3[\w=-]{100,}'], username = "JIRA_EMAIL" }
+pypi = { name = "PyPI", category = "developer", names = ["PYPI", "TWINE", "UV_PUBLISH"], value = ['pypi-AgE[\w-]{50,}'] }
+docker = { name = "Docker Hub", category = "developer", names = ["DOCKER", "DOCKERHUB"], value = ['dckr_(?:pat|oat)_[\w-]{27,}'], username = "DOCKER_USERNAME" }
+crates = { name = "crates.io", category = "developer", names = ["CARGO", "CRATES"], value = ['cio[A-Za-z0-9]{32}'] }
+rubygems = { name = "RubyGems", category = "developer", names = ["RUBYGEMS", "GEM"], value = ['rubygems_[a-f0-9]{48}'] }
+nuget = { name = "NuGet", category = "developer", names = ["NUGET"], value = ['oy2[a-z0-9]{43}'] }
+trello = { name = "Trello", category = "developer", names = ["TRELLO"], value = ['ATTA[a-f0-9]{64}\w{8}'], username = "TRELLO_API_KEY" }
+datadog = { name = "Datadog", category = "developer", names = ["DATADOG", "DD"] }
+newrelic = { name = "New Relic", category = "developer", names = ["NEW_RELIC", "NEWRELIC"], value = ['NRAK-[A-Z0-9]{27}', 'NRII-[\w-]{32}'], public = ['NRJS-[a-f0-9]{19}'] }
+grafana = { name = "Grafana", category = "developer", names = ["GRAFANA"], value = ['glsa_[A-Za-z0-9]{32}_[a-f0-9]{8}', 'glc_eyJ[\w+/=-]{30,}'] }
+honeycomb = { name = "Honeycomb", category = "developer", names = ["HONEYCOMB"] }
+betterstack = { name = "Better Stack", category = "developer", names = ["LOGTAIL", "BETTERSTACK", "BETTER_STACK"] }
+axiom = { name = "Axiom", category = "developer", names = ["AXIOM"], value = ['xa[ap]t-[a-f0-9-]{36}'] }
+pagerduty = { name = "PagerDuty", category = "developer", names = ["PAGERDUTY"] }
+travis = { name = "Travis CI", category = "developer", names = ["TRAVIS"] }
+codecov = { name = "Codecov", category = "developer", names = ["CODECOV"] }
+sonar = { name = "SonarQube", category = "developer", names = ["SONAR", "SONARQUBE", "SONARCLOUD"], value = ['sq[upa]_[a-f0-9]{40}'] }
+chromatic = { name = "Chromatic", category = "developer", names = ["CHROMATIC"], value = ['chpt_[a-f0-9]{10,}'] }
+auth0 = { name = "Auth0", category = "developer", names = ["AUTH0"], username = "AUTH0_CLIENT_ID" }
+okta = { name = "Okta", category = "developer", names = ["OKTA"], username = "OKTA_CLIENT_ID" }
+workos = { name = "WorkOS", category = "developer", names = ["WORKOS"], value = ['sk_(?:test|live)_[A-Za-z0-9]{30,}'], needs_name = true, manage_url = "https://dashboard.workos.com" }
+stytch = { name = "Stytch", category = "developer", names = ["STYTCH"], username = "STYTCH_PROJECT_ID" }
+kinde = { name = "Kinde", category = "developer", names = ["KINDE"], username = "KINDE_CLIENT_ID" }
+liveblocks = { name = "Liveblocks", category = "developer", names = ["LIVEBLOCKS"], value = ['sk_(?:dev|prod)_[\w-]{40,}'], public = ['pk_(?:dev|prod)_[\w-]{40,}'] }
+segment = { name = "Segment", category = "developer", names = ["SEGMENT"] }
+mixpanel = { name = "Mixpanel", category = "developer", names = ["MIXPANEL"] }
+amplitude = { name = "Amplitude", category = "developer", names = ["AMPLITUDE"] }
+inngest = { name = "Inngest", category = "developer", names = ["INNGEST"], value = ['signkey-(?:prod|test|branch)-[a-f0-9]{32,}'] }
+trigger = { name = "Trigger.dev", category = "developer", names = ["TRIGGER"], value = ['tr_(?:dev|prod|stg|preview|pat)_[A-Za-z0-9]{20,}'], manage_url = "https://cloud.trigger.dev" }
+zapier = { name = "Zapier", category = "developer", names = ["ZAPIER"], value = ['https://hooks\.zapier\.com/hooks/catch/\S+'] }
+make = { name = "Make", category = "developer", names = ["MAKE_API", "INTEGROMAT"], value = ['https://hook\.[a-z0-9]+\.make\.com/\S+'] }
+n8n = { name = "n8n", category = "developer", names = ["N8N"] }
+webflow = { name = "Webflow", category = "developer", names = ["WEBFLOW"] }
+wordpress = { name = "WordPress", category = "developer", names = ["WORDPRESS", "WP"] }
+ghost = { name = "Ghost", category = "developer", names = ["GHOST"], value = ['[a-f0-9]{24}:[a-f0-9]{64}'] }
+apple = { name = "Apple Developer", category = "developer", names = ["APPLE", "APP_STORE", "APNS", "ASC", "MATCH", "FASTLANE"], manage_url = "https://developer.apple.com/account/resources" }
+android_signing = { name = "Android signing", category = "developer", names = ["KEYSTORE", "STORE_PASSWORD", "ANDROID_KEY"] }
+strava = { name = "Strava", category = "developer", names = ["STRAVA"], username = "STRAVA_CLIENT_ID" }
+alchemy = { name = "Alchemy", category = "developer", names = ["ALCHEMY"], manage_url = "https://dashboard.alchemy.com" }
+infura = { name = "Infura", category = "developer", names = ["INFURA"], manage_url = "https://app.infura.io" }
+quicknode = { name = "QuickNode", category = "developer", names = ["QUICKNODE"] }
+moralis = { name = "Moralis", category = "developer", names = ["MORALIS"] }
+wallet = { name = "Crypto wallet key", category = "other", names = ["WALLET_PRIVATE", "DEPLOYER_PRIVATE", "WALLET", "MNEMONIC"], value = ['0x[a-fA-F0-9]{64}'], needs_name = true }
+identifier = { name = "ID", category = "id" }

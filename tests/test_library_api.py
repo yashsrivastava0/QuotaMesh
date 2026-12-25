@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 
 import httpx
 import pytest
@@ -49,14 +50,19 @@ async def state(client):
     return (await client.get("/api/state")).json()
 
 
-async def test_every_route_needs_a_session(app):
+@pytest.mark.filterwarnings("ignore:Duplicate Operation ID")  # the proxy's one route
+@pytest.mark.parametrize("who", ["stranger", "the printed key"])
+async def test_every_route_needs_a_session(app, who):
+    # `quotamesh key` is given to apps that call /v1, so it manages nothing.
     async with client_for(app) as stranger:
-        for route in app.routes:
-            path = getattr(route, "path", "")
-            if not path.startswith("/api/") or path == "/api/session/link":
-                continue
-            for method in route.methods - {"HEAD", "OPTIONS"}:
-                url = path.replace("{identifier}", "1").replace("{slug}", "default")
+        if who != "stranger":
+            stranger.headers["Authorization"] = "Bearer " + app.state.store.gateway_key()
+        # The schema lists the routes of the included routers too; ``app.routes`` does not.
+        paths = {p: m for p, m in app.openapi()["paths"].items() if p.startswith("/api/")}
+        assert len(paths) > 30
+        for path, methods in paths.items():
+            for method in methods:
+                url = re.sub(r"\{\w+\}", "1", path)
                 response = await stranger.request(method, url, json={})
                 assert response.status_code == 401, (method, path)
 
@@ -89,11 +95,12 @@ async def test_values_leave_only_through_reveal_and_only_to_the_browser(app, bro
     revealed = await browser.post(f"/api/keys/{key}/reveal", json={})
     assert revealed.json()["value"] == CLAUDE and revealed.headers["cache-control"] == "no-store"
     async with client_for(app) as program:
-        program.headers["Authorization"] = "Bearer " + app.state.local_key
+        program.headers["Authorization"] = "Bearer " + app.state.cli_key
         assert (await program.get("/api/state")).status_code == 200
         for path, body in (
             (f"/api/keys/{key}/reveal", {}),
             ("/api/recovery", {"passphrase": "correct horse"}),
+            ("/api/recovery/saved", {"snapshot": "2999-01-01T00:00:00+00:00"}),
         ):
             assert (await program.post(path, json=body)).status_code == 401
     foreign = await browser.post(
@@ -130,7 +137,15 @@ async def test_recovery_file_downloads_and_restores(app, browser, tmp_path):
     response = await browser.post("/api/recovery", json={"passphrase": "correct horse"})
     assert response.status_code == 200 and CLAUDE.encode() not in response.content
     assert "attachment" in response.headers["content-disposition"]
-    assert (await state(browser))["settings"]["recovery_saved_at"]
+    # The server cannot know whether the download arrived, so the person says so.
+    assert (await state(browser))["settings"]["recovery_saved_at"] is None
+    url = "/api/recovery/saved"
+    wrong = await browser.post(url, json={"snapshot": "2999-01-01T00:00:00+00:00"})
+    assert wrong.status_code == 400
+    assert (await state(browser))["settings"]["recovery_saved_at"] is None
+    snapshot = {"snapshot": response.headers["x-recovery-snapshot"]}
+    assert (await browser.post(url, json=snapshot)).status_code == 200
+    assert (await state(browser))["settings"]["recovery_saved_at"] == snapshot["snapshot"]
     result = restore(tmp_path / "other", response.content, "correct horse")
     assert result["added"] == 1 and Store(tmp_path / "other").reveal(1) == CLAUDE
 

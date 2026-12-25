@@ -255,7 +255,7 @@ def main():
             return client.get("/api/state").json()
 
         def sign_in():
-            key = (data / "gateway-key").read_text().strip()
+            key = (data / "cli-key").read_text().strip()
             bearer = {"Authorization": "Bearer " + key}
             link = client.post("/api/session/link", headers=bearer).json()["url"]
             client.get(link).raise_for_status()
@@ -401,6 +401,9 @@ def main():
             passed(
                 "with its master key lost, the app offers the recovery file and gets the key back"
             )
+            time.sleep(65)
+            assert powershell("Get-Clipboard") == ""
+            passed("a copied key leaves the clipboard after a minute")
 
             client.post("/api/settings", json={"autostart": True}).raise_for_status()
             subprocess.run(

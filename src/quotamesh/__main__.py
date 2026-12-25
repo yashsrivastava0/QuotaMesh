@@ -7,7 +7,12 @@ import sys
 if sys.stdout is None or sys.stderr is None:
     sys.stdout = sys.stderr = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115
 
-from quotamesh.cli import app
-
 if __name__ == "__main__":
-    app(prog_name="quotamesh")
+    if sys.argv[1:2] == ["hook"]:  # runs before every shell command of Codex: skip the CLI
+        from quotamesh.hooks import run
+
+        run("".join(sys.argv[2:3]))
+    else:
+        from quotamesh.cli import app
+
+        app(prog_name="quotamesh")

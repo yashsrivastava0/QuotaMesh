@@ -15,6 +15,17 @@ from quotamesh import vault
 # Tests keep the vault key beside their temporary database, never in the real OS keychain.
 os.environ["QUOTAMESH_KEYCHAIN"] = "off"
 
+# The size of the terminal, which the readline library sets by itself, changes tables and variables.
+for name in ("LINES", "COLUMNS"):
+    os.environ.pop(name, None)
+    os.unsetenv(name)
+
+# A proxy on this computer would carry a test's request out past the guard below, which lets
+# loopback through. Without these, a request connects straight to its host and is stopped.
+for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+    for spelled in (name, name.lower()):
+        os.environ.pop(spelled, None)
+
 # Turning a passphrase into a key deliberately takes 128 MB. One test in test_vault.py checks the
 # real cost; everywhere else a cheap one proves the same behaviour.
 REAL_SCRYPT = dict(vault.SCRYPT)

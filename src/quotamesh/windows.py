@@ -19,7 +19,7 @@ from pathlib import Path
 
 import clr
 
-from quotamesh.desktop import STOP_SECONDS, DesktopApp
+from quotamesh.desktop import SAVED_FILES, STOP_SECONDS, DesktopApp, forget_later
 from quotamesh.instance import listen
 
 NAME = "QuotaMesh"
@@ -145,16 +145,19 @@ class WindowsShell:
     def choose_save_file(self, name: str) -> Path | None:
         def ask():
             dialog = Forms.SaveFileDialog()
-            dialog.Title = "Keep this file somewhere other than this computer"
+            ending = Path(name).suffix
+            kind, dialog.Title = SAVED_FILES[ending]
             dialog.FileName = name
-            dialog.Filter = "QuotaMesh recovery file (*.qmr)|*.qmr"
+            dialog.Filter = f"{kind} (*{ending})|*{ending}"
             with self.app.front() as owner:
                 chosen = dialog.ShowDialog(owner) == Forms.DialogResult.OK
             return Path(str(dialog.FileName)) if chosen else None
 
         return self.app.on_main(ask)
 
-    def copy(self, text: str) -> None:
+    def copy(self, text: str, *, secret: bool = False) -> None:
+        number = ctypes.windll.user32.GetClipboardSequenceNumber
+
         def write():
             data = Forms.DataObject()
             data.SetData("UnicodeText", text)
@@ -162,8 +165,22 @@ class WindowsShell:
                 nothing = System.Array[System.Byte](bytes(4))
                 data.SetData(name, System.IO.MemoryStream(nothing))
             Forms.Clipboard.SetDataObject(data, True, 10, 50)
+            return number()
 
-        self.app.on_main(write)
+        def forget():
+            if number() == ours:  # nothing else was copied since
+                Forms.Clipboard.Clear()
+
+        ours = self.app.on_main(write)
+        if secret:
+            forget_later(lambda: self.app.later(forget))
+
+    def notify(self, text: str) -> None:
+        def show():
+            if self.app.tray is not None:
+                self.app.tray.ShowBalloonTip(8000, "QuotaMesh", text, Forms.ToolTipIcon.Info)
+
+        self.app.later(show)
 
     def restore(self) -> None:
         self.app.later(self.app.restore)
@@ -537,6 +554,7 @@ class WindowsApp(DesktopApp):
         tray.Icon = Drawing.Icon(str(PARTS / "QuotaMesh.ico"), small)
         tray.Text, tray.ContextMenuStrip, tray.Visible = NAME, menu, True
         tray.MouseClick += self.tray_clicked
+        tray.BalloonTipClicked += lambda sender, event: self.show()
         return tray
 
     def tray_clicked(self, sender, event) -> None:

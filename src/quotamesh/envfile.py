@@ -8,9 +8,12 @@ anything. Quoted values and PEM blocks may span lines.
 from __future__ import annotations
 
 import hashlib
+import os
 import re
+import stat
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from pathlib import Path
 
 MAX_BYTES = 64 * 1024
 MAX_LINES = 1000
@@ -51,6 +54,44 @@ SUGGESTED_PLANS = {
 
 class EnvFileError(ValueError):
     """Unreadable input. Messages never include file content."""
+
+
+NOT_A_FILE = (
+    "Not an ordinary file, so it was not opened. Password managers such as 1Password make these."
+)
+
+
+def contents(path: Path, limit: int = MAX_BYTES) -> bytes:
+    """The bytes of an ordinary file. Opening a named pipe would wait until somebody writes."""
+    info = os.stat(path)
+    if not stat.S_ISREG(info.st_mode):
+        raise EnvFileError(NOT_A_FILE)
+    if info.st_size > limit:
+        raise EnvFileError(f"Larger than {limit // 1024} KiB, so it was skipped")
+    return path.read_bytes()
+
+
+WINDOWS = "an old Windows encoding"
+
+
+def decoded(content: bytes) -> tuple[str, str | None]:
+    """The text of a file, and its encoding when that is not UTF-8.
+
+    ``>`` in Windows PowerShell writes UTF-16, and old editors write accents as single bytes.
+    """
+    wide = content[:2] in {b"\xff\xfe", b"\xfe\xff"}
+    try:
+        text, encoding = content.decode("utf-16" if wide else "utf-8"), "UTF-16" if wide else None
+    except UnicodeDecodeError:
+        text, encoding = "\0" if wide else content.decode("cp1252", "replace"), WINDOWS
+    if encoding and re.search(r"[\0-\x08\x0e-\x1f\x7f]", text):
+        raise EnvFileError("Not readable text")
+    return text, encoding
+
+
+def text_of(path: Path, limit: int = MAX_BYTES) -> str:
+    """The text of an ordinary file in whatever encoding it has, without a byte order mark."""
+    return decoded(contents(path, limit))[0].removeprefix("\ufeff")
 
 
 class Secret:
@@ -117,13 +158,16 @@ def is_placeholder(value: str) -> bool:
     return not text or bool(_PLACEHOLDER.fullmatch(text))
 
 
-def _value(raw: str) -> tuple[str | None, str | None]:
+def _value(raw: str, breaks: bool = False) -> tuple[str | None, str | None]:
     """Parse the text after ``=``. Returns (value, problem)."""
+    if quoted := re.fullmatch(r"`([^`]*)`\s*(?:#.*)?", raw):
+        return quoted[1], None
     if raw[:1] == '"':
         chars, escaped = [], False
         for index, char in enumerate(raw[1:], start=1):
             if escaped:
-                chars.append(char if char in '"\\' else "\\" + char)
+                kept = char if char in '"\\' else "\\" + char
+                chars.append({"n": "\n", "r": "\r"}.get(char, kept) if breaks else kept)
                 escaped = False
             elif char == "\\":
                 escaped = True
@@ -143,7 +187,7 @@ def _value(raw: str) -> tuple[str | None, str | None]:
     else:
         match = re.search(r"\s#", raw)
         return (raw[: match.start()] if match else raw).rstrip(), None
-    if rest.strip() and not rest.lstrip().startswith("#"):
+    if rest.strip() and not re.match(r"\s*(?:;\s*)?(?:#|$)|;\s+export\s", rest):
         return None, "Unexpected text after a quoted value"
     return value, None
 
@@ -165,7 +209,7 @@ def decode(content: str | bytes) -> str:
     return content
 
 
-def _joined(lines: list[str], index: int, raw: str) -> tuple[str | None, int]:
+def _joined(lines: list[str], index: int, raw: str, breaks: bool) -> tuple[str | None, int]:
     """Extend a quoted value or PEM block over the following lines, when it really closes."""
     following = lines[index + 1 : index + 1 + MAX_JOINED_LINES]
     if raw[:1] in {'"', "'"}:
@@ -173,7 +217,7 @@ def _joined(lines: list[str], index: int, raw: str) -> tuple[str | None, int]:
         for offset, line in enumerate(following, start=1):
             text += "\n" + line
             if raw[0] in line:
-                value, problem = _value(text)
+                value, problem = _value(text, breaks)
                 # Any problem means the quote was simply left open; keep lines separate.
                 return (None if problem else value), index + offset
     elif raw.startswith("-----BEGIN") and "-----END" not in raw:
@@ -185,8 +229,11 @@ def _joined(lines: list[str], index: int, raw: str) -> tuple[str | None, int]:
     return None, index
 
 
-def assignments(content: str | bytes) -> Iterator[Assignment]:
-    """Yield every assignment with its line span; commented-out ones are flagged."""
+def assignments(content: str | bytes, *, breaks: bool = False) -> Iterator[Assignment]:
+    """Yield every assignment with its line span; commented-out ones are flagged.
+
+    With ``breaks``, ``\\n`` in double quotes becomes a line break, as it does in a program.
+    """
     lines = decode(content).splitlines()
     index = -1
     while (index := index + 1) < len(lines):
@@ -198,8 +245,11 @@ def assignments(content: str | bytes) -> Iterator[Assignment]:
             text = text.lstrip("#").lstrip()
         if text.startswith(("export ", "export\t")):
             text = text[7:].lstrip()
+            if "'" not in text and '"' not in text:  # a shell reads this, so ``;`` ends the value
+                text = re.split(r";\s*(?:$|#|export\s)", text)[0]
         name, separator, raw = text.partition("=")
-        name, raw = name.strip(), raw.strip()
+        # In ``KEY= # where to get it`` the value is empty.
+        name, raw = name.strip(), "" if re.match(r"\s+#", raw) else raw.strip()
         if commented:
             # Prose in comments is ignored; only something shaped like NAME=value counts.
             if separator and _NAME.fullmatch(name) and raw:
@@ -213,16 +263,18 @@ def assignments(content: str | bytes) -> Iterator[Assignment]:
         if not _NAME.fullmatch(name):
             yield Assignment("", None, number, number, problem="Invalid variable name")
             continue
-        value, problem = _value(raw)
+        value, problem = _value(raw, breaks)
         end = index
         if problem or raw.startswith("-----BEGIN"):
-            joined, end = _joined(lines, index, raw)
+            joined, end = _joined(lines, index, raw, breaks)
             if joined is None:
                 end = index
             else:
                 value, problem = joined, None
         if problem is None and any(
-            (ord(char) < 32 and not (char in "\n\t" and end > index)) or ord(char) == 127
+            ord(char) == 127
+            or ord(char) < 32
+            and not (char in "\n\t" and end > index or char in "\n\r\t" and breaks)
             for char in value
         ):
             problem = "Value contains control characters"
@@ -230,6 +282,15 @@ def assignments(content: str | bytes) -> Iterator[Assignment]:
             problem = "Value is too long"
         yield Assignment(name, None if problem else Secret(value), number, end + 1, problem=problem)
         index = end
+
+
+def loaded(content: str | bytes) -> dict[str, str]:
+    """What a program gets from this file. Nothing is expanded, so ``$`` stays ``$``."""
+    return {
+        item.name: item.value.reveal()
+        for item in assignments(content, breaks=True)
+        if item.value is not None and not item.commented
+    }
 
 
 def parse_env(content: str | bytes) -> ParsedEnv:

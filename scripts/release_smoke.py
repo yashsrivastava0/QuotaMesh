@@ -70,6 +70,7 @@ class Installed:
             capture_output=True,
             text=True,
             encoding="utf-8",
+            errors="replace",  # Windows saves output in another encoding
             timeout=120,
             check=True,
         ).stdout.strip()
@@ -89,7 +90,7 @@ class Installed:
         return process
 
     def log(self, name):
-        return (self.directory / (name + ".log")).read_text(encoding="utf-8")
+        return (self.directory / (name + ".log")).read_text(encoding="utf-8", errors="replace")
 
     @staticmethod
     def stop(process, timeout=15):
@@ -145,7 +146,11 @@ def own_projects(installed):
     client = httpx.Client(base_url=f"http://127.0.0.1:{port}", trust_env=False, timeout=5)
     with client:
         wait_ready(client, server)
-        client.headers["Authorization"] = "Bearer " + installed.run("key")
+        printed = {"Authorization": "Bearer " + installed.run("key")}
+        assert client.get("/v1/models", headers=printed).status_code == 200
+        assert client.get("/api/state", headers=printed).status_code == 401
+        own = (installed.directory / "data" / "cli-key").read_text(encoding="utf-8").strip()
+        client.headers["Authorization"] = "Bearer " + own
         state = client.get("/api/state")
         assert len(state.json()["keys"]) == 3 and state.json()["projects"][0]["name"] == "shop"
         text += state.text
@@ -180,7 +185,8 @@ def demo(installed):
         page = client.get(re.search(r"http\S+/bootstrap\?token=\S+", log)[0], follow_redirects=True)
         assert page.status_code == 200 and "<h1" not in page.text
         assets = re.findall(r'(?:src|href)="(/static/[^"]+)"', page.text)
-        assert len(assets) == 9, assets
+        scripts = Path(__file__).parents[1].glob("src/quotamesh/ui/static/*.js")
+        assert len(assets) == len(list(scripts)) + 2, assets  # with the styles and the icon
         for path in assets:
             assert client.get(path).status_code == 200, path
         projects = Path(re.search(r"Sample projects: (.+)", log)[1].strip())

@@ -44,6 +44,10 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 [Run]
 Filename: "{app}\QuotaMesh.exe"; Description: "Open QuotaMesh"; Flags: nowait postinstall skipifsilent
 
+[UninstallRun]
+; The hooks and the skill in Claude Code and Codex would otherwise call a program that is gone.
+Filename: "{app}\quotamesh-cli.exe"; Parameters: "agent off"; Flags: runhidden skipifdoesntexist; RunOnceId: "AgentOff"
+
 [Messages]
 ConfirmUninstall=Projects that are connected to QuotaMesh stop working without it. Choose Undo for them in QuotaMesh first.%n%nDo you want to remove %1 now? Your saved keys stay on this computer.
 

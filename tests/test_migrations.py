@@ -6,7 +6,10 @@ from pathlib import Path
 
 import pytest
 from qm_routes import totals
+from test_catalogue import token
+from test_recognize import HEX, fake
 
+from quotamesh.library import Library
 from quotamesh.store import SCHEMA_VERSION, Store
 
 
@@ -120,3 +123,92 @@ def test_v4_migration_preserves_spend_and_rolls_back_conflicts(tmp_path):
     with sqlite3.connect(path) as conn:
         assert conn.execute("PRAGMA user_version").fetchone()[0] == 4
         assert "ttfb_ms" not in {r[1] for r in conn.execute("PRAGMA table_info(attempts)")}
+
+
+ADDED_IN_V7 = {
+    "credentials": (
+        "uid tags variable email site account_json login_id expires_at expires_source testable edited_at"
+    ),
+    "project_profiles": "remote git_email",
+    "sightings": "tracked",
+    "folders": "read_at",
+}
+
+
+ADDED_IN_V8 = {
+    "credentials": "replaced_at renew_at credit_ends_at paid_at sign_in arrived_at",
+    "project_profiles": "checkup",
+    "folders": "unread",
+    "remote_places": "origin",
+    "env_files": "origin",
+}
+
+
+def test_v7_database_keeps_everything_for_the_check_up(tmp_path):
+    """The step from 0.4.0."""
+    write = tmp_path / "code/shop/.env"
+    write.parent.mkdir(parents=True)
+    hook = "https://hooks.slack.com/services/" + "T0123ABCD/B0123ABCD/" + fake("", 24)
+    write.write_text(f"STRIPE_SECRET_KEY={fake('sk' + '_live_', 24)}\nSLACK_WEBHOOK_URL={hook}\n")
+    library = Library(Store(tmp_path / "data"))
+    folder = library.add_folder(str(tmp_path / "code"))["id"]
+    library.scan_folder(folder)
+    with library.store.connection() as conn:
+        for table in ("waved_off", "given"):
+            conn.execute(f"DROP TABLE {table}")
+        for table, columns in ADDED_IN_V8.items():
+            for column in columns.split():
+                conn.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
+        conn.execute("UPDATE credentials SET hint=? WHERE provider_id='slack'", (hook,))
+        conn.execute("PRAGMA user_version=7")
+    library.store.close()
+    library = Library(Store(tmp_path / "data"))
+    assert library.projects()[0]["files"][0]["versions"] == 1
+    assert library.scan_folder(folder)["keys"] == len(library.all_keys()) == 2
+    slack = next(key for key in library.all_keys() if key["service"] == "slack")
+    assert slack["hint"] == "https://hooks.slack.com/…" + hook[-4:]  # all of it is the secret
+    assert library.reveal(slack["id"]) == hook
+
+
+def test_v6_database_learns_accounts_tags_and_end_dates(tmp_path):
+    project = tmp_path / "code/shop"
+    project.mkdir(parents=True)
+    signing = fake("", 32, HEX)
+    ends = token(exp=1798761600, iss="acme")
+    (project / ".env").write_text(
+        f"STRIPE_SECRET_KEY={fake('sk' + '_live_', 24)}\nSLACK_SIGNING_SECRET={signing}\n"
+        f"ACME_TOKEN={ends}\nADMIN_EMAIL=owner@example.com\nADMIN_PASSWORD=Tr0ub4dor&3\n"
+    )
+    library = Library(Store(tmp_path / "data"))
+    library.scan_folder(library.add_folder(str(tmp_path / "code"))["id"])
+    with library.store.connection() as conn:
+        # What 0.3 saved: every value under its own digest, and a wrong verdict for the secret
+        # that its check could not judge.
+        for row in conn.execute("SELECT id FROM credentials").fetchall():
+            digest = library.store.vault.digest(library.reveal(row["id"]))
+            conn.execute("UPDATE credentials SET digest=? WHERE id=?", (digest, row["id"]))
+        conn.execute("UPDATE credentials SET status='INVALID',status_reason='auth',checked_at='x'")
+        for table in ("remote_places", "env_files", "devices", "waved_off", "given"):
+            conn.execute(f"DROP TABLE {table}")
+        for added in (ADDED_IN_V7, ADDED_IN_V8):
+            for table, columns in added.items():
+                for column in (
+                    columns.split() if table not in {"remote_places", "env_files"} else ()
+                ):
+                    conn.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
+        conn.execute("PRAGMA user_version=6")
+    library.store.close()
+
+    library = Library(Store(tmp_path / "data"))
+    keys = {k["service"]: k for k in library.all_keys()}
+    assert keys["stripe"]["tags"] == ["Live"] and keys["stripe"]["state"] == "rejected"
+    assert keys["slack"]["state"] == "stored" and not keys["slack"]["checkable"]
+    assert keys["unknown"]["expires_at"] == "2027-01-01T00:00:00+00:00"
+    with library.store.connection() as conn:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+        uids = [r[0] for r in conn.execute("SELECT uid FROM credentials")]
+    assert len(set(uids)) == 4 and all(uids)
+    # The next scan recognises every entry again, also the login with its new identity.
+    assert library.scan_folder(library.folders()[0]["id"])["new"] == 0
+    assert len(library.all_keys()) == 4
+    assert library.projects()[0]["files"][0]["file"] == ".env"

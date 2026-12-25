@@ -29,6 +29,7 @@ class FakeShell:
 
     def __init__(self, folder=None, save=None):
         self.folder, self.save, self.copied, self.asked = folder, save, [], 0
+        self.secret = []
 
     def choose_folder(self):
         return self.folder
@@ -37,8 +38,9 @@ class FakeShell:
         assert name.startswith("quotamesh-recovery-") and name.endswith(".qmr")
         return self.save
 
-    def copy(self, text):
+    def copy(self, text, *, secret=False):
         self.copied.append(text)
+        self.secret.append(secret)
 
     def restore(self):
         self.asked += 1
@@ -213,7 +215,7 @@ async def test_native_actions_need_the_app_and_its_signed_in_window(tmp_path):
     app = create_app(tmp_path, allow_test_host=True)
     async with client_for(app) as client:
         app.state.desktop = FakeShell(folder="/somewhere")
-        key = {"Authorization": "Bearer " + app.state.local_key}
+        key = {"Authorization": "Bearer " + app.state.cli_key}
         assert (await client.post("/api/desktop/folder", headers=key)).status_code == 401
         await client.get("/bootstrap", params={"token": app.state.bootstrap_token})
         assert (await client.post("/api/desktop/folder")).json() == {"path": "/somewhere"}
@@ -240,7 +242,17 @@ async def test_copy_uses_the_native_clipboard_and_never_returns_the_value(tmp_pa
         await client.get("/bootstrap", params={"token": app.state.bootstrap_token})
         saved = await client.post("/api/secrets", json={"name": "Mail", "value": value})
         reply = await client.post(f"/api/desktop/keys/{saved.json()['added'][0]}/copy")
-    assert shell.copied == [value] and value not in reply.text
+        some = await client.post("/api/desktop/env", json={"ids": saved.json()["added"]})
+        await client.post("/api/desktop/copy", json={"text": "a share"})
+        await client.post("/api/desktop/copy", json={"text": "A=1", "secret": True})
+    assert shell.copied == [value, f"MAIL={value}\n", "a share", "A=1"]
+    assert shell.secret == [
+        True,
+        True,
+        False,
+        True,
+    ]  # keys leave the clipboard again after a minute
+    assert value not in reply.text + some.text
 
 
 async def test_a_recovery_file_counts_only_once_it_is_on_disk(tmp_path):
@@ -269,6 +281,21 @@ async def test_a_recovery_file_counts_only_once_it_is_on_disk(tmp_path):
     content = shell.save.read_bytes()
     assert value.encode() not in content
     assert restore(tmp_path / "other", content, "correct horse")["added"] == 1
+
+
+async def test_an_older_recovery_file_survives_a_save_that_fails(tmp_path, monkeypatch):
+    app = create_app(tmp_path / "data", allow_test_host=True)
+    shell = app.state.desktop = FakeShell(save=tmp_path / "file.qmr")
+    shell.save.write_bytes(b"the older file")
+
+    async with client_for(app) as client:
+        await client.get("/bootstrap", params={"token": app.state.bootstrap_token})
+        monkeypatch.setattr(os, "fsync", lambda _: (_ for _ in ()).throw(OSError("disk is full")))
+        url, body = "/api/desktop/recovery", {"passphrase": "correct horse"}
+        assert (await client.post(url, json=body)).status_code == 400
+        state = (await client.get("/api/state")).json()
+    assert state["settings"]["recovery_saved_at"] is None
+    assert shell.save.read_bytes() == b"the older file" and not list(tmp_path.glob("*.tmp"))
 
 
 def test_open_at_login_in_the_mac_app(tmp_path, monkeypatch):

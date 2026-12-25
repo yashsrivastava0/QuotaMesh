@@ -34,7 +34,9 @@ keys use one token. Both can be turned off in **Settings**.
   to the clock, perhaps behind the small arrow there, or the Start menu brings the window back.
 - To stop it, right-click that icon and choose **Quit QuotaMesh**. Connected projects fail until
   it is open again.
-- **Settings, Start with Windows** starts it next to the clock without a window.
+- **Settings, Keep running** can start it next to the clock, without a window, when you sign in.
+- A short notification says when a key runs out of credit, is rejected or is about to end. A click
+  opens the window. **Settings, Tell me when a key needs me** turns it off.
 - **Settings, Restore from a file** brings your keys to a new computer.
 - A key you copy is kept out of the Windows clipboard history and off your other devices.
 
@@ -45,10 +47,17 @@ of them can run at a time. The commands come with the app:
 & "$env:LOCALAPPDATA\Programs\QuotaMesh\quotamesh-cli.exe" list
 ```
 
+## Coding agents
+
+**Settings, Coding agents** sets up Claude Code and Codex with one button. Then type `/keys` in
+Claude Code, or `$keys` in Codex, inside any project. The same button adds a `quotamesh` command
+for your terminal. **Settings, Who pays** says who pays for each folder, so the agent never has to
+stop and ask. See [Claude Code and Codex](../README.md#claude-code-and-codex).
+
 ## Remove
 
 Choose **Undo Connect** for connected projects first, or they stop working. Then remove QuotaMesh
-in **Settings, Apps**. Your saved keys stay in the data folder.
+in **Settings, Apps**. That also takes QuotaMesh out of your coding agents. Your saved keys stay in the data folder.
 
 ## Build it
 
