@@ -402,7 +402,7 @@ def save_settings(request: Request, body: Preferences):
     values = body.model_dump(exclude_none=True)
     if "autostart" in values:
         if request.app.state.demo_folder or not autostart.supported():
-            raise LibraryError("Only on Windows and in the Mac app, and not in the demo.")
+            raise LibraryError("Not available in the demo or on this system.")
         try:
             autostart.switch(values.pop("autostart"), request.url.port or 8787)
         except OSError:

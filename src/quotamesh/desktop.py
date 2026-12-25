@@ -125,6 +125,7 @@ class Service:
                 "QuotaMesh cannot open its saved data. It may come from a newer version."
             ) from None
         app.state.desktop = self.shell
+        app.state.store.set_setting("port", str(self.port))  # where the commands look for it
         app.state.library.add_usual_folders()
         config = uvicorn.Config(
             app,
