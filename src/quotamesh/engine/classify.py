@@ -6,7 +6,7 @@ import json
 import math
 import re
 from dataclasses import dataclass
-from datetime import UTC, timedelta
+from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from zoneinfo import ZoneInfo
 
@@ -371,7 +371,11 @@ def classify(provider, status, headers, body, now):
 def next_quota_state(current, outcome, now):
     if outcome.kind == "ok":
         return {"status": "OK", "until": None, "strikes": 0, "reason": None}
-    strikes = current.get("strikes", 0) + 1
+    # Calls made together are refused together: one strike for each wait, not one for each call.
+    waiting = bool(current.get("until")) and datetime.fromisoformat(current["until"]) > now
+    if waiting and not outcome.until:
+        return {name: current.get(name) for name in ("status", "until", "strikes", "reason")}
+    strikes = current.get("strikes", 0) + (0 if waiting else 1)
     ladder = (5, 15, 60, 300, 1800, 7200)
     until = outcome.until or (now + timedelta(seconds=ladder[min(strikes - 1, 5)])).isoformat()
     return {"status": outcome.state, "until": until, "strikes": strikes, "reason": outcome.kind}
