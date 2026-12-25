@@ -33,7 +33,9 @@ running apps on a Claude subscription, and AI identification of keys.
 - `src/quotamesh/library.py`: keys, projects, owners, folders, credit and events.
 - `src/quotamesh/check.py`, `monitor.py`: one check per service, balances and background timing.
 - `src/quotamesh/routes/proxy.py`, `metering.py`, `registry/prices.toml`: connected projects: choose, switch, forward, count tokens and dollars.
-- `src/quotamesh/wiring.py`, `envwrite.py`, `autostart.py`: Connect, Undo, Change this key, start with Windows or at login in the Mac app.
+- `src/quotamesh/wiring.py`, `envwrite.py`, `autostart.py`: Connect, Undo, Change this key; start at sign-in (all three systems) and start the server in the background.
+- `src/quotamesh/cli_agent.py`, `assist.py`, `routes/setup.py`: the commands made for coding agents (`keys`, `add`, `why`, `connect`, `status`, `owner`, `service`, `agent`), what they work out about a project, and the dashboard's setup API.
+- `src/quotamesh/agents.py`, `hooks.py`: the `keys` skill and hooks for Claude Code and Codex. `hooks.py` loads only light modules.
 - `src/quotamesh/checkup.py`, `care.py`, `fill.py`, `routes/care.py`: the check-up of a project's files (pure functions, names only), what is remembered of it, and the changes it offers.
 - `src/quotamesh/registry/pages.toml`: where the keys and the credit of a service are, how long credit lasts, and what a service is about to switch off.
 - `src/quotamesh/leftovers.py`: copies of saved keys in chats with AI assistants, command histories and old commits; looks only after a press, and names places, never values.
@@ -53,14 +55,15 @@ running apps on a Claude subscription, and AI identification of keys.
 - Keep the service bound to loopback and single-process. Do not expose it on a network interface.
 - Never log or persist prompts, completions, secrets, or authorization headers. Request history is metadata only.
 - Saved secrets are always encrypted. A secret value reaches a page only through Reveal or Copy.
-- Read files only inside folders the user added. The desktop app adds the home's project folders itself, once, on its first start (`likely_folders` in `scan.py`). The files listed in `tools.py` are read only after the user said yes, and never written. Those in `leftovers.py` are read only while the user looks for copies, and nothing of them is kept or logged.
-- Edit `.env` files only through Connect, Undo, Change this key and the check-up, showing the lines first. Besides them only `.gitignore`, `.dockerignore` and `.env.example` are written, in the same way. **Put it back** and **Create it here** only create a file that does not exist.
+- Read files only inside folders the user added. The desktop app adds the home's project folders itself, once, on its first start (`likely_folders` in `scan.py`). `quotamesh keys`, `add` and `connect` add the current project folder (its repository root) themselves, never the home folder or a whole drive. The hooks read the project the agent is in and add nothing. The files listed in `tools.py` are read only after the user said yes, and never written. Those in `leftovers.py` are read only while the user looks for copies, and nothing of them is kept or logged.
+- Edit `.env` files only through Connect, Undo, Change this key, the check-up and the commands `quotamesh keys` and `add`, showing the lines first. `keys` only adds missing lines and never changes one; `add` may give an empty or stand-in line its typed value. Neither writes a key into a file that is in Git. Besides them only `.gitignore`, `.dockerignore` and `.env.example` are written, in the same way. **Put it back** and **Create it here** only create a file that does not exist.
 - What is remembered about a project's files (`project_profiles.checkup`) holds names of files and variables, never a value.
 - QuotaMesh never deletes or changes a key at its service. It opens the service's page and keeps testing the old key.
 - Every notice has one next step, and can be hidden until its cause changes. Notices about habits never count as a number in the menu.
 - Project IDs, team IDs and public keys have the kind `id`. They are saved in full view, and never counted, announced, checked or used for switching.
 - Never save the sign-in of a Claude, ChatGPT or similar subscription.
 - Other devices get everything through encrypted files in a folder the user chose. QuotaMesh opens no connection for it. Treat a package from another device or a share like typed input: check every field, and never take an address to send a key to from it.
+- `quotamesh agent on` writes the `keys` skill and hook entries into the agents' own settings (`~/.claude`, `~/.codex`, `~/.agents`). Only QuotaMesh's own entries are changed or removed; a file that is not valid JSON and a skill somebody else wrote stay as they are. A hook never fails or blocks on an error.
 - Switch keys only between keys of the same owner, and only before any part of a reply has been passed on. A project without an owner gets no key.
 - Paid keys work without a separate permission, within their owner. Spending limits per project are optional.
 - A key is sent only to its own service. An address read from a scanned file is never used to send it.
