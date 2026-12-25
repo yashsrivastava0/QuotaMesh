@@ -48,6 +48,8 @@
     QM.go(link.pathname);
   });
   const closeAll = () => { for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close(); };
+  // Typing in a saved field again makes it a new draft, which a redraw must not overwrite.
+  document.addEventListener('input', event => { delete event.target.dataset.done; }, true);
   // Back leaves the page, so whatever is open above it goes as well.
   window.addEventListener('popstate', () => { closeAll(); QM.render(); });
   document.addEventListener('keydown', event => {
