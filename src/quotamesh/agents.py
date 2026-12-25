@@ -260,7 +260,7 @@ Steps:
 1. See what the project needs: `{run} keys --check --json`
    If `next` says to say who pays, ask the user that one question, then run the `owner` command
    it names with their answer. `~` there means every project on this computer.
-2. Fill what can be filled: `{run} keys --yes`
+2. Fill what can be filled: `{run} keys --yes --json`
    For OpenAI, Claude and Gemini keys you may offer `{run} connect --yes`: the project then holds
    a stand-in instead of the real key and moves to another key by itself. It needs QuotaMesh
    running, and `{run} undo` puts the line back.

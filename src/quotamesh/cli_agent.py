@@ -254,6 +254,7 @@ def keys(
     """Get a project's keys ready: find them, add what is missing, say what is broken.
 
     Exit code: 0 all is ready, 1 something is missing or broken, 2 it did not work.
+    With --json it is 0 whenever there is an answer; read ``ok``.
     """
     from quotamesh import assist, checkup
 
@@ -308,7 +309,8 @@ def keys(
         else:
             for line in _suggestions(report, short=True, nobody=nobody):
                 say(line)
-    raise typer.Exit(0 if report.ok else 1)
+    # A program reads ``ok``: a non-zero exit would show in a coding agent as a failed command.
+    raise typer.Exit(0 if report.ok or as_json else 1)
 
 
 # --- add ----------------------------------------------------------------------------------------
@@ -375,6 +377,7 @@ def why(folder: Folder = None, as_json: Json = False) -> None:
     """Say why an AI or API call from this project fails, and what to do next.
 
     Exit code: 0 nothing is wrong with the keys, 1 something is, 2 it did not work.
+    With --json it is 0 whenever there is an answer; read ``ok``.
     """
     from quotamesh import assist
 
@@ -397,7 +400,7 @@ def why(folder: Folder = None, as_json: Json = False) -> None:
                 status = f"HTTP {call['http_status']}" if call["http_status"] else call["error"]
                 say(f"  {call['at'][:19]}  {call['service']}  {call['model'] or ''}  {status}")
         say(f"Next: {result['next']}")
-    raise typer.Exit(0 if result["ok"] else 1)
+    raise typer.Exit(0 if result["ok"] or as_json else 1)
 
 
 # --- connect and undo ---------------------------------------------------------------------------
@@ -670,6 +673,11 @@ def agent(
         except OSError:
             refused = True
             say(f"{agents.AGENTS[name][0]}: your computer did not allow this change.", error=True)
+    if action == "on" and not refused:
+        from quotamesh import autostart
+
+        if not autostart.enabled():
+            say("Keys are tested while QuotaMesh runs. To keep it running: quotamesh service on")
     if action == "off" and not chosen and not refused:
         say("QuotaMesh is removed from your coding agents.")
     if refused:

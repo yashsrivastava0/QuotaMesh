@@ -25,7 +25,8 @@ def env(path) -> dict[str, str]:
 def test_check_reports_every_variable_and_changes_nothing(world):
     result = world.run("keys", "--check", "--json")
     found = json.loads(result.stdout)
-    assert result.exit_code == 1 and not found["ok"] and found["version"] == 1
+    assert result.exit_code == 0 and not found["ok"] and found["version"] == 1
+    assert world.run("keys", "--check").exit_code == 1  # without --json a script can rely on it
     assert found["project"] == {
         "name": "shop",
         "path": str(world.shop),
@@ -212,7 +213,7 @@ def test_why_names_the_broken_key_and_one_that_works(world):
     library.store.record_attempt(**attempt)
     result = world.run("why", "--json")
     found = json.loads(result.stdout)
-    assert result.exit_code == 1 and not found["ok"]
+    assert result.exit_code == 0 and not found["ok"]
     [problem] = found["problems"]
     assert problem["service"] == "OpenAI" and problem["state"] == "no_credit"
     assert problem["variable"] == "OPENAI_API_KEY" and problem["other_key"]
