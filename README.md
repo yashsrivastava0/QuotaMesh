@@ -301,6 +301,9 @@ subscriptions are left out.
 
 - Checking a key sends it to that key's own service, and nowhere else. An address found in a
   scanned file is used to name a service, never to send a key to.
+- A key whose file gives it an address of its own, such as a company's AI gateway, is not checked,
+  switched to or sent anywhere. A key in a service's own format is still checked there, unless
+  companies also run that service themselves, such as GitLab or GitHub.
 - For Claude and OpenAI, only asking for text shows an empty balance. QuotaMesh asks for one
   token when it finds a key, when it retries an empty one and when you press Check. That costs a
   tiny fraction of a cent. You can turn this off in Settings.

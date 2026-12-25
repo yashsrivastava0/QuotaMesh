@@ -139,7 +139,7 @@
     QM.fill(open.body,
       h('div', {class: 'key-head'}, tile(key), h('div', null, h('span', {class: 'muted'}, [key.service_name, QM.account(key)].filter(Boolean).join(' · ')), status(key)),
         key.checkable && h('div', {class: 'check'}, h('span', {class: 'muted small'}, key.checked_at ? ['Checked ', QM.time(key.checked_at)] : 'Not checked yet'), button('Check now', event => QM.check(key, event.currentTarget)))),
-      key.reason && h('p', {class: 'notice bad'}, key.reason), QM.payNow(key),
+      key.reason && h('p', {class: key.state === 'stored' ? 'notice' : 'notice bad'}, key.reason), QM.payNow(key),
       (key.state === 'expired' || QM.ending(key)) && h('p', {class: key.state === 'expired' ? 'notice bad' : 'notice'}, QM.endText(key) + '.'),
       QM.keyNotes(key, save),
       key.reused > 0 && h('p', {class: 'notice'}, `The same password is saved for ${QM.count(key.reused, 'other login')}. One leak opens all of them.`),

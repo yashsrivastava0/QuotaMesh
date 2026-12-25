@@ -34,6 +34,10 @@ LOG = logging.getLogger("quotamesh")
 SCHEMA_VERSION = 8
 
 
+# Why a key is not checked, switched to or sent anywhere: a file gives it an address of its own.
+OWN_ADDRESS = "own_address"
+
+
 def utc_now() -> str:
     return datetime.now(UTC).isoformat()
 
@@ -830,7 +834,8 @@ class Store:
                 for r in conn.execute(
                     "SELECT c.*,s.secret_value,s.env_name FROM credentials c "
                     "JOIN secrets s ON c.id=s.credential_id "
-                    "WHERE c.deleted_at IS NULL AND c.kind!='id'"
+                    "WHERE c.deleted_at IS NULL AND c.kind!='id' AND c.status_reason IS NOT ?",
+                    (OWN_ADDRESS,),
                 )
             ]
             states = {

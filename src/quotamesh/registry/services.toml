@@ -430,6 +430,7 @@ name = "GitHub"
 category = "developer"
 value = ['ghp_[A-Za-z0-9]{36,}', 'gho_[A-Za-z0-9]{36,}', 'ghu_[A-Za-z0-9]{36,}', 'ghs_[A-Za-z0-9]{36,}', 'ghr_[A-Za-z0-9]{36,}', 'github_pat_\w{60,}']
 names = ["GITHUB", "GH"]
+own_server = true  # GitHub Enterprise Server gives tokens of the same shape
 [services.github.check]
 kind = "read"
 url = "https://api.github.com/user"

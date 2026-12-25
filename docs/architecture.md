@@ -172,6 +172,10 @@ carries: OneDrive, iCloud Drive, Dropbox, a network folder or a USB stick.
   token: for new keys, for keys that are not working and when the user presses Check. The daily
   look at a working key is free. Settings can turn the paid request, or all checks, off.
 - A reply that is not clear changes nothing about the key.
+- `recognize.own_address`: a key beside an address variable of its own (`OPENAI_BASE_URL` naming a
+  company's gateway) is saved with `testable=0` and `status_reason='own_address'`, so nothing sends
+  it or switches to it. A value whose format proves its service is exempt, except for services that
+  are also self-hosted. A scan lifts it once no file says so any more.
 
 | State | Shown as | Next check |
 | --- | --- | --- |

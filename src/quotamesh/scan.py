@@ -47,6 +47,7 @@ from quotamesh.recognize import (
     label_for,
     looks_fake,
     not_an_api_key,
+    own_address,
     recognize,
     tags_for,
     username_for,
@@ -272,6 +273,7 @@ class Found:
     tags: tuple[str, ...] = ()
     testable: bool = True
     site: str | None = None  # the website of a login
+    own_address: bool = False  # it goes to an address of its own, so it is sent nowhere else
 
 
 @dataclass(frozen=True)
@@ -685,6 +687,7 @@ def recognise_rows(
         if (commented or certain) and not match.certain:
             continue  # a comment counts only when the value itself is unmistakable
         seen.add((name, value))
+        away = own_address(name, match, nearby)
         email, password, note = _beside(lines or [], line)
         username = username_for(name, match, active)
         if username and EMAIL.fullmatch(username) and not email:
@@ -703,7 +706,8 @@ def recognise_rows(
                 note,
                 Secret(password) if password else None,
                 tuple(tags_for(name, value, match)),
-                not not_an_api_key(name, match),
+                not away and not not_an_api_key(name, match),
+                own_address=away,
             )
         )
     return scan

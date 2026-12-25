@@ -100,6 +100,8 @@ class Service:
     limits_url: str = ""  # where a person sets a spending limit
     credit_days: int = 0  # how long bought credit lasts
     free_tier: bool = False
+    # Companies also run it on servers of their own, whose keys look like those of the service.
+    own_server: bool = False
     check: Check | None = None
     proxy: Proxy | None = None
 

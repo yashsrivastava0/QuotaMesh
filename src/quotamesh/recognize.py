@@ -19,7 +19,7 @@ from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
 from quotamesh.envfile import is_placeholder
-from quotamesh.services import Service, services
+from quotamesh.services import Service, service, services
 
 TOKEN_PREFIX = "sk-qm-"  # a project's own QuotaMesh token, never a secret to import
 
@@ -353,6 +353,39 @@ def addresses(variables: Iterable[tuple[str, str]]) -> dict[tuple[str, ...], str
         if parts and parts[-1] in ADDRESS_WORDS and value.startswith(("http://", "https://")):
             found[_stem(name, ADDRESS_WORDS)] = value
     return found
+
+
+@functools.cache
+def _its_domains(identifier: str) -> frozenset[str]:
+    """Where a service has its pages and its API."""
+    known = service(identifier)
+    urls = [known.manage_url, *(f"//{host}" for host in known.hosts)]
+    if check := known.check:
+        urls += [check.url, check.generate_url, check.expires_url, *check.regions]
+    if known.proxy:
+        urls.append(known.proxy.upstream)
+    return frozenset(_domain(url) for url in urls if url)
+
+
+def own_address(name: str, match: Match, nearby: Mapping[tuple[str, ...], str]) -> bool:
+    """Whether a neighbouring variable gives a key an address of its own, such as a company's AI
+    gateway. Such a key is not sent to the service that its name stands for.
+
+    A value whose format proves its service is still checked there, unless companies also run
+    that service on their own servers.
+    """
+    known = service(match.service)
+    if match.service != "unknown" and not (known.check or known.proxy):
+        return False  # never sent anywhere anyway
+    if match.certain and not (known.own_server or known.check and known.check.self_hosted):
+        return False
+    # ANTHROPIC_AUTH_TOKEN goes with ANTHROPIC_BASE_URL.
+    address = nearby.get(_stem(name, SECRET_WORDS | {"API", "ACCESS", "AUTH"}))
+    host = host_of(address or "")
+    if not host or host in known.hosts or _domain(address) in _its_domains(known.id):
+        return False
+    ours = host in {"127.0.0.1", "localhost"} and urlsplit(address).path.startswith("/px/")
+    return not ours  # a connected project calls through QuotaMesh
 
 
 def _connection_string(value: str) -> Match | None:

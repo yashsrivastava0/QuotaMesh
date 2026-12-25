@@ -19,7 +19,7 @@ from quotamesh.library import Library, clean, clean_tags, end_date
 from quotamesh.recognize import Match
 from quotamesh.scan import Found, website
 from quotamesh.services import service
-from quotamesh.store import SCHEMA_VERSION, identity, utc_now
+from quotamesh.store import OWN_ADDRESS, SCHEMA_VERSION, identity, utc_now
 
 # What a person decides about a key. The latest change wins on every device.
 CHOSEN = (
@@ -75,7 +75,7 @@ def collect(library: Library, identifiers: list[int] | None = None) -> dict[str,
     store, keys = library.store, []
     with store.connection() as conn:
         rows = conn.execute(
-            f"SELECT id,tags,login_id,{','.join(FIELDS)} FROM credentials "
+            f"SELECT id,tags,login_id,status_reason,{','.join(FIELDS)} FROM credentials "
             "WHERE deleted_at IS NULL ORDER BY uid"
         ).fetchall()
         rows = [row for row in rows if identifiers is None or row["id"] in identifiers]
@@ -86,6 +86,8 @@ def collect(library: Library, identifiers: list[int] | None = None) -> dict[str,
                 continue
             key = {name: row[name] for name in FIELDS if row[name] is not None}
             key |= {"tags": json.loads(row["tags"]), "value": value}
+            if row["status_reason"] == OWN_ADDRESS:
+                key["own_address"] = True
             if row["login_id"] in uids:
                 key["login"] = uids[row["login_id"]]
             keys.append(key)
@@ -194,7 +196,8 @@ def _plain(key: dict[str, Any]) -> dict[str, Any] | None:
     credit = key.get("starting_credit_usd")
     row["starting_credit_usd"] = credit if isinstance(credit, (int, float)) else None
     row["plan_type"] = row["plan_type"] if row["plan_type"] in PLANS else "UNKNOWN"
-    row["testable"] = bool(key.get("testable", True))
+    row["own_address"] = bool(key.get("own_address"))
+    row["testable"] = bool(key.get("testable", True)) and not row["own_address"]
     for name in DATES:
         try:
             row[name] = end_date(row[name])
@@ -268,6 +271,7 @@ def _join_key(library: Library, conn: sqlite3.Connection, key: dict, source: str
         note=key["note"],
         tags=tuple(key["tags"]),
         testable=key["testable"],
+        own_address=key["own_address"],
     )
     identifier, new = library._save_found(conn, found, key["owner"], source=source)
     row = conn.execute("SELECT * FROM credentials WHERE id=?", (identifier,)).fetchone()
@@ -278,10 +282,11 @@ def _join_key(library: Library, conn: sqlite3.Connection, key: dict, source: str
         values |= {"tags": json.dumps(key["tags"]), "edited_at": key["edited_at"]}
         if key["provider_id"] != row["provider_id"]:
             known = service(key["provider_id"])
-            checked = known.check is not None and key["testable"]
             values |= {"provider_id": known.id, "kind": key["kind"]}
-            values |= {"testable": int(key["testable"])}
-            values |= {"next_check_at": utc_now() if checked else None}
+            if row["status_reason"] != OWN_ADDRESS:  # which only files here can lift
+                checked = known.check is not None and key["testable"]
+                values |= {"testable": int(key["testable"])}
+                values |= {"next_check_at": utc_now() if checked else None}
     if new:
         values["arrived_at"] = utc_now()
         values["created_at"] = key["created_at"] or row["created_at"]

@@ -55,7 +55,7 @@ from quotamesh.scan import (
     website,
 )
 from quotamesh.services import CATEGORIES, notice_for, notices, service, services
-from quotamesh.store import Store, identity, later, utc_now
+from quotamesh.store import OWN_ADDRESS, Store, identity, later, utc_now
 from quotamesh.vault import mask
 
 LOG = logging.getLogger("quotamesh")
@@ -89,6 +89,8 @@ REASONS = {
     "region_blocked": "The service does not accept this key from your location.",
     "balance": "The balance reported by the service is used up.",
     "switched_off": "The service switched this key or its account off.",
+    OWN_ADDRESS: "A file gives this key an address of its own, so QuotaMesh does not check it, "
+    "send it anywhere or switch to it.",
 }
 # A name worth writing into a .env file; "in code" and a lone "KEY" are not.
 VARIABLE = re.compile(r"(?!(?:API_)?KEY$|ID$)[A-Za-z_]\w{1,99}")
@@ -796,6 +798,7 @@ class Library:
         if scan.problem:
             return set(), []  # Unreadable right now; what is known about it stays.
         keys, created, keep = set(), [], set()
+        here, away = set(), set()  # ids of the keys without and with an address of their own
         with self.store.connection() as conn:
             self.store._begin_immediate(conn)
             if not scan.found and not scan.ids and not scan.tokens:
@@ -819,6 +822,7 @@ class Library:
                 )
                 if identifier is None:
                     continue
+                (away if found.own_address else here).add(identifier)
                 keep.add((identifier, found.name))
                 conn.execute(
                     """INSERT INTO sightings
@@ -859,6 +863,8 @@ class Library:
             self._mark_gone(conn, str(file), keep)
             if scan.text:
                 self._keep_file(conn, project, file, scan.text.reveal())
+        for identifier in here - away:
+            self._come_home(identifier, str(file))
         return keys, created
 
     def _saved(self, conn, digest: str):
@@ -916,6 +922,9 @@ class Library:
                     [*learned.values(), row["id"]],
                 )
             self._save_login(conn, row["id"], found, owner, source)
+            # What another device says does not count against the files here.
+            if found.own_address and not (source == "device" and self._held(conn, row["id"])):
+                self._stay_home(conn, row["id"])
             return row["id"], False
         known, now = service(match.service), utc_now()
         label, number = found.label, 1
@@ -931,6 +940,7 @@ class Library:
         ends = expiry_of(value)
         testable = (
             found.testable
+            and not found.own_address
             and match.kind != "id"
             and (known.check is None or known.check.fits(value))
         )
@@ -956,6 +966,7 @@ class Library:
             "expires_at": ends,
             "expires_source": ends and "value",
             "testable": int(testable),
+            "status_reason": OWN_ADDRESS if found.own_address else None,
             "source": source,
             "created_at": later(removed),
             "updated_at": now,
@@ -968,6 +979,62 @@ class Library:
         self.store._save_secret(conn, identifier, value, None)
         self._save_login(conn, identifier, found, owner, source)
         return identifier, True
+
+    @staticmethod
+    def _held(conn, identifier: int) -> bool:
+        """Whether a file on this computer has the key now."""
+        return bool(
+            conn.execute(
+                "SELECT 1 FROM sightings WHERE credential_id=? AND gone_at IS NULL", (identifier,)
+            ).fetchone()
+        )
+
+    @staticmethod
+    def _stay_home(conn, identifier: int) -> None:
+        """Never send a key anywhere from now on, and forget what sending it once told."""
+        conn.execute(
+            "UPDATE credentials SET testable=0,status='ACTIVE',status_reason=?,checked_at=NULL,"
+            "balance_json=NULL,account_json=NULL,next_check_at=NULL,updated_at=? "
+            "WHERE id=? AND status_reason IS NOT ?",
+            (OWN_ADDRESS, utc_now(), identifier, OWN_ADDRESS),
+        )
+
+    def _come_home(self, identifier: int, file: str) -> None:
+        """A key that no file gives an address of its own any more is checked again."""
+        with self.store.connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM credentials WHERE id=? AND status_reason=? AND deleted_at IS NULL",
+                (identifier, OWN_ADDRESS),
+            ).fetchone()
+            if not row:
+                return
+            others = conn.execute(
+                "SELECT DISTINCT file FROM sightings WHERE credential_id=? AND file!=? "
+                "AND gone_at IS NULL AND commented=0",
+                (identifier, file),
+            ).fetchall()
+        value = self.reveal(identifier)
+        for other in others:
+            scan = self.read(Path(other["file"]))
+            if scan.problem or any(f.own_address and f.value.reveal() == value for f in scan.found):
+                return
+        known, match = service(row["provider_id"]), Match(row["provider_id"], row["kind"], False)
+        testable = (
+            row["kind"] != "id"
+            and (known.check is None or known.check.fits(value))
+            and not not_an_api_key(row["variable"] or "", match)
+        )
+        with self.store.connection() as conn:
+            conn.execute(
+                "UPDATE credentials SET testable=?,status_reason=NULL,next_check_at=?,updated_at=? "
+                "WHERE id=?",
+                (
+                    int(testable),
+                    utc_now() if known.check and testable else None,
+                    utc_now(),
+                    identifier,
+                ),
+            )
 
     def _save_login(self, conn, identifier: int, found: Found, owner, source: str) -> None:
         """Keep the account's password beside its key, when a comment told both."""
@@ -1432,6 +1499,7 @@ class Library:
             site=old["site"],
             tags=tuple(json.loads(old["tags"])),
             testable=bool(old["testable"]),
+            own_address=old["status_reason"] == OWN_ADDRESS,
         )
         with self.store.connection() as conn:
             identifier, new = self._save_found(conn, entry, old["owner"], source="manual")
@@ -1542,6 +1610,8 @@ class Library:
             value = self.reveal(identifier)
             fits = chosen.check is None or chosen.check.fits(value)
             values["testable"] = int(fits and key["kind"] != "id")
+            if key["status_reason"] == OWN_ADDRESS:  # whatever it is called, it stays at home
+                values |= {"status_reason": OWN_ADDRESS, "testable": 0}
             values["next_check_at"] = utc_now() if chosen.check and values["testable"] else None
             if "label" not in values and key["provider_id"] == "unknown":
                 values["label"] = f"{chosen.name} · {key['label']}"[:100]
@@ -1601,7 +1671,7 @@ class Library:
             "arrived_at": utc_now(),
             "hint": mask(value, key["kind"]),
             "status": "ACTIVE",
-            "status_reason": None,
+            "status_reason": OWN_ADDRESS if key["status_reason"] == OWN_ADDRESS else None,
             "checked_at": None,
             "balance_json": None,
             "account_json": None,
@@ -1790,7 +1860,9 @@ class Library:
                 "FROM credentials WHERE id=? AND digest=? AND deleted_at IS NULL",
                 (identifier, revision),
             ).fetchone()
-            if not row or (row["status"] == status and row["status_reason"] == reason):
+            if not row or row["status_reason"] == OWN_ADDRESS:
+                return False  # also a check that was still running when the file changed
+            if row["status"] == status and row["status_reason"] == reason:
                 return False
             conn.execute(
                 "UPDATE credentials SET status=?,status_reason=?,updated_at=? WHERE id=?",
@@ -2093,6 +2165,8 @@ class Library:
             state = "off"
         elif ends and datetime.fromisoformat(ends) <= now:
             state = "expired"
+        elif row["status_reason"] == OWN_ADDRESS:
+            state = "stored"
         elif row["status"] == "INVALID":
             state = "rejected"
         elif row["status"] == "UNUSABLE":
@@ -2153,6 +2227,7 @@ class Library:
             ],
             "until": until,
             "checkable": known.check is not None and bool(row["testable"]),
+            "own_address": row["status_reason"] == OWN_ADDRESS,
             "expires_at": ends,
             "expires_source": row["expires_source"],
             "credit_ends_at": row["credit_ends_at"],

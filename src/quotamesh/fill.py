@@ -144,7 +144,11 @@ def candidates(name: str, keys: Iterable[dict[str, Any]], owner: str | None) -> 
                 "id": key["id"],
                 "user": bool(half and not same_name),
                 "sure": bool(
-                    works and mine and (owner or key["kind"] == "id") and key["kind"] not in OWN
+                    works
+                    and mine
+                    and (owner or key["kind"] == "id")
+                    and key["kind"] not in OWN
+                    and not key["own_address"]
                 ),
                 "rank": (not works, not mine, not (same_name or half), key["id"]),
             }

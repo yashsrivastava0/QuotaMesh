@@ -25,7 +25,7 @@
   // Files with this key that "Change this key" can write to.
   QM.replaceable = key => QM.current(key).some(place => !place.commented && !place.connected && !place.code
     && QM.state.projects.some(project => project.id === place.project_id && project.exists));
-  QM.siblings = key => QM.state.keys.filter(other => other.id !== key.id && other.enabled && other.service === key.service && other.owner === key.owner && !other.replaced_at && !QM.BROKEN.includes(other.state));
+  QM.siblings = key => QM.state.keys.filter(other => other.id !== key.id && other.enabled && other.service === key.service && other.owner === key.owner && !other.replaced_at && !QM.BROKEN.includes(other.state) && (!other.own_address || key.own_address));
 
   QM.connect = async (project, control) => {
     if (!project.owner) { QM.toast('Choose who pays for this project first.', true); return; }

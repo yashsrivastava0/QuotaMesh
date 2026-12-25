@@ -24,7 +24,7 @@ from quotamesh.library import Library, LibraryError
 from quotamesh.recognize import TOKEN_PREFIX, service_for_url, username_for, words
 from quotamesh.scan import file_kind
 from quotamesh.services import Service, service
-from quotamesh.store import utc_now
+from quotamesh.store import OWN_ADDRESS, utc_now
 from quotamesh.vault import mask
 
 # Files that describe another machine: a local address would break them there.
@@ -194,6 +194,9 @@ def plan_connect(library: Library, identifier: int, site: str) -> Plan:
                 continue
             if DEPLOYED & set(re.split(r"[._-]", path.name.lower())):
                 keep("This file is for a deployed version of the app.")
+                continue
+            if key["status_reason"] == OWN_ADDRESS:
+                keep("Its address points somewhere else, so this key stays as it is.")
                 continue
             if not library.keys_for(project, known.id):
                 owner = key["owner"] or "nobody"
@@ -456,6 +459,8 @@ def plan_replace(library: Library, old_id: int, new_id: int) -> Plan:
         raise LibraryError("Choose another key of the same service.")
     if old_key["owner"] != new_key["owner"]:
         raise LibraryError("Both keys need the same owner.")
+    if new_key["status_reason"] == OWN_ADDRESS != old_key["status_reason"]:
+        raise LibraryError("That key goes with an address of its own, so it cannot take over here.")
     old_value, new_value = library.reveal(old_id), library.reveal(new_id)
     before, after = old_key["username"], new_key["username"]
     if bool(before) != bool(after):
