@@ -692,6 +692,8 @@ def test_a_connected_project_gets_the_new_key_too(library, code):
     before, old = file.read_text(), library.all_keys()[0]["id"]
     new, result = takes_over(library, old, NEW_CLAUDE)
     assert result == {"files": 1, "retired": True}  # nothing here needs the old one any more
+    [change] = wiring.plan_replace(library, new, old).view(library)["changes"]
+    assert change["connected"] is True  # so the page does not ask for a restart
     assert file.read_text() == before and TOKEN_PREFIX in before
     assert [p["connected"] for p in saved(library, "Claude")["places"] if not p["gone"]] == [True]
     assert [k["id"] for k in library.keys_for(library.project(number), "anthropic")] == [new]

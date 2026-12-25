@@ -5,6 +5,7 @@
   const list = words => new Intl.ListFormat('en').format(words);
 
   const changes = QM.changes = plan => plan.changes.map(change => h('div', {class: 'file'}, h('h3', null, change.file),
+    change.connected && h('p', {class: 'muted small'}, 'Connected, so the file stays as it is. QuotaMesh sends the new key from now on.'),
     h('ul', {class: 'lines'}, change.lines.map(line => [
       line.old !== null && h('li', {class: 'old'}, h('span', {class: 'visually-hidden'}, 'Before: '), line.old),
       h('li', {class: 'new'}, h('span', {class: 'visually-hidden'}, 'After: '), line.new)]))));

@@ -370,11 +370,14 @@
         h('div', {class: 'actions end'}, button('Cancel', () => dialog.close()), h('button', {class: 'button primary'}, 'Show the lines')));
     };
 
+    // Files that really change. A connected one keeps its stand-in.
+    const written = plan => plan.changes.filter(change => !change.connected).length;
     // Back finds the form as it was, with what was typed.
     const lines = async (id, retire, control, before = [...area.childNodes]) => {
       const plan = await QM.load(`/api/keys/${key.id}/replace?key=${id}`, control);
       if (!plan) return;
-      const write = button(`Change ${QM.count(plan.changes.length, 'file')}`, async event => {
+      const files = written(plan);
+      const write = button(files ? `Change ${QM.count(files, 'file')}` : 'Use the new key', async event => {
         const done = await QM.act(event.currentTarget, () => QM.api(`/api/keys/${key.id}/replace`, {key: id, version: plan.version, retire}));
         if (done) await finished(plan, retire);
         else await lines(id, retire, null, before); // a file changed meanwhile, so show it as it is now
@@ -392,15 +395,15 @@
       const projects = QM.state.projects.filter(project => key.places.some(place => place.project_id === project.id));
       const step = (...parts) => h('span', null, parts);
       const steps = QM.solid([
-        plan.changes.length > 0 && step('Restart the app, so it reads its settings again.'),
+        written(plan) > 0 && step('Restart the app, so it reads its settings again.'),
         plan.kept.map(row => step(h('strong', null, row.file), `: change ${row.name} by hand.`)),
         [...new Set(key.elsewhere.map(place => `${place.project} on ${place.device}`))].map(place => step(h('strong', null, place), ' still has the old key. Open QuotaMesh there and choose “Change this key”.')),
         projects.flatMap(project => (project.checkup?.deployed || []).filter(place => !place.names.length || place.names.some(name => names.includes(name))).map(place => step(
           h('strong', null, `${project.name} on ${place.on}`), `: enter the new ${list(place.names.length ? place.names.filter(name => names.includes(name)) : names)} there${place.on === 'GitHub Actions' ? '' : ', then deploy again'}. `,
           place.on === 'GitHub Actions' && project.remote?.startsWith('github.com/') && QM.external('Open its secrets', `https://${project.remote}/settings/secrets/actions`)))),
-        retire && !own(key) && step(`Then delete the old key at ${its(key)}. `, key.manage_url && QM.external('Open', key.manage_url), key.checkable && ' QuotaMesh keeps testing it and tells you when it is off.'),
+        retire && !own(key) && step(`Delete the old key at ${its(key)}. `, key.manage_url && QM.external('Open', key.manage_url), key.checkable && ' QuotaMesh keeps testing it and tells you when it is off.'),
       ]);
-      area.replaceChildren(h('p', {class: 'notice good'}, plan.changes.length ? `Changed ${QM.count(plan.changes.length, 'file')}.` : 'Saved.'),
+      area.replaceChildren(h('p', {class: 'notice good'}, written(plan) ? `Changed ${QM.count(written(plan), 'file')}.` : plan.changes.length ? 'Your connected project uses the new key from now on.' : 'Saved.'),
         ...QM.solid([steps.length > 0 && [h('h3', null, 'What is left'), h('ul', {class: 'todo'}, steps.map(row => h('li', null, h('label', {class: 'option'}, h('input', {type: 'checkbox'}), row))))]]),
         h('div', {class: 'actions end'}, button('Done', () => dialog.close(), 'primary')));
       area.querySelector('.actions .primary').focus();

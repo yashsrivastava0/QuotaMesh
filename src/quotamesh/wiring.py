@@ -79,6 +79,8 @@ class Plan:
                     "service": c.service,
                     "service_name": service(c.service).name,
                     "lines": c.shown,
+                    # The file itself stays: only the lines that Undo puts back change.
+                    "connected": bool(c.behind) and not c.edits,
                 }
                 for c in self.changes
             ],
