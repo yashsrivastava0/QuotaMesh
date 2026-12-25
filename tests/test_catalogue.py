@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import random
 import re
@@ -375,7 +376,19 @@ TYPICAL = {
     "zai": fake("", 32, HEX) + "." + fake("", 16),
     "twitter": "A" * 22 + fake("", 40) + "%2F" + fake("", 30),
 }
-AROUND = {"launchdarkly": "import LaunchDarkly\n"}
+# What code that uses such a key says somewhere: other things have the same shape.
+AROUND = {
+    "ably": "// Ably\n",
+    "asana": "# asana\n",
+    "cursor": "// https://api.cursor.com\n",
+    "fal": 'import { fal } from "@fal-ai/client";\n',
+    "ghost": "const ghost = require('@tryghost/admin-api');\n",
+    "launchdarkly": "import LaunchDarkly\n",
+    "mailchimp": "import mailchimp\n",
+    "mailgun": "import mailgun\n",
+    "zai": "from zai import ZaiClient\n",
+}
+NAMED = {"wallet": "private_key"}  # the variable it is kept in
 
 
 def test_every_format_is_found_in_code():
@@ -392,7 +405,8 @@ def test_every_format_is_found_in_code():
                 value = TYPICAL.get(service.id) or sample(pattern.pattern, draw)
                 if formats.ONLY_WORDS.fullmatch(value):
                     continue  # reads like the name of a variable, which real keys never do
-                text = f'{AROUND.get(service.id, "")}key = "{value}";\n'
+                name = NAMED.get(service.id, "key")
+                text = f'{AROUND.get(service.id, "")}{name} = "{value}";\n'
                 if value not in [row[1] for row in formats.code(text.encode())]:
                     missed.append((service.id, pattern.pattern))
                     break
@@ -433,6 +447,31 @@ def test_a_hostile_file_of_key_lines_takes_no_time():
     started = time.process_time()
     assert list(formats.code(content)) == []
     assert time.process_time() - started < 3
+
+
+MD5 = hashlib.md5(b"quotamesh").hexdigest()
+SHA = hashlib.sha256(b"quotamesh").hexdigest()
+UUID = f"{SHA[:8]}-{SHA[8:12]}-{SHA[12:16]}-{SHA[16:20]}-{SHA[20:32]}"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f'const chunk = "{MD5}.AbCdEfGh12345678.js";\n',  # as Z.ai writes its keys
+        f'cache = "{UUID}:{MD5}"\n',  # fal
+        f'etag = "{MD5}-us1"\n',  # Mailchimp
+        f'gid = "1/1201234567890123:{MD5}"\n',  # Asana
+        f'part = "{MD5}-{SHA[:8]}-{SHA[8:16]}"\n',  # Mailgun
+        f'entry = "key-{MD5}"\n',  # Mailgun
+        f'row = "{MD5[:24]}:{SHA}"\n',  # Ghost
+        f'name = "vendor.chunks:{fake("", 43)}"\n',  # Ably
+        f'db_cursor = "key_{SHA}"\n',  # Cursor
+        f'const tx = "0x{SHA}";\n',  # a wallet key
+    ],
+)
+def test_a_hash_in_code_is_no_key(tmp_path, text):
+    result = scan(tmp_path, "app.js", "// probably reasonably\n" + text)
+    assert not result.found, [(f.name, f.match.service) for f in result.found]
 
 
 def test_webhooks_and_bot_tokens_in_code_are_found(tmp_path):

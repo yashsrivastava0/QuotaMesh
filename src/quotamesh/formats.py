@@ -293,8 +293,25 @@ def _telegram(value: str, text: str) -> bool:
     return ours and not re.fullmatch(r"[a-f0-9]+|[a-z_-]+", secret)
 
 
-# Formats that other things look like, so code has to show a little more.
+def _says(words: str) -> Callable[[str, str], bool]:
+    """Whether the file names the service somewhere, as code that uses its key does."""
+    pattern = re.compile(words)
+    return lambda value, text: bool(pattern.search(text))
+
+
+_zai = _says(r"(?i)(?<![a-z])(?:z\.ai|zai|zhipu|bigmodel)")
+_cursor = _says(r"CURSOR_|cursor\.com|(?i:cursor[_-]?(?:api[_-]?key|sdk|agent))")
+
+
+# Formats that other things look like, such as hashes, so code has to show a little more.
 PROVES: dict[str, Callable[[str, str], bool]] = {
+    "ably": _says(r"(?i)(?<![a-z])ably"),
+    "asana": _says(r"(?i)asana"),
+    "cursor": lambda value, text: value.startswith("crsr_") or _cursor(value, text),
+    "fal": _says(r"(?i)@fal-ai|(?<![a-z])(?:fal[_-]|falai|fal\.(?:ai|run)(?![a-z]))"),
+    "ghost": _says(r"(?i)ghost"),
+    "mailchimp": _says(r"(?i)mailchimp|mandrill|list-manage|(?<![a-z])mc_api"),
+    "mailgun": _says(r"(?i)mailgun"),
     "discord": _bot_token,
     "launchdarkly": lambda value, text: bool(re.search("(?i)launchdarkly|ldclient|ld_sdk", text)),
     "mollie": lambda value, text: _mixed(value[5:]),
@@ -303,7 +320,9 @@ PROVES: dict[str, Callable[[str, str], bool]] = {
     "twitter": lambda value, text: (
         len(set(value[20:])) >= 10 and bool(re.search("%|(?i:twitter|bearer)", value + text))
     ),
-    "zai": lambda value, text: bool(re.search(r"\d|[a-z].*[A-Z]|[A-Z].*[a-z]", value[33:])),
+    "zai": lambda value, text: (
+        _zai(value, text) and bool(re.search(r"\d|[a-z].*[A-Z]|[A-Z].*[a-z]", value[33:]))
+    ),
 }
 
 
@@ -324,10 +343,10 @@ def _searches() -> list[Search]:
         for pattern in (p.pattern for p in service.values):
             start = fixed_start(pattern)
             if len(start) >= 3 and not start.startswith("http"):
-                parts, probe, proves = (start.encode(),), None, None
+                parts, probe = (start.encode(),), None
             else:
                 parts, probe = SIGNS.get(service.id, ((), None))
-                proves = PROVES.get(service.id)
+            proves = PROVES.get(service.id)
             bounded, open_ended = re.subn(r"\\S|(?<!\\)\.(?=\*)", lambda _: BOUND, pattern)
             found.setdefault((parts, probe, proves, bool(open_ended)), []).append(bounded)
     searches = []
