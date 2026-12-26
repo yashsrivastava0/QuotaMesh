@@ -35,8 +35,22 @@ LOG = logging.getLogger("quotamesh")
 SCHEMA_VERSION = 6
 
 
+_last = datetime.min.replace(tzinfo=UTC)
+_last_lock = threading.Lock()
+
+
 def utc_now() -> str:
-    return datetime.now(UTC).isoformat()
+    """The time now. Two calls never give the same one, so what happened later also looks later.
+
+    The clock of Windows moves in steps of up to 16 ms with Python 3.12 and earlier.
+    """
+    global _last
+    with _last_lock:
+        now = datetime.now(UTC)
+        if timedelta(0) <= _last - now < timedelta(seconds=1):  # More: the clock was set back.
+            now = _last + timedelta(microseconds=1)
+        _last = now
+    return now.isoformat()
 
 
 class _ThreadConnection:

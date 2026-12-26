@@ -14,7 +14,7 @@ from test_recognize import CLAUDE, GOOGLE
 from quotamesh import share
 from quotamesh.library import Library, LibraryError
 from quotamesh.scan import read_pasted
-from quotamesh.store import SCHEMA_VERSION, Store
+from quotamesh.store import SCHEMA_VERSION, Store, utc_now
 from quotamesh.vault import VaultError, portable_digest
 
 LONG_AGO = "2020-01-01T00:00:00+00:00"
@@ -352,3 +352,13 @@ def test_a_newer_database_is_left_alone(tmp_path):
     saved_by(tmp_path, "PRAGMA user_version=7")
     with pytest.raises(RuntimeError, match="newer"):
         Store(tmp_path)
+
+
+def test_changes_keep_their_order_when_the_clock_stands_still(monkeypatch):
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    readings = [start + timedelta(seconds=n) for n in (0, 0, 0, 5, -3600)]
+    clock = type("Clock", (), {"now": staticmethod(lambda zone: readings.pop(0))})
+    monkeypatch.setattr("quotamesh.store.datetime", clock)
+    first, second, third, later, back = (utc_now() for _ in range(5))
+    assert first < second < third < later
+    assert back < first  # A clock that was set back is believed.
