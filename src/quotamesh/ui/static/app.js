@@ -1,7 +1,10 @@
 'use strict';
 // Page switching and live updates. Pages switch without a reload; the address stays shareable.
 {
+  const {h} = QM;
   const main = document.getElementById('main');
+  const quick = document.getElementById('quick');
+  let listed = '';
   const live = document.getElementById('live');
   let current = null;
 
@@ -14,6 +17,26 @@
       badge.hidden = !value;
       badge.classList.toggle('alert', badge.dataset.badge === 'home');
     }
+  }
+
+  // Smart lists in the sidebar: the keys that need a person, and each owner's.
+  function lists() {
+    const {keys, owners} = QM.state;
+    const count = test => keys.filter(test).length;
+    const smart = [
+      [h('span', {class: 'dot attention'}), 'Needs attention', {state: 'attention'}, count(key => ['rejected', 'no_credit', 'blocked'].includes(key.state))],
+      [h('span', {class: 'dot working'}), 'Working', {state: 'working'}, count(key => key.state === 'working')],
+      [QM.icon('pin'), 'Pinned', {pinned: true}, count(key => key.pinned)],
+    ].filter(row => row[3] > 0);
+    const projects = name => QM.count(QM.state.projects.filter(project => project.owner === name).length, 'project');
+    const paid = owners.map(name => [QM.icon('user'), name, {owner: name}, count(key => key.owner === name), projects(name)]);
+    const now = JSON.stringify([...smart, ...paid].map(row => [row[1], row[3], row[4]]));
+    if (now === listed) return;
+    listed = now;
+    const row = ([mark, words, filters, number, title]) => h('button', {type: 'button', title, 'data-focus': `list-${words}`, onclick: () => QM.showKeys(filters)},
+      mark, h('span', null, words), h('span', {class: 'count'}, String(number)));
+    QM.fill(quick, smart.length > 0 && [h('h2', null, 'Smart lists'), smart.map(row)],
+      paid.length > 0 && [h('h2', null, 'Paid by'), paid.map(row)]);
   }
 
   QM.render = () => {
@@ -29,8 +52,9 @@
       }
     }
     QM.views[current].update();
-    QM.updateDrawer();
+    QM.updateDrawer?.();
     badges();
+    lists();
   };
 
   // `animate` cross-fades between pages. Without it the page is drawn before this returns.
@@ -62,7 +86,10 @@
     for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
     QM.go(link.pathname, true);
   });
-  window.addEventListener('popstate', () => QM.render());
+  window.addEventListener('popstate', () => {
+    for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
+    QM.render();
+  });
   document.addEventListener('keydown', event => {
     if (event.key !== '/' || event.ctrlKey || event.metaKey || document.activeElement.matches('input,textarea,select') || document.querySelector('dialog[open]')) return;
     event.preventDefault();

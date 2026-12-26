@@ -180,7 +180,7 @@ def demo(installed):
         page = client.get(re.search(r"http\S+/bootstrap\?token=\S+", log)[0], follow_redirects=True)
         assert page.status_code == 200 and "<h1" not in page.text
         assets = re.findall(r'(?:src|href)="(/static/[^"]+)"', page.text)
-        assert len(assets) == 12, assets  # the stylesheet, the icon and ten scripts
+        assert len(assets) == 16, assets  # five stylesheets, the icon and ten scripts
         for path in assets:
             assert client.get(path).status_code == 200, path
         projects = Path(re.search(r"Sample projects: (.+)", log)[1].strip())

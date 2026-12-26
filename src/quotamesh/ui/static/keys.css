@@ -1,0 +1,128 @@
+/* Keys: list and inspector. Tokens and shared components are in app.css. */
+
+/* --- Search and filters ------------------------------------------------------------------------- */
+
+.keys-tools { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.keys-filters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.keys-tools select:not([type]) { height: 24px; padding: 0 20px 0 8px; font-size: 12px; background-position: right 11px center, right 7px center; }
+.keys-order { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 22px; }
+.keys-order .sort:not([type]) { background-color: transparent; box-shadow: none; color: var(--text-2); padding-left: 4px; }
+.keys-order .sort:hover { background-color: var(--fill); }
+.keys-order .button { height: 22px; margin-left: auto; font-size: 12px; }
+.keys-order .pill { margin-left: auto; }
+.keys-order .pill + .button { margin-left: 0; }
+
+/* --- Rows --------------------------------------------------------------------------------------- */
+
+.keys-split > .split-list > .list-tools { flex: none; }
+.keys-split > .split-list > .list-body { flex: none; }
+.keys-split.none { grid-template-columns: minmax(0, 1fr); }
+.keys-split.none > .split-detail { display: none; }
+.none .list-tools { display: none; }
+.keys-split .list-label:first-child, .keys-grid .list-label { padding-top: 8px; }
+
+.key-list { display: flex; flex-direction: column; gap: 1px; }
+.key-list .key-row { position: relative; display: flex; align-items: center; min-width: 0; border-radius: var(--r-2); scroll-margin: 120px 0 8px; }
+.key-list .key-row:hover { background: var(--fill); }
+.key-list .key-main { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; min-height: 46px; padding: 6px 10px 6px 8px; border: 0; border-radius: inherit; background: none; text-align: left; }
+.key-list .key-main:focus-visible { outline-offset: -2px; }
+.key-list .sub { color: var(--text-2); font-size: 12px; }
+.key-list .row-actions { position: absolute; top: 50%; right: 6px; display: flex; gap: 2px; padding: 1px; border-radius: var(--r-2); background: var(--surface); box-shadow: var(--shadow-1); transform: translateY(-50%); opacity: 0; }
+.key-list .key-row:hover .row-actions, .key-list .key-row:focus-within .row-actions { opacity: 1; }
+.key-row.off .key-main > .tile, .key-row.off .key-name { opacity: .55; }
+.dot.unchecked { background: transparent; box-shadow: inset 0 0 0 1.5px var(--idle); }
+.dot.checking { background: var(--info); animation: pulse .9s ease-in-out infinite alternate; }
+
+.key-list .key-row.selected { background: var(--accent); color: var(--on-accent); }
+.key-list .key-row.selected .sub { color: color-mix(in srgb, var(--on-accent) 80%, transparent); }
+.key-list .key-row.selected .tile { box-shadow: 0 0 0 1px rgb(255 255 255 / 45%); }
+.key-list .key-row.selected .dot:not(.unchecked) { box-shadow: 0 0 0 1.5px var(--on-accent); }
+.key-list .key-row.selected .dot.unchecked { box-shadow: inset 0 0 0 1.5px var(--on-accent); }
+.key-list .key-row.selected .row-actions { color: var(--text); }
+
+/* Without a pointer that hovers, the two actions are always in reach. */
+@media (hover: none) {
+  .key-list .row-actions { position: static; transform: none; opacity: 1; background: none; box-shadow: none; margin-right: 4px; }
+  .key-list .key-row.selected .row-actions, .key-list .key-row.selected .row-actions button { color: var(--on-accent); }
+}
+
+/* --- Grid --------------------------------------------------------------------------------------- */
+
+.keys-grid > .list-tools { position: static; flex-direction: row; flex-wrap: wrap; align-items: flex-start; padding: 0; background: none; border: 0; -webkit-backdrop-filter: none; backdrop-filter: none; }
+.keys-grid > .list-tools > input { flex: 1 1 220px; width: auto; }
+.keys-grid .keys-tools { flex: 2 1 460px; flex-direction: row; flex-wrap: wrap; align-items: center; }
+.keys-grid .keys-filters { flex: 1 1 300px; }
+.keys-grid .keys-filters select:not([type]), .keys-grid .keys-order .sort:not([type]) { height: 28px; }
+.keys-grid > .list-body { padding: 0; }
+.keys-grid .list-label { padding-inline: 2px; }
+.key-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(232px, 1fr)); gap: 10px; }
+.key-grid .key-row { position: relative; display: flex; min-width: 0; background: var(--surface); border-radius: var(--r-3); box-shadow: var(--shadow-1); }
+.key-grid .key-row:hover { box-shadow: var(--shadow-2); }
+.key-grid .key-main { display: grid; grid-template-columns: auto minmax(0, 1fr); align-content: start; gap: 12px 10px; width: 100%; min-width: 0; padding: 12px; border: 0; border-radius: inherit; background: none; text-align: left; }
+.key-grid .key-name { padding-right: 56px; }
+.key-grid .sub { color: var(--text-2); font-size: 12px; }
+.key-grid .card-facts { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 4px; padding-top: 8px; border-top: .5px solid var(--line); font-size: 12px; min-width: 0; }
+.key-grid .card-facts > span { display: flex; justify-content: space-between; gap: 8px; min-width: 0; }
+.key-grid .card-facts > span > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.key-grid .row-actions { position: absolute; top: 10px; right: 8px; display: flex; opacity: 0; }
+.key-grid .key-row:hover .row-actions, .key-grid .key-row:focus-within .row-actions { opacity: 1; }
+.key-grid .row-actions .icon-button { order: -1; }
+.key-grid .key-row:not(:hover, :focus-within) .row-actions:has(.pin[aria-pressed=true]) { opacity: 1; }
+.key-grid .key-row:not(:hover, :focus-within) .row-actions:has(.pin[aria-pressed=true]) .icon-button { visibility: hidden; }
+@media (hover: none) {
+  .key-grid .row-actions { opacity: 1; }
+}
+
+/* --- Inspector ---------------------------------------------------------------------------------- */
+
+.inspector { display: flex; flex-direction: column; gap: 16px; min-width: 0; container-type: inline-size; }
+.inspector > * { min-width: 0; }
+.inspector.enter { animation: settle .22s var(--ease) backwards; }
+.insp-head { display: flex; align-items: center; gap: 14px; }
+.insp-title { flex: 1; min-width: 0; }
+.insp-title h2 { font-size: 20px; line-height: 1.25; font-weight: 700; letter-spacing: -.018em; overflow-wrap: anywhere; }
+.insp-title p { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 10px; color: var(--text-2); font-size: 12px; }
+.insp-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.insp-actions .button { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+@container (max-width: 440px) { .insp-actions .copy-env { order: 1; } }
+.callout { padding: 10px 14px; border-radius: var(--r-3); background: var(--fill); }
+.callout .reason { margin-top: 6px; overflow-wrap: anywhere; }
+.callout .checked { margin-top: 6px; color: var(--text-3); }
+
+.inspector .row-label { width: 104px; color: var(--text-2); }
+.inspector .row > input:not([type=checkbox]), .inspector .row > textarea, .inspector .row > select:not([type]), .inspector .row > .owner-box > * { background-color: transparent; box-shadow: none; }
+.inspector .row > input:not([type=checkbox]), .inspector .row > textarea { flex: 1; width: 0; min-width: 0; text-align: right; }
+.inspector .row > textarea { resize: none; field-sizing: content; min-height: 30px; padding-block: 5px; }
+.inspector .row > input:hover, .inspector .row > textarea:hover, .inspector .row > select:hover, .inspector .row > .owner-box > *:hover { background-color: var(--fill); }
+.inspector .row > select:not([type]) { max-width: 100%; min-width: 0; text-align: right; text-align-last: right; }
+.inspector .row.value { gap: 8px; }
+.inspector code.secret { min-width: 0; padding: 4px 0; background: none; text-align: right; }
+.inspector .rows .place { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 8px; padding: 9px 14px; min-width: 0; }
+.place > * { min-width: 0; overflow-wrap: anywhere; }
+.place strong { font-weight: 550; }
+.place .where { margin-left: auto; color: var(--text-3); font-size: 12px; }
+.place code { color: var(--text-2); }
+.place em { flex-basis: 100%; font-style: normal; font-size: 12px; color: var(--text-3); }
+.place em.good { color: var(--good-text); }
+.place em.warn { color: var(--warn-text); }
+.place.gone { color: var(--text-3); }
+.credit-block { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 12px 14px; }
+.credit-block .credit-facts { display: flex; flex-direction: column; gap: 5px; align-self: stretch; }
+.credit-left { font-size: 15px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.credit-block input[type=number] { width: 110px; }
+.insp-foot { display: flex; flex-direction: column; gap: 8px; padding: 0 4px; }
+.insp-foot .actions { justify-content: space-between; }
+
+/* --- Add sheet ---------------------------------------------------------------------------------- */
+
+.add-sheet .paste { font: 12px/1.6 var(--mono); }
+.add-sheet .row-label { color: var(--text-2); }
+.sheet-foot { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.sheet-foot .button { margin-left: auto; min-width: 72px; }
+
+@media (max-width: 760px) {
+  .keys-split .list-body { padding-inline: 6px; }
+}
+
+/* A layout class must not bring back the form that is not chosen. */
+.add-sheet [hidden] { display: none; }

@@ -152,6 +152,7 @@ def connect_and_undo(walk, project, env):
     """Connect once; the app then gets a working key without a change. Undo restores the file."""
     page, before = walk.page, env.read_bytes()
     walk.go("Projects")
+    page.locator(".project-row", has_text=project).click()
     walk.button(f"Connect {project}").click()
     expect(walk.dialog.locator(".lines").first).to_be_visible()
     walk.shot("04-connect", full=False)
@@ -192,7 +193,6 @@ def recharge(walk, services):
     services.empty.clear()
     walk.button("Check now").click()
     walk.says("works")
-    walk.button("Close", walk.dialog).click()
     walk.go("Home")
     expect(walk.page.get_by_text(re.compile("Claude.* has credit again"))).to_be_visible()
 
@@ -208,17 +208,16 @@ def look_after_keys(walk, secret):
     expect(page.locator(".key-row")).to_have_count(1)
     assert secret not in page.content()
     page.locator(".key-row .key-main").click()
+    inspector = page.locator(".inspector")
     walk.button("Reveal").click()
-    expect(walk.dialog.locator("code.secret")).to_have_text(secret)
+    expect(inspector.locator("code.secret")).to_have_text(secret)
     walk.button("Hide").click()
-    expect(walk.dialog.locator("code.secret")).not_to_have_text(secret)
-    walk.button("Close", walk.dialog).click()
+    expect(inspector.locator("code.secret")).not_to_have_text(secret)
     page.get_by_label("Search keys").fill("openai")
     page.locator(".key-row .key-main").click()
     page.get_by_label("Credit in dollars").fill("20")
     walk.button("Set credit").click()
-    expect(walk.dialog.get_by_text("$20.00 left")).to_be_visible()
-    walk.button("Close", walk.dialog).click()
+    expect(inspector.get_by_text("$20.00 left")).to_be_visible()
     walk.button("Add key").click()
     walk.button("Password or other secret").click()
     page.get_by_label("Name", exact=True).fill("Hosting login")
@@ -282,7 +281,6 @@ def new_features(walk, secret):
     walk.button("Copy as STRIPE_SECRET_KEY=value").click()
     walk.says("Copied")
     assert page.evaluate("navigator.clipboard.readText()") == f"STRIPE_SECRET_KEY={secret}"
-    walk.button("Close", walk.dialog).click()
     page.keyboard.press("?")
     expect(walk.dialog.locator("dl.shortcuts")).to_be_visible()
     page.keyboard.press("Escape")
@@ -375,6 +373,7 @@ def desktop_journey(browser, shots):
             expect(page.get_by_label("Who pays for online-shop")).to_have_count(0)
             walk.shot("app-home")
             walk.go("Projects")
+            page.locator(".project-row", has_text="online-shop").click()
             walk.button("Connect online-shop").click()
             walk.button("Save recovery file, then connect").click()
             for field in walk.dialog.locator("input[type=password]").all():
@@ -388,7 +387,7 @@ def desktop_journey(browser, shots):
             assert dialogs.save.stat().st_size and env.read_bytes() != before
             walk.go("Keys")
             page.get_by_label("Search keys").fill("stripe")
-            walk.button("Copy", exact=False).click()
+            walk.button("Copy Stripe").click()
             walk.says("Copied")
             assert (
                 dialogs.copied == values(home / "Developer/online-shop/.env")["STRIPE_SECRET_KEY"]

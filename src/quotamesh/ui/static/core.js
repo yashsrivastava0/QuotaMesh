@@ -170,7 +170,7 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
     const active = document.activeElement;
     return area.contains(active) && active.matches('input:not([type=checkbox]),textarea,select') && !active.dataset.done;
   };
-  const nameOf = element => element.getAttribute('aria-label') || element.name || element.textContent;
+  const nameOf = element => element.dataset.focus || element.getAttribute('aria-label') || element.name || element.textContent;
   // Replace the content and put keyboard focus back on the control with the same name.
   QM.fill = (area, ...children) => {
     const before = area.contains(document.activeElement) ? document.activeElement : null;
@@ -190,7 +190,21 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
     working: `${key.label} works`, no_credit: `${key.label} has no credit`, rejected: `${key.label} was rejected`,
     blocked: `${key.label} does not work from your location`, limited: `${key.label} is rate limited right now`,
   }[result.state] || 'The service did not give a clear answer. Nothing was changed.'));
-  QM.tile = key => h('span', {class: 'tile ' + key.kind, 'aria-hidden': 'true'}, (key.service_name || '?')[0].toUpperCase());
+  // A monogram in a steady colour per service; passwords, databases and app secrets get a glyph.
+  const GLYPHS = {password: 'lock', app: 'key', database: 'database'};
+  const tone = text => [...text].reduce((sum, letter) => (sum * 31 + letter.codePointAt(0)) >>> 0, 7) % 8;
+  QM.tile = (key, big) => {
+    const glyph = GLYPHS[key.kind] || (key.service === 'unknown' && 'key');
+    const name = key.service_name || '?';
+    const look = [glyph ? '' : `tone-${tone(name)}`, big ? 'big' : ''].join(' ');
+    return h('span', {class: `tile ${look}`.trim(), 'aria-hidden': 'true'}, glyph ? qmIcon(glyph) : name[0].toUpperCase());
+  };
+  // The toolbar at the top of every page: the title, one line under it and the page's actions.
+  QM.head = (title, subtitle, ...actions) => h('div', {class: 'page-head'},
+    h('div', null, h('h1', null, title), subtitle instanceof Node ? subtitle : subtitle && h('p', null, subtitle)),
+    QM.solid(actions).length > 0 && h('div', {class: 'actions'}, actions));
+  // True where a list and its inspector fit side by side.
+  QM.wide = () => matchMedia('(min-width: 981px)').matches;
   QM.current = key => key.places.filter(place => !place.gone);
   QM.usedIn = key => [...new Set(QM.current(key).map(place => place.project))];
   QM.key = id => QM.state.keys.find(key => key.id === id);

@@ -38,6 +38,11 @@ const qmIcon = (() => {
     swap: 'M7 7h12l-3-3M17 17H5l3 3',
     empty: 'M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17ZM8 12h8',
     spark: 'M13 3 5 13.500h6L10 21l8-10.500h-6Z',
+    lock: 'M8 10.500V8a4 4 0 0 1 8 0v2.500M5.500 10.500h13V20h-13Z',
+    database: 'M12 4c4 0 7 1.100 7 2.500S16 9 12 9 5 7.900 5 6.500 8 4 12 4ZM5 6.500v11C5 18.900 8 20 12 20s7-1.100 7-2.500v-11M5 12c0 1.400 3 2.500 7 2.500s7-1.100 7-2.500',
+    external: 'M14 5h5v5M19 5l-8 8M17 14v5H5V7h5',
+    chevron: 'M9.500 6 15.500 12l-6 6',
+    back: 'M14.500 6 8.500 12l6 6',
     arrow: 'M5 12h14m-5-5 5 5-5 5',
   };
   return name => qmSvg('svg', {class: 'icon', viewBox: '0 0 24 24', 'aria-hidden': 'true', focusable: 'false'},
