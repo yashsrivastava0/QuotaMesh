@@ -84,6 +84,50 @@ class Computer:
         return sorted(k["label"] for k in self.state()["keys"])
 
 
+def meet(asker: Computer, other: Computer, own: list[str]) -> None:
+    """Both press "Connect a computer", one presses a name, both say that the numbers match."""
+
+    def sharing(computer: Computer) -> dict:
+        return computer.state()["sharing"]
+
+    shown = other.post("/api/sharing/pairing")
+    asker.post("/api/sharing/pairing")
+    address = f"{own[0] if own else '127.0.0.1'}:{shown['port']}"
+    # The list of computers nearby stays empty here: a broadcast goes to the sender's own port, and
+    # two processes on one computer need different ones.
+
+    def ask() -> str:
+        number = asker.post("/api/sharing/meet", {"address": address})["number"]
+        there = wait("the other one shows a number", lambda: sharing(other)["meeting"])
+        assert there["number"] == number and there["name"] == asker.name
+        assert not sharing(asker)["devices"] and not sharing(other)["devices"]
+        return number
+
+    ask()
+    other.http.delete("/api/sharing/meet")
+    ended = wait("the asker hears that they differ", lambda: sharing(asker)["met"])
+    assert ended["ok"] is False and sharing(asker)["meeting"] is None
+
+    number = ask()
+    wrong = asker.http.post("/api/sharing/meet/confirm", json={"number": "000 000"})
+    assert number == "000 000" or wrong.is_client_error
+    asker.post("/api/sharing/meet/confirm", {"number": number})
+    time.sleep(1.5)
+    assert not sharing(asker)["devices"] and not sharing(other)["devices"], "one yes is not enough"
+    other.post("/api/sharing/meet/confirm", {"number": number})
+    for computer in (asker, other):
+        ended = wait("both say that they are paired", lambda c=computer: sharing(c)["met"])
+        assert ended["ok"], ended
+        assert sharing(computer)["pairing"] is None and len(sharing(computer)["devices"]) == 1
+
+
+def unpair(*computers: Computer) -> None:
+    for computer in computers:
+        for device in computer.state()["sharing"]["devices"]:
+            reply = computer.http.delete(f"/api/sharing/devices/{device['id']}")
+            assert reply.is_success, reply.text
+
+
 def phone(computer: Computer) -> None:
     link = computer.post("/api/sharing/phone")["url"]
     picture = computer.http.get("/api/sharing/phone/qr.svg")
@@ -117,15 +161,21 @@ def main() -> None:
             assert not mac.state()["sharing"]["on"]
             mac.post("/api/secrets", {"name": "Claude", "value": key("sk-ant-api03-", "a")})
             windows.post("/api/secrets", {"name": "Mail", "value": "made-up-password"})
+            own = mac.post("/api/sharing/pairing")["addresses"]
+            meet(windows, mac, own)
+            wait("both have both keys", lambda: mac.labels() == windows.labels() != ["Mail"])
+            print("paired by comparing a number, both have", mac.labels())
+
+            unpair(mac, windows)
+            mac.post("/api/secrets", {"name": "Later", "value": "made-up-before-the-code"})
             shown = mac.post("/api/sharing/pairing")
-            own = shown["addresses"]
             address = f"{own[0] if own else '127.0.0.1'}:{shown['port']}"
             print("pairing at", address)
             assert "added" in windows.post(
                 "/api/sharing/join", {"address": address, "code": shown["code"]}
             )
-            wait("both have both keys", lambda: mac.labels() == windows.labels() != ["Mail"])
-            print("paired, both have", mac.labels())
+            wait("the new key arrived", lambda: "Later" in windows.labels() == mac.labels())
+            print("paired with a code, both have", mac.labels())
 
             mac.post("/api/secrets", {"name": "Second", "value": "another-made-up-one"})
             wait("a new key arrives by itself", lambda: "Second" in windows.labels())

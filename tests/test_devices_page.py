@@ -35,12 +35,26 @@ async def test_the_devices_page_is_private_and_comes_before_settings(tmp_path):
 
 def test_the_page_warns_before_pairing_and_names_what_is_shared():
     text = script("devices.js")
-    warning = "All your saved keys are copied both ways, so pair only your own computers."
+    warning = "All your saved keys are copied both ways, so connect only your own computers."
     assert text.count(warning) == 1
-    # In both pairing windows and on the card itself.
+    # Above the number to confirm, above the code, and on the card itself.
     assert text.count("h('p', {class: 'notice'}, BOTH_WAYS)") == 2
+    number = text.index("const answers = [")
+    assert text.index("BOTH_WAYS)", number) < text.index("}, answers)]", number)
     assert "Keys already copied stay on that computer" in text
+    assert "Keys already copied stay on the phone" in text
     assert "Not shared: projects, folders, usage and credit" in text
+
+
+def test_connecting_starts_with_one_button_and_needs_no_typing():
+    text = script("devices.js")
+    assert text.count("button(CONNECT,") == 1
+    assert "Show a code" not in text and "Enter a code" not in text
+    # The code is only for computers that do not find each other.
+    folded = text.index("h('details', {class: 'by-code'}")
+    assert folded < text.index("h('output', {class: 'code'}")
+    # An older or a closed server side leaves these out.
+    assert "meeting: null, met: null" in text and "phones: []" in text
 
 
 def test_the_page_never_writes_a_code_or_passphrase_into_an_address():
@@ -58,3 +72,5 @@ def test_every_page_script_is_loaded_and_the_key_drawer_can_share_one_key():
     assert loaded == {path.stem for path in STATIC.glob("*.js")}
     assert "QM.shareFile([key.id])" in script("keys.js")
     assert "QM.shareFile = (ids = null)" in script("devices.js")
+    # The desktop app opens this window by name, without a path or a file name.
+    assert "QM.openShare = ({waiting = false" in script("devices.js")

@@ -5,9 +5,12 @@
   const live = document.getElementById('live');
   let current = null;
 
+  // Paired computers, and phones that stay connected.
+  const devices = () => (QM.state.sharing?.devices.length || 0) + (QM.state.sharing?.phones?.length || 0);
+
   function badges() {
     const issues = QM.attention(QM.state).length;
-    const numbers = {home: issues, keys: QM.state.keys.length, projects: QM.state.projects.length, devices: QM.state.sharing?.devices.length};
+    const numbers = {home: issues, keys: QM.state.keys.length, projects: QM.state.projects.length, devices: devices()};
     for (const badge of document.querySelectorAll('[data-badge]')) {
       const value = numbers[badge.dataset.badge] || 0;
       badge.textContent = value;
@@ -19,8 +22,8 @@
   let lost = true;
   function note() {
     if (lost) return;
-    const devices = QM.state.sharing?.devices.length;
-    live.textContent = QM.state.demo ? 'Demo with made-up keys' : devices ? `Shared with ${QM.count(devices, 'device')}` : 'Only on this computer';
+    const shared = devices();
+    live.textContent = QM.state.demo ? 'Demo with made-up keys' : shared ? `Shared with ${QM.count(shared, 'device')}` : 'Only on this computer';
     live.classList.remove('bad');
   }
 

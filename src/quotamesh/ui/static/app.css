@@ -219,6 +219,17 @@ details > .places { margin-top: 12px; }
 .address { padding: 2px 6px; border-radius: 6px; background: var(--raised); }
 .code-box { display: grid; justify-items: center; gap: 4px; padding: 16px; border-radius: 10px; background: var(--raised); font-size: .87rem; }
 .code { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: clamp(1.4rem, 7vw, 2rem); font-weight: 650; letter-spacing: .04em; white-space: nowrap; user-select: all; }
+.number { font-size: clamp(2.8rem, 15vw, 4.2rem); font-weight: 680; letter-spacing: .02em; line-height: 1.15; white-space: nowrap; }
+.nearby { display: grid; gap: 10px; }
+.nearby .choices { box-shadow: none; }
+.found { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 64px; padding: 10px 16px; border: 0; background: none; text-align: left; cursor: pointer; }
+.found:hover { background: var(--raised); }
+.found:focus-visible { outline-offset: -2px; border-radius: 12px; }
+.found .go { color: var(--accent); font-weight: 600; }
+.found[aria-busy=true] .go { color: var(--muted); }
+.status[role=status] { white-space: normal; }
+.by-code > .stack { gap: 14px; margin-top: 14px; }
+.tight { gap: 12px; }
 .code-input { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; letter-spacing: .06em; }
 .qr { display: block; width: 232px; height: 232px; margin: 0 auto; padding: 8px; border-radius: 10px; background: #ffffff; }
 fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
@@ -234,6 +245,7 @@ dialog::backdrop { background: rgb(12 24 18 / 40%); }
 dialog.drawer { margin: 0 0 0 auto; height: 100dvh; max-height: none; width: min(480px, 100vw); border-width: 0 0 0 1px; border-radius: 0; }
 .dialog-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 18px; }
 .dialog-head h2 { font-size: 1.27rem; overflow-wrap: anywhere; }
+.dialog-head h2:focus { outline: none; }
 .close { width: 34px; height: 34px; margin: -4px -6px 0 0; border: 0; border-radius: 8px; background: none; color: var(--muted); font-size: 1.47rem; line-height: 1; cursor: pointer; flex: none; }
 .close:hover { background: var(--raised); }
 .tabs { display: flex; gap: 4px; padding: 4px; margin-bottom: 20px; border-radius: 10px; background: var(--raised); }
@@ -263,7 +275,7 @@ progress::-moz-progress-bar { background: var(--accent); }
 .browser button { width: 100%; padding: 8px 14px; border: 0; background: none; text-align: left; cursor: pointer; }
 .browser button:hover { background: var(--raised); }
 .browser li.muted { padding: 8px 14px; }
-.toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); z-index: 10; max-width: calc(100vw - 32px); padding: 11px 18px; border-radius: 10px; background: var(--text); color: var(--page); font-size: .93rem; box-shadow: 0 8px 28px rgb(0 0 0 / 25%); }
+.toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); z-index: 10; width: max-content; max-width: calc(100vw - 32px); padding: 11px 18px; border-radius: 10px; background: var(--text); color: var(--page); font-size: .93rem; box-shadow: 0 8px 28px rgb(0 0 0 / 25%); }
 .toast.bad { background: var(--bad-soft); color: var(--bad); border: 1px solid currentcolor; }
 
 @media (max-width: 860px) {

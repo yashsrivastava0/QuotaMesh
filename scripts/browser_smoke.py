@@ -8,18 +8,20 @@ CHROMIUM_PATH chooses another browser than the one Playwright installs.
 """
 
 import argparse
+import json
 import os
 import re
 import socket
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import httpx
 import uvicorn
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import Error, expect, sync_playwright
 
 # Set before the first vault opens: a test must not touch the computer's credential store.
 os.environ["QUOTAMESH_KEYCHAIN"] = "off"
@@ -27,6 +29,7 @@ os.environ["QUOTAMESH_KEYCHAIN"] = "off"
 from quotamesh import autostart
 from quotamesh.app import create_app
 from quotamesh.demo import StandIns, create_demo, write_projects
+from quotamesh.desktop import ShareFiles
 from quotamesh.envfile import parse_env
 from quotamesh.security import mint_bootstrap_token
 
@@ -280,11 +283,11 @@ def first_run_journey(browser, shots, pause=0.0, **options):
             return video
 
 
-class DesktopDialogs:
+class DesktopDialogs(ShareFiles):
     """Stands in for a desktop app's native dialogs and clipboard."""
 
     system = "windows"
-    folder = save = copied = None
+    folder = save = copied = sent = None
 
     def choose_folder(self):
         return self.folder
@@ -297,6 +300,10 @@ class DesktopDialogs:
 
     def restore(self):
         self.asked = True
+
+    def send_file(self, path):
+        self.sent = path
+        return True
 
 
 def desktop_journey(browser, shots):
@@ -354,6 +361,336 @@ def desktop_journey(browser, shots):
             context.close()
 
 
+def moment(seconds):
+    return (datetime.now(UTC) + timedelta(seconds=seconds)).isoformat()
+
+
+class OtherDevices:
+    """Stands in for the sharing side of the server, so no second device is needed.
+
+    `scripts/sharing_smoke.py` runs the real thing between two processes.
+    """
+
+    NAME, PLACE = "MacBook", "192.168.1.31:8790"
+
+    def __init__(self, context):
+        self.calls, self.busy = [], False
+        self.view = {
+            "on": True,
+            "addresses": ["192.168.1.20"],
+            "pairing": None,
+            "meeting": None,
+            "met": None,
+            "nearby": [],
+            "devices": [],
+            "phone": None,
+            "phones": [],
+        }
+        context.route("**/api/state", self.state)
+        context.route("**/api/sharing/**", self.answer)
+
+    def state(self, route):
+        # A page that reloads or closes no longer waits for its answer.
+        with suppress(Error):
+            state = route.fetch().json()
+            state["sharing"] |= self.view
+            route.fulfill(json=state)
+
+    def answer(self, route):
+        request = route.request
+        what = f"{request.method} {request.url.split('/api/sharing/')[1].split('?')[0]}"
+        self.calls.append(what)
+        if what == "GET phone/qr.svg":
+            picture = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1 1'/>"
+            return route.fulfill(content_type="image/svg+xml", body=picture)
+        if what == "POST pairing":
+            code = {"code": "K7QM-X4RD-9TBW", "expires_at": moment(600)}
+            self.view |= {"pairing": code, "met": None}
+        elif what == "DELETE pairing":
+            self.view["pairing"] = None
+        elif what == "POST meet":
+            if self.busy:
+                error = {"error": {"message": "The other computer is busy."}}
+                return route.fulfill(status=409, json=error)
+            self.meet()
+        elif what == "DELETE meet":
+            self.view |= {"meeting": None}
+        elif what == "POST meet/confirm":
+            assert json.loads(request.post_data)["number"] == self.view["meeting"]["number"]
+            self.view["meeting"]["confirmed"] = True
+        elif what == "POST join":
+            still_open = self.view["pairing"]
+            self.paired("")
+            self.view |= {"pairing": still_open, "met": None}
+            return route.fulfill(json={"name": self.NAME, "added": 2, "updated": 0, "removed": 0})
+        elif what == "POST phone":
+            link = {"url": "https://192.168.1.20:8790/phone/open", "expires_at": moment(600)}
+            self.view["phone"] = link | {"opened": False}
+            return route.fulfill(json=link)
+        elif what == "DELETE phone":
+            self.view["phone"] = None
+        elif what == "DELETE phones/1":
+            self.view["phones"] = []
+        return route.fulfill(json=self.view["pairing"] or {})
+
+    def appear(self):
+        self.view["nearby"] = [{"name": self.NAME, "address": self.PLACE}]
+
+    def meet(self, number="482 913"):
+        self.view |= {
+            "met": None,
+            "meeting": {
+                "name": self.NAME,
+                "number": number,
+                "confirmed": False,
+                "expires_at": moment(120),
+            },
+        }
+
+    def fail(self, text):
+        self.view |= {"meeting": None, "met": {"ok": False, "name": self.NAME, "text": text}}
+
+    def paired(self, text):
+        device = {"id": 1, "name": self.NAME, "paired_at": moment(0), "synced_at": moment(0)}
+        self.view |= {
+            "pairing": None,
+            "meeting": None,
+            "met": {"ok": True, "name": self.NAME, "text": text},
+            "nearby": [],
+            "devices": [device | {"online": True, "problem": None}],
+        }
+
+    def keep_phone(self):
+        phone = {"id": 1, "name": "iPhone", "paired_at": moment(0), "seen_at": moment(-7200)}
+        self.view |= {"phone": None, "phones": [phone]}
+
+
+def connect_computers(walk, other):
+    """One button and one press; the number is compared before anything is copied."""
+    page = walk.page
+    heading, area = (
+        page.locator("dialog[open]").last.locator("h2"),
+        page.locator("dialog[open]").last,
+    )
+    connect = walk.button("Connect a computer")
+    warning = area.get_by_text("All your saved keys are copied both ways").last
+
+    connect.click()
+    expect(area.get_by_text("Looking for your other computer…")).to_be_visible()
+    walk.shot("connect-1-looking", full=False)
+    # Somebody types a code while computers appear: nothing typed may get lost.
+    area.get_by_text("They don’t find each other?").click()
+    expect(area.locator(".code")).to_have_text("K7QM-X4RD-9TBW")
+    expect(warning).to_be_visible()
+    area.get_by_label("Address on the other computer").fill("192.168.1.31")
+    typed = area.get_by_label("Code on the other computer")
+    typed.press_sequentially("abcdefgh")
+    other.appear()
+    found = walk.button("Connect MacBook")
+    expect(found).to_be_visible()
+    expect(typed).to_have_value("ABCD-EFGH")
+    expect(typed).to_be_focused()
+    walk.shot("connect-2-code", full=False)
+    area.get_by_text("They don’t find each other?").click()
+    walk.shot("connect-3-found", full=False)
+
+    # Refused: it says so, and the window stays.
+    other.busy, walk.expected = True, 1
+    found.click()
+    walk.says("The other computer is busy.")
+    other.busy = False
+    found.click()
+    expect(heading).to_have_text("Is this number also on MacBook?")
+    expect(heading).to_be_focused()
+    expect(area.locator(".number")).to_have_text("482 913")
+    expect(warning).to_be_visible()
+    expect(walk.button("They match")).to_be_enabled()
+    walk.shot("connect-4-number", full=False)
+    walk.button("They differ").click()
+    expect(heading).to_have_text("Not connected")
+    assert other.calls[-1] == "DELETE meet"
+    walk.shot("connect-5-differ", full=False)
+    # The other person tries again while this one still reads that.
+    other.meet("105 220")
+    expect(area.locator(".number")).to_have_text("105 220")
+    other.fail("Time ran out.")
+    expect(area.get_by_text("Time ran out.")).to_be_visible()
+    walk.button("Try again").click()
+    found.click()
+    walk.button("They match").click()
+    expect(heading).to_have_text("Now press They match on MacBook")
+    expect(area.locator(".number")).to_have_text("482 913")
+    walk.shot("connect-6-waiting", full=False)
+    other.calls.clear()
+    other.paired("Paired with MacBook.")
+    walk.says("Paired with MacBook")
+    expect(page.locator("dialog[open]")).to_have_count(0)
+    expect(connect).to_be_focused()
+    page.wait_for_timeout(300)
+    assert not [call for call in other.calls if call.startswith("DELETE")], other.calls
+    walk.shot("connect-7-done", full=False)
+
+
+def cancel_and_answer(walk, other):
+    """Closing the window cancels, and a question from the other side opens it on any page."""
+    page = walk.page
+    other.view |= {"devices": [], "met": None}
+    other.appear()
+    walk.go("Devices")
+    walk.button("Connect a computer").click()
+    walk.button("Connect MacBook").click()
+    walk.button("They match").wait_for()
+    other.calls.clear()
+    page.keyboard.press("Escape")
+    expect(page.locator("dialog[open]")).to_have_count(0)
+    page.wait_for_timeout(500)
+    assert other.calls == ["DELETE meet", "DELETE pairing"], other.calls
+    expect(page.locator("dialog[open]")).to_have_count(0)
+
+    walk.go("Keys")
+    other.view["pairing"] = {"code": "K7QM-X4RD-9TBW", "expires_at": moment(600)}
+    other.meet()
+    page.evaluate("QM.refresh()")
+    walk.button("They match").click()
+    expect(walk.dialog.get_by_text("Waiting for MacBook…")).to_be_visible()
+    other.paired("Paired with MacBook.")
+    walk.says("Paired with MacBook")
+    expect(page.locator("dialog[open]")).to_have_count(0)
+
+    other.view |= {"devices": [], "met": None}
+    walk.go("Devices")
+    walk.button("Connect a computer").click()
+    walk.dialog.get_by_text("They don’t find each other?").click()
+    walk.dialog.get_by_label("Address on the other computer").fill("192.168.1.31")
+    walk.dialog.get_by_label("Code on the other computer").fill("abcdefghjklm")
+    walk.button("Connect with this code").click()
+    walk.says("Paired with MacBook. 2 keys added.")
+    expect(page.locator("dialog[open]")).to_have_count(0)
+    page.wait_for_timeout(300)
+    assert other.calls[-1] == "DELETE pairing", other.calls
+
+
+def keep_a_phone(walk, other):
+    """A phone that stays connected is listed, and can be removed."""
+    page = walk.page
+    walk.button("Show QR code").click()
+    expect(walk.dialog.get_by_text("Keep this phone connected")).to_be_visible()
+    walk.shot("phone-1-code", full=False)
+    other.keep_phone()
+    walk.says("iPhone stays connected")
+    expect(page.locator("dialog[open]")).to_have_count(0)
+    expect(page.get_by_text("Last used 2 hours ago")).to_be_visible()
+    expect(page.locator("#live")).to_have_text("Shared with 2 devices")
+    walk.shot("phone-2-kept")
+    walk.button("Remove iPhone").click()
+    expect(walk.dialog.get_by_text("Keys already copied stay on the phone.")).to_be_visible()
+    walk.button("Remove", walk.dialog).click()
+    walk.says("iPhone removed")
+    expect(page.get_by_text("Last used")).to_have_count(0)
+
+
+def drop_a_file(walk, folder):
+    """A share file made here and dropped back on the page."""
+    page, words = walk.page, "correct horse battery"
+    walk.button("Make a share file").click()
+    for field in walk.dialog.locator("input[type=password]").all():
+        field.fill(words)
+    walk.button("Make the file").click()
+    with page.expect_download() as download:
+        walk.button("Save file").click()
+    path = folder / "keys.qms"
+    download.value.save_as(path)
+    walk.button("Close", walk.dialog.locator(".actions")).click()
+    drop = """([name, bytes]) => {
+        const data = new DataTransfer();
+        data.items.add(new File([new Uint8Array(bytes)], name));
+        for (const type of ['dragover', 'drop'])
+            document.body.dispatchEvent(new DragEvent(type, {
+                dataTransfer: data, bubbles: true, cancelable: true}));
+    }"""
+    page.evaluate(drop, ["notes.pdf", [1]])
+    walk.says("Only a QuotaMesh share file can be dropped here")
+    expect(page.locator("dialog[open]")).to_have_count(0)
+    page.evaluate(drop, ["keys.qms", list(path.read_bytes())])
+    expect(walk.dialog.get_by_text("keys.qms")).to_be_visible()
+    walk.shot("file-dropped", full=False)
+    walk.dialog.get_by_label("Passphrase").fill(words)
+    walk.button("Add the keys").click()
+    walk.says("You already have everything in this file")
+
+
+def app_share_file(walk, app, folder):
+    """In the desktop app: send the saved file, and take one that was opened with the app."""
+    page, words = walk.page, "correct horse battery"
+    dialogs = app.state.desktop = DesktopDialogs()
+    dialogs.save = folder / "saved.qms"
+    for system, label in (("mac", "Send with AirDrop"), ("windows", "Show in folder")):
+        dialogs.system, dialogs.sent = system, None
+        page.reload()
+        walk.button("Make a share file").click()
+        for field in walk.dialog.locator("input[type=password]").all():
+            field.fill(words)
+        walk.button("Save file").click()
+        walk.button(label).click()
+        expect(page.locator("[aria-busy]")).to_have_count(0)
+        assert dialogs.sent == dialogs.save
+        walk.shot(f"file-saved-{system}", full=False)
+        if system == "windows":
+            dialogs.save.rename(folder / "moved.qms")
+            walk.button(label).click()
+            walk.says("Find the file where you saved it")
+        walk.button("Done").click()
+    assert dialogs.offer_share_file(folder / "moved.qms")
+    page.evaluate("QM.openShare({waiting: true})")
+    page.evaluate("QM.openShare({waiting: true})")  # A second file replaces the first.
+    expect(page.locator("dialog[open]")).to_have_count(1)
+    expect(walk.dialog.get_by_label("Passphrase")).to_be_focused()
+    walk.shot("file-opened-with-app", full=False)
+    page.keyboard.type("not the right words")
+    walk.expected = 1
+    page.keyboard.press("Enter")
+    expect(page.locator("#toast.bad")).to_be_visible()
+    walk.dialog.get_by_label("Passphrase").fill(words)
+    walk.button("Add the keys").click()
+    walk.says("You already have everything in this file")
+    expect(page.locator("dialog[open]")).to_have_count(0)
+    assert not dialogs.share_waits()
+
+
+def devices_journey(browser, shots, label="", **options):
+    with TemporaryDirectory(prefix="quotamesh-browser-", ignore_cleanup_errors=True) as directory:
+        root = Path(directory).resolve()
+        app = create_app(root / "data", httpx.MockTransport(StandIns()))
+        with serve(app, free_port()) as link:
+            context = browser.new_context(**options)
+            other = OtherDevices(context)
+            folder = shots and shots / f"devices{label}"
+            if folder:
+                folder.mkdir(exist_ok=True)
+            walk = Walk(context.new_page(), folder)
+            walk.page.goto(link)
+            origin = link.split("/bootstrap")[0]
+            for name in ("Router", "Mail"):
+                reply = context.request.post(
+                    origin + "/api/secrets",
+                    data={"name": name, "value": f"made-up-{name}"},
+                    headers={"Origin": origin},
+                )
+                assert reply.ok, reply.text()
+            walk.page.reload()
+            walk.go("Devices")
+            walk.shot("devices")
+            connect_computers(walk, other)
+            sizes = walk.page.evaluate("[document.documentElement.scrollWidth, innerWidth]")
+            assert sizes[0] <= sizes[1], sizes
+            cancel_and_answer(walk, other)
+            keep_a_phone(walk, other)
+            drop_a_file(walk, root)
+            app_share_file(walk, app, root)
+            assert not walk.problems, walk.problems
+            context.close()
+
+
 def demo_journey(browser, app, port, shots):
     with serve(app, port) as link:
         context = browser.new_context(color_scheme="dark")
@@ -383,6 +720,15 @@ def main():
             print("First run, use another key, connect, undo, recharge, keys, settings: passed")
             desktop_journey(browser, shots)
             print("Desktop app: first scan, recovery file, copy, folder dialog: passed")
+            devices_journey(browser, shots, viewport={"width": 1180, "height": 860})
+            devices_journey(
+                browser,
+                shots,
+                "-phone-dark",
+                viewport={"width": 390, "height": 800},
+                color_scheme="dark",
+            )
+            print("Connect a computer, keep a phone, share files: passed")
             demo_journey(browser, demo, port, shots)
             print("Demo, dark and phone layouts: passed")
             browser.close()
