@@ -92,6 +92,7 @@ textarea { display: block; resize: vertical; font-family: ui-monospace, Menlo, m
 .button.primary:active { background: var(--accent-strong); border-color: var(--accent-strong); }
 .button.quiet { min-width: 60px; padding: 0 8px; border-color: transparent; background: none; color: var(--accent); }
 .button.large { min-height: 50px; width: 100%; }
+.button.danger { color: var(--bad); }
 .button:disabled { opacity: .55; }
 form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 .field { display: grid; gap: 6px; }
@@ -107,6 +108,17 @@ form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 .name span { color: var(--muted); font-size: .9rem; }
 .value { display: grid; gap: 6px; padding: 8px 6px 6px 0; }
 .value textarea { resize: none; max-height: 220px; background: var(--raised); border-color: var(--line); overflow-wrap: anywhere; word-break: break-all; }
+.card { display: grid; gap: 12px; padding: 14px 16px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+details.card { display: block; padding: 0 16px; }
+#keys + .card { margin-top: 8px; }
+details.card[open] { padding-bottom: 16px; }
+details.card > * + * { margin-top: 12px; }
+details.card > summary + * { margin-top: 0; }
+summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; font-weight: 600; cursor: pointer; }
+summary::-webkit-details-marker { display: none; }
+summary::after { content: ""; width: 8px; height: 8px; margin-right: 4px; border: solid var(--muted); border-width: 0 2px 2px 0; transform: translateY(-2px) rotate(45deg); }
+details[open] > summary::after { transform: translateY(2px) rotate(225deg); }
+
 .empty { padding: 48px 16px; text-align: center; color: var(--muted); }
 .closed { padding-top: 22vh; text-align: center; display: grid; gap: 10px; }
 .closed:focus { outline: none; }

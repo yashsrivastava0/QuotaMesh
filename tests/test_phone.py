@@ -1,9 +1,10 @@
-"""The short-lived page a phone opens from a QR code. Synthetic keys only."""
+"""The page a phone opens from a QR code, once or for longer. Synthetic keys only."""
 
 from __future__ import annotations
 
 import logging
 import re
+import sqlite3
 import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -16,7 +17,7 @@ from test_recognize import CLAUDE, GOOGLE, HEX, fake
 
 from quotamesh import phone as phone_module
 from quotamesh.library import Library, LibraryError, NotFound
-from quotamesh.phone import COOKIE, MAX_BODY, MAX_WRONG, Phone
+from quotamesh.phone import COOKIE, KEPT_DAYS, MAX_BODY, MAX_PHONES, MAX_WRONG, Phone, days_ago
 from quotamesh.scan import read_pasted
 from quotamesh.store import Store
 
@@ -55,6 +56,10 @@ def link(phone, **options):
     return phone.open("testserver", 443, **options)["url"].replace(":443", "")
 
 
+IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 Safari/604.1"
+YEAR = 365
+
+
 @pytest.fixture
 async def safari(phone):
     """A phone that has just scanned the code."""
@@ -70,7 +75,7 @@ async def test_the_link_opens_the_page_once(phone):
         reply = await client.get(url)
         assert (reply.status_code, reply.headers["location"]) == (303, "/phone")
         cookie = reply.headers["set-cookie"]
-        for part in ("HttpOnly", "Secure", "SameSite=strict", "Path=/", f"{COOKIE}="):
+        for part in ("HttpOnly", "Secure", "SameSite=lax", "Path=/", f"{COOKIE}="):
             assert part in cookie
         assert url.split("t=")[1] not in cookie
         assert (await client.get("/phone")).status_code == 200
@@ -263,3 +268,243 @@ async def test_the_page_is_static_and_strict(safari):
     script = (ui / "phone.js").read_text("utf-8")
     for unsafe in ("innerHTML", "outerHTML", "insertAdjacentHTML", "localStorage", "eval("):
         assert unsafe not in script
+
+
+# --- A phone that stays connected -----------------------------------------------------------
+
+
+@pytest.fixture
+async def kept(safari):
+    """A phone that scanned the code and asked to stay connected."""
+    reply = await safari.post("/phone/keep", json={}, headers={"User-Agent": IPHONE})
+    assert reply.status_code == 200 and reply.json() == {"kept": True}
+    yield safari
+
+
+def rows(phone):
+    with phone.sharing.app.state.library.store.connection() as conn:
+        return [dict(row) for row in conn.execute("SELECT * FROM paired_phones ORDER BY id")]
+
+
+def seen(phone, days):
+    """As if every phone was kept long ago and last used this many days ago."""
+    with phone.sharing.app.state.library.store.connection() as conn:
+        conn.execute("UPDATE paired_phones SET paired_at=?,seen_at=?", (days_ago(YEAR), days))
+
+
+async def test_a_kept_phone_stays_when_the_code_is_gone(safari, phone, library):
+    token = safari.cookies[COOKIE]
+    before = phone.sharing.app.state.activity.count
+    reply = await safari.post("/phone/keep", headers={"User-Agent": IPHONE})
+    cookie = reply.headers["set-cookie"]
+    for part in ("HttpOnly", "Secure", "SameSite=lax", "Path=/", f"Max-Age={90 * 86400}"):
+        assert part in cookie
+    assert phone.view() is None  # The visit and its code are over.
+    assert phone.sharing.app.state.activity.count == before + 1
+    [saved] = phone.phones()
+    assert set(saved) == {"id", "name", "paired_at", "seen_at"} and saved["name"] == "iPhone"
+    assert token not in str(rows(phone)) and token not in reply.text
+    files = library.store.path.parent.glob("quotamesh.db*")
+    assert not any(token.encode() in file.read_bytes() for file in files)
+
+    phone.open("testserver", 443)
+    phone.close()
+    data = (await safari.get("/phone/keys")).json()
+    assert data["seconds_left"] is None and len(data["keys"]) == 2
+    assert (await safari.get("/phone")).status_code == 200
+    assert (await safari.post("/phone/keys/1/value")).json()["value"] in {CLAUDE, SERPER}
+    assert (await safari.post("/phone/send", json={"text": GOOGLE})).status_code == 201
+
+
+async def test_a_kept_phone_leaves_a_new_code_for_another_phone(kept, phone):
+    url = link(phone)
+    again = await kept.get(url)
+    assert (again.status_code, again.headers["location"]) == (303, "/phone")
+    assert "set-cookie" not in again.headers
+    assert (await kept.get("/phone/keys")).json()["seconds_left"] is None
+    assert len(rows(phone)) == 1 and phone.view()["opened"] is False
+    async with browser(phone) as other:
+        assert (await other.get(url)).status_code == 303
+        assert (await other.get("/phone/keys")).json()["seconds_left"] > 0
+        assert (await kept.post("/phone/keep")).status_code == 200  # Not a second row,
+        assert phone.view()["opened"] is True  # and the other visit goes on.
+        assert (await kept.post("/phone/leave")).status_code == 200
+        assert (await other.get("/phone/keys")).status_code == 200
+    assert rows(phone) == []
+
+
+async def test_a_lost_answer_does_not_matter(safari, phone):
+    """The computer saved the phone, but the phone still has its short cookie."""
+    short = safari.cookies[COOKIE]
+    await safari.post("/phone/keep")
+    async with browser(phone) as same:
+        same.cookies.set(COOKIE, short, domain="testserver.local")
+        first = await same.get("/phone/keys")
+        assert f"Max-Age={90 * 86400}" in first.headers["set-cookie"]
+        assert "set-cookie" not in (await same.get("/phone/keys")).headers
+        assert f"Max-Age={90 * 86400}" in (await same.post("/phone/keep")).headers["set-cookie"]
+    assert len(rows(phone)) == 1
+
+
+@pytest.mark.parametrize("path", ["/phone/keep", "/phone/leave"])
+async def test_only_the_page_itself_keeps_or_disconnects(safari, phone, path):
+    for headers in ({"Origin": "https://evil.example"}, {"Sec-Fetch-Site": "same-site"}):
+        assert (await safari.post(path, headers=headers)).status_code == 403
+    assert (await safari.get(path)).status_code == 405
+    async with browser(phone) as stranger:
+        assert (await stranger.post(path)).status_code == 401
+        stranger.cookies.set(COOKIE, "guess", domain="testserver.local")
+        assert (await stranger.post(path)).status_code == 401
+    assert rows(phone) == [] and phone.view()["opened"] is True
+
+
+async def test_a_phone_removed_on_the_computer_is_out_at_once(kept, phone):
+    [saved] = phone.phones()
+    phone.forget(saved["id"])
+    assert phone.phones() == []
+    with pytest.raises(NotFound):
+        phone.forget(saved["id"])
+    for method, path in (
+        ("GET", "/phone"),
+        ("GET", "/phone/keys"),
+        ("POST", "/phone/keys/1/value"),
+        ("POST", "/phone/send"),
+        ("POST", "/phone/keep"),
+        ("POST", "/phone/leave"),
+    ):
+        reply = await kept.request(method, path, json={"text": GOOGLE})
+        assert reply.status_code == 401 and "set-cookie" not in reply.headers, path
+    assert rows(phone) == []
+    assert (await kept.get(link(phone))).status_code == 303  # A new code brings it back.
+    assert (await kept.get("/phone/keys")).json()["seconds_left"] > 0
+
+
+async def test_disconnecting_on_the_phone(kept, phone):
+    before = phone.sharing.app.state.activity.count
+    reply = await kept.post("/phone/leave")
+    assert reply.status_code == 200 and "Max-Age=0" in reply.headers["set-cookie"]
+    assert rows(phone) == [] and phone.sharing.app.state.activity.count == before + 1
+    assert (await kept.get("/phone/keys")).status_code == 401
+
+
+async def test_leaving_without_keeping_ends_the_visit(safari, phone):
+    assert (await safari.post("/phone/leave")).status_code == 200
+    assert phone.view() is None
+
+
+async def test_the_cookie_is_renewed_once_a_day(kept, phone):
+    await kept.get("/phone/keys")
+    changes = phone.sharing.app.state.activity.count
+    for days, renewed in ((0.9, False), (1.1, True), (KEPT_DAYS - 1, True)):
+        seen(phone, days_ago(days))
+        old = phone.phones()[0]["seen_at"]
+        reply = await kept.get("/phone/keys")
+        assert reply.status_code == 200
+        assert (f"Max-Age={90 * 86400}" in reply.headers.get("set-cookie", "")) is renewed
+        assert (phone.phones()[0]["seen_at"] > old) is renewed
+        assert "set-cookie" not in (await kept.get("/phone/keys")).headers
+    assert phone.sharing.app.state.activity.count == changes + 2
+
+
+async def test_a_phone_not_used_for_long_is_disconnected(kept, phone):
+    seen(phone, days_ago(KEPT_DAYS + 0.01))
+    assert (await kept.get("/phone/keys")).status_code == 401
+    assert phone.phones() == [] and rows(phone) == []
+
+
+async def test_a_clock_that_was_ahead_keeps_nobody_longer(kept, phone):
+    seen(phone, days_ago(-YEAR))
+    assert phone.phones()[0]["seen_at"] <= days_ago(0)
+    seen(phone, days_ago(-YEAR))
+    assert "set-cookie" in (await kept.get("/phone/keys")).headers
+    assert rows(phone)[0]["seen_at"] <= days_ago(0)
+
+
+@pytest.mark.parametrize(
+    ("agent", "name"),
+    [
+        (IPHONE, "iPhone"),
+        ("Mozilla/5.0 (iPad; CPU OS 12_5 like Mac OS X)", "iPad"),
+        ("Mozilla/5.0 (Linux; Android 16; Pixel 9) Chrome/140 Mobile", "Android phone"),
+        ("<b>Something else</b>", "Phone"),
+        ("", "Phone"),
+    ],
+)
+async def test_the_name_comes_from_a_short_list(safari, phone, agent, name):
+    await safari.post("/phone/keep", headers={"User-Agent": agent})
+    assert phone.phones()[0]["name"] == name
+
+
+async def test_only_so_many_phones(safari, phone, library):
+    with library.store.connection() as conn:
+        for number in range(MAX_PHONES):
+            conn.execute(
+                "INSERT INTO paired_phones(name,token,paired_at,seen_at) VALUES('iPhone',?,?,?)",
+                (str(number), days_ago(YEAR), days_ago(5)),
+            )
+    full = await safari.post("/phone/keep")
+    assert full.status_code == 400 and "Remove one" in full.json()["error"]["message"]
+    assert (await safari.get("/phone/keys")).json()["seconds_left"] > 0  # The visit goes on.
+    with library.store.connection() as conn:
+        conn.execute("UPDATE paired_phones SET seen_at=? WHERE token='3'", (days_ago(100),))
+    assert (await safari.post("/phone/keep")).status_code == 200  # In place of the unused one.
+    assert len(phone.phones()) == MAX_PHONES
+
+
+async def test_keeping_and_closing_at_the_same_moment(phone):
+    """Either the phone is kept, or the page closed. Never both, never neither."""
+    for _ in range(25):
+        token = phone._spend(link(phone).split("t=")[1])[0]
+        start = threading.Barrier(4)
+
+        def together(action, start=start):
+            start.wait()
+            action()
+
+        actions = [lambda token=token: phone._save_phone(token, "iPhone")] * 3 + [phone.close]
+        threads = [threading.Thread(target=together, args=(action,)) for action in actions]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        assert phone.view() is None and len(rows(phone)) <= 1
+        async with browser(phone) as client:
+            client.cookies.set(COOKIE, token, domain="testserver.local")
+            answer = await client.get("/phone/keys")
+        assert answer.status_code == (200 if rows(phone) else 401)
+        for row in rows(phone):
+            phone.forget(row["id"])
+
+
+async def test_a_database_problem_leaves_the_visit_open(safari, phone, monkeypatch):
+    def broken(conn):
+        raise sqlite3.OperationalError("disk full")
+
+    monkeypatch.setattr(phone, "_drop_old", broken)
+    with pytest.raises(sqlite3.OperationalError):
+        await safari.post("/phone/keep")
+    monkeypatch.undo()
+    assert (await safari.get("/phone/keys")).json()["seconds_left"] > 0
+    assert (await safari.post("/phone/keep")).status_code == 200
+
+
+async def test_a_wrong_cookie_costs_one_digest_and_one_lookup(kept, phone, library, monkeypatch):
+    digests, queries = [], []
+    real = phone._digest
+    monkeypatch.setattr(phone, "_digest", lambda token: digests.append(token) or real(token))
+    with library.store.connection() as conn:
+        plan = conn.execute("EXPLAIN QUERY PLAN SELECT id FROM paired_phones WHERE token=?", ("x",))
+        assert "USING" in plan.fetchone()["detail"]
+        conn.set_trace_callback(queries.append)
+        request = SimpleNamespace(cookies={COOKIE: "x" * 5000})
+        assert phone._visitor(request) is None
+        assert phone._visitor(SimpleNamespace(cookies={})) is None
+        conn.set_trace_callback(None)
+    assert len(digests) == 1 and len(queries) == 1
+
+
+async def test_the_demo_keeps_no_phone(phone, tmp_path):
+    phone.sharing.app.state.demo_folder = tmp_path
+    async with browser(phone) as client:
+        assert (await client.post("/phone/keep")).status_code == 401
+    assert phone.phones() == []

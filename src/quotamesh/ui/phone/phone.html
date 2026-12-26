@@ -22,9 +22,20 @@
   </div>
   <section id="copy">
     <h1 class="visually-hidden">Copy a key</h1>
+    <div class="card" id="keep" hidden>
+      <p class="small">To come back without a new code, keep this phone connected. Anyone who can unlock it can then copy the keys while on the same network, until it is removed on the computer.</p>
+      <button type="button" class="button large" id="keep-button">Keep this phone connected</button>
+    </div>
     <input type="search" id="search" placeholder="Search keys" aria-label="Search keys" enterkeyhint="search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false">
     <p class="muted small" id="where" hidden></p>
     <div id="keys"><p class="empty">Loading keys…</p></div>
+    <details class="card" id="kept" hidden>
+      <summary>This phone stays connected</summary>
+      <p class="small" id="save-apple" hidden>To find this page again, tap Share, then <strong>Add Bookmark</strong> or <strong>Add to Home Screen</strong>. In newer versions Share is behind the … button. If you see <strong>Open as Web App</strong>, turn it off: a web app keeps its own data, apart from this browser, and may ask for a new code.</p>
+      <p class="small" id="save-other" hidden>To find this page again, open the browser’s menu and add a bookmark, or add the page to the Home screen.</p>
+      <p class="small">It works on your own Wi-Fi while sharing is on. Open it only there. If it stops opening, scan a new code. After 90 days without use it disconnects by itself.</p>
+      <button type="button" class="button large danger" id="leave-button">Disconnect this phone</button>
+    </details>
   </section>
   <section id="send" hidden>
     <h1>Send a key to the computer</h1>
@@ -41,7 +52,7 @@
   </section>
 </main>
 <main class="closed" id="closed" tabindex="-1" hidden>
-  <h1>This page has closed</h1>
+  <h1 id="closed-title">This page has closed</h1>
   <p>On your computer, make a new code and scan it.</p>
 </main>
 <p class="toast" id="toast" role="status" hidden></p>

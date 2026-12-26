@@ -13,9 +13,15 @@
     element.append(...children.filter(Boolean));
     return element;
   };
+  const REFRESH = 30000;
   let keys = [];
   let closesAt = 0;
   let closed = false;
+  let kept = false; // stays connected, so nothing counts down
+  let asked = 0; // an answer to an earlier question is out of date
+  let waiting = 0;
+  let ending = false;
+  let drawn; // what the list shows now
 
   // --- Closing -------------------------------------------------------------------------------
 
@@ -23,17 +29,30 @@
     if (closed) return;
     closed = true;
     clearInterval(ticking);
+    clearInterval(refreshing);
     keys = [];
     get('page').remove(); // the list, any shown value and typed text leave the phone's screen
     get('clock').hidden = true;
     get('toast').hidden = true;
+    if (kept) get('closed-title').textContent = 'This phone is not connected';
     get('closed').hidden = false;
     get('closed').focus();
+  };
+  // The time is over. Only another tab can have kept this phone connected meanwhile.
+  const timeOver = async () => {
+    closesAt = 0;
+    ending = true;
+    get('page').hidden = get('clock').hidden = get('toast').hidden = true;
+    await Promise.race([load(), new Promise(done => setTimeout(done, 4000))]).catch(() => {});
+    if (closed) return;
+    if (!kept) return close();
+    ending = false;
+    get('page').hidden = false;
   };
   const tick = () => {
     if (!closesAt) return;
     const left = Math.ceil((closesAt - Date.now()) / 1000);
-    if (left <= 0) return close();
+    if (left <= 0) return timeOver();
     const clock = get('clock');
     clock.textContent = `Closes in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
     clock.classList.toggle('soon', left <= 60);
@@ -155,25 +174,86 @@
     get('keys').replaceChildren(...(parts.length ? parts : [h('p', {class: 'empty'}, nothing)]));
   };
 
+  const showStay = () => {
+    get('keep').hidden = kept;
+    get('kept').hidden = !kept;
+    if (kept) get('clock').hidden = true;
+  };
   const load = async () => {
-    const reply = await api('/keys');
-    if (closed) return;
+    const mine = ++asked;
+    waiting += 1;
+    let reply;
+    try {
+      reply = await api('/keys');
+    } finally {
+      waiting -= 1;
+    }
+    if (closed || mine !== asked) return;
     keys = reply.keys;
-    closesAt = Date.now() + reply.seconds_left * 1000;
+    kept = reply.seconds_left === null;
+    closesAt = kept ? 0 : Date.now() + reply.seconds_left * 1000;
+    showStay();
     get('where').textContent = reply.computer ? `${keys.length === 1 ? '1 key' : `${keys.length} keys`} on ${reply.computer}` : '';
     get('where').hidden = !reply.computer;
-    const chosen = get('owner').value;
-    get('owner').replaceChildren(h('option', {value: ''}, 'Not set'), ...reply.owners.map(owner => h('option', {value: owner}, owner)));
-    get('owner').value = reply.owners.includes(chosen) ? chosen : '';
-    get('owner-field').hidden = !reply.owners.length;
+    // Only what changed is drawn again: an open menu or a shown value stays as it is.
+    const known = [...get('owner').options].slice(1).map(option => option.value);
+    if (known.join('\n') !== reply.owners.join('\n')) {
+      const chosen = get('owner').value;
+      get('owner').replaceChildren(h('option', {value: ''}, 'Not set'), ...reply.owners.map(owner => h('option', {value: owner}, owner)));
+      get('owner').value = reply.owners.includes(chosen) ? chosen : '';
+      get('owner-field').hidden = !reply.owners.length;
+    }
     tick();
-    draw();
+    const now = JSON.stringify(keys);
+    if (now !== drawn) draw();
+    drawn = now;
+  };
+  const failed = error => {
+    if (closed) return;
+    get('where').textContent = error.message;
+    get('where').hidden = !keys.length;
+    if (keys.length) return;
+    drawn = undefined;
+    get('keys').replaceChildren(h('p', {class: 'empty'}, error.message, ' ', h('button', {type: 'button', class: 'button quiet', onclick: reload}, 'Try again')));
   };
   const reload = () => load().catch(error => {
-    if (closed) return;
+    failed(error);
     toast(error.message, true);
-    if (!keys.length) get('keys').replaceChildren(h('p', {class: 'empty'}, error.message, ' ', h('button', {type: 'button', class: 'button quiet', onclick: reload}, 'Try again')));
   });
+  const refreshing = setInterval(() => {
+    if (!document.hidden && !waiting) load().catch(failed);
+  }, REFRESH);
+
+  // --- Staying connected ---------------------------------------------------------------------
+
+  const press = (name, action) => get(name).addEventListener('click', async () => {
+    get(name).disabled = true;
+    try {
+      await action();
+    } catch (error) {
+      toast(error.message, true);
+    } finally {
+      if (!closed) get(name).disabled = false;
+    }
+  });
+  press('keep-button', async () => {
+    await api('/keep', {});
+    kept = true;
+    closesAt = 0;
+    showStay();
+    // How to find the page again matters now. Later it is at the end of the list.
+    get('search').before(get('kept'));
+    get('kept').open = true;
+    get('kept').firstElementChild.focus();
+    reload();
+  });
+  press('leave-button', async () => {
+    await api('/leave', {});
+    close();
+  });
+  const apple = /iPhone|iPad|Macintosh/.test(navigator.userAgent);
+  get('save-apple').hidden = !apple;
+  get('save-other').hidden = apple;
 
   // --- Page ----------------------------------------------------------------------------------
 
@@ -208,7 +288,7 @@
   document.addEventListener('visibilitychange', () => {
     if (closed) return;
     if (document.hidden) draw(); // puts every shown value away
-    else reload(); // the computer may have closed the page meanwhile
+    else if (!ending) reload(); // the computer may have closed the page meanwhile
   });
   reload();
 }
