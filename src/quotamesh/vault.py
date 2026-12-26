@@ -31,6 +31,8 @@ KEYCHAIN_SERVICE = "QuotaMesh"
 KEY_FILE = "vault.key"
 SEALED = "v1:"
 RECOVERY_FORMAT = "quotamesh-recovery"
+SHARE_FORMAT = "quotamesh-share"
+FILE_NAMES = {RECOVERY_FORMAT: "recovery", SHARE_FORMAT: "share"}
 MIN_PASSPHRASE = 8
 # Scrypt cost for the recovery passphrase: about 128 MB and well under a second.
 SCRYPT = {"n": 2**17, "r": 8, "p": 1}
@@ -92,6 +94,14 @@ class Vault:
     def master_key(self) -> bytes:
         """Only for writing the recovery file."""
         return self._master
+
+
+def portable_digest(text: str) -> str:
+    """Recognises the same value on another computer, whose vault key is different.
+
+    Not keyed, so it is only ever saved encrypted and only ever sent to a paired computer.
+    """
+    return hashlib.sha256(b"quotamesh-share v1\0" + text.encode("utf-8")).hexdigest()
 
 
 def keychain_enabled() -> bool:
@@ -180,14 +190,14 @@ def _recovery_cipher(passphrase: str, salt: bytes, cost: dict[str, int]) -> AESG
     return AESGCM(kdf.derive(passphrase.encode("utf-8")))
 
 
-def write_recovery(payload: dict, passphrase: str) -> bytes:
-    """Encrypt the master key and saved keys under a passphrase, for a file kept elsewhere."""
+def write_recovery(payload: dict, passphrase: str, kind: str = RECOVERY_FORMAT) -> bytes:
+    """Encrypt a recovery or share file under a passphrase, for use somewhere else."""
     if len(passphrase) < MIN_PASSPHRASE:
         raise ValueError(f"Use a passphrase of at least {MIN_PASSPHRASE} characters.")
     salt, nonce = secrets.token_bytes(16), secrets.token_bytes(12)
-    header = {"format": RECOVERY_FORMAT, "version": 1, "scrypt": SCRYPT}
+    header = {"format": kind, "version": 1, "scrypt": SCRYPT}
     cipher = _recovery_cipher(passphrase, salt, SCRYPT)
-    sealed = cipher.encrypt(nonce, json.dumps(payload).encode(), RECOVERY_FORMAT.encode())
+    sealed = cipher.encrypt(nonce, json.dumps(payload).encode(), kind.encode())
     body = {
         name: base64.b64encode(raw).decode("ascii")
         for name, raw in (("salt", salt), ("nonce", nonce), ("data", sealed))
@@ -195,22 +205,23 @@ def write_recovery(payload: dict, passphrase: str) -> bytes:
     return json.dumps(header | body, indent=1).encode()
 
 
-def read_recovery(content: bytes, passphrase: str) -> dict:
+def read_recovery(content: bytes, passphrase: str, kind: str = RECOVERY_FORMAT) -> dict:
+    name = FILE_NAMES[kind]
     try:
         outer = json.loads(content)
         cost = outer["scrypt"]
         # Bound the cost so a crafted file cannot exhaust memory.
         if (
-            outer["format"] != RECOVERY_FORMAT
+            outer["format"] != kind
             or outer["version"] != 1
             or not (2 <= cost["n"] <= 2**20 and 1 <= cost["r"] <= 16 and 1 <= cost["p"] <= 4)
         ):
-            raise VaultError("This is not a QuotaMesh recovery file.")
+            raise VaultError(f"This is not a QuotaMesh {name} file.")
         salt, nonce, data = (base64.b64decode(outer[k]) for k in ("salt", "nonce", "data"))
         cipher = _recovery_cipher(passphrase, salt, cost)
     except (ValueError, KeyError, TypeError, binascii.Error):
-        raise VaultError("This is not a QuotaMesh recovery file.") from None
+        raise VaultError(f"This is not a QuotaMesh {name} file.") from None
     try:
-        return json.loads(cipher.decrypt(nonce, data, RECOVERY_FORMAT.encode()))
+        return json.loads(cipher.decrypt(nonce, data, kind.encode()))
     except InvalidTag:
-        raise VaultError("Wrong passphrase, or the recovery file is damaged.") from None
+        raise VaultError(f"Wrong passphrase, or the {name} file is damaged.") from None

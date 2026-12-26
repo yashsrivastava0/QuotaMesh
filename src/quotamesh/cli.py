@@ -276,6 +276,54 @@ def restore(file: Path) -> None:
     console.print(f"Added {result['added']} of {result['total']} keys from the file.", markup=False)
 
 
+@app.command()
+def share(
+    file: Path,
+    search: Annotated[str, typer.Argument(help="Only keys whose name has this text")] = "",
+) -> None:
+    """Write a passphrase-protected file with your keys, for another computer of yours."""
+    from quotamesh.library import Library, LibraryError
+    from quotamesh.share import write_file
+
+    if file.exists():
+        console.print(f"{file} already exists. Choose a new file name.", markup=False)
+        raise typer.Exit(1)
+    library = Library(open_store())
+    chosen = [k["id"] for k in library.all_keys() if search.lower() in k["label"].lower()]
+    passphrase = typer.prompt(
+        f"Passphrase (at least {MIN_PASSPHRASE} characters)",
+        hide_input=True,
+        confirmation_prompt=True,
+    )
+    try:
+        file.write_bytes(write_file(library, passphrase, chosen if search else None))
+    except (LibraryError, ValueError, OSError) as exc:
+        console.print(f"Could not write the share file: {exc}", markup=False)
+        raise typer.Exit(1) from None
+    console.print(
+        f"Saved {file}. Send it with AirDrop, Bluetooth, a USB stick or anything else, then run "
+        "`quotamesh receive <file>` there or open it on the Devices page.",
+        markup=False,
+    )
+
+
+@app.command()
+def receive(file: Path) -> None:
+    """Add the keys of a share file from another computer of yours."""
+    from quotamesh.library import Library, LibraryError
+    from quotamesh.share import merge, read_file
+
+    try:
+        payload = read_file(file.read_bytes(), typer.prompt("Passphrase", hide_input=True))
+        result = merge(Library(open_store()), payload)
+    except (LibraryError, VaultError, OSError) as exc:
+        console.print(f"Could not open the share file: {exc}", markup=False)
+        raise typer.Exit(1) from None
+    console.print(
+        f"Added {_count(result['added'], 'key')}, updated {result['updated']}.", markup=False
+    )
+
+
 def _count(number: int, word: str) -> str:
     return f"{number} {word}" + ("" if number == 1 else "s")
 

@@ -404,17 +404,18 @@ class Library:
             )
             if "owner" in values:
                 # Its keys follow, except those already marked as belonging to somebody else.
+                now = utc_now()
                 conn.execute(
-                    "UPDATE credentials SET owner=? WHERE deleted_at IS NULL AND owner IS ? "
+                    "UPDATE credentials SET owner=?,edited_at=? WHERE deleted_at IS NULL AND owner IS ? "
                     "AND id IN (SELECT credential_id FROM sightings WHERE project_id=? "
                     "AND gone_at IS NULL)",
-                    (values["owner"], project["owner"], identifier),
+                    (values["owner"], now, project["owner"], identifier),
                 )
                 conn.execute(
-                    "UPDATE credentials SET owner=? WHERE deleted_at IS NULL AND owner IS NULL "
+                    "UPDATE credentials SET owner=?,edited_at=? WHERE deleted_at IS NULL AND owner IS NULL "
                     "AND id IN (SELECT credential_id FROM sightings WHERE project_id=? "
                     "AND gone_at IS NULL)",
-                    (values["owner"], identifier),
+                    (values["owner"], now, identifier),
                 )
 
     def project_token(self, identifier: int) -> str:
@@ -574,6 +575,8 @@ class Library:
         if not values:
             return
         values["updated_at"] = utc_now()
+        if set(changes) - {"credit_usd"}:  # Credit is counted per computer, so it is not shared.
+            values["edited_at"] = values["updated_at"]
         with self.store.connection() as conn:
             conn.execute(
                 "UPDATE credentials SET " + ",".join(k + "=?" for k in values) + " WHERE id=?",

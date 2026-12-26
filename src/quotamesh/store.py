@@ -27,11 +27,12 @@ from quotamesh.vault import (
     keychain_enabled,
     load_master,
     mask,
+    portable_digest,
     save_master,
 )
 
 LOG = logging.getLogger("quotamesh")
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 
 def utc_now() -> str:
@@ -361,6 +362,11 @@ class Store:
                 conn.execute("PRAGMA user_version=6")
             else:
                 self.vault = self._open_vault(conn)
+            if version < 7:
+                if not conn.in_transaction:
+                    conn.execute("BEGIN IMMEDIATE")
+                self._migrate_sharing(conn)
+                conn.execute("PRAGMA user_version=7")
         if os.name != "nt":
             self.path.chmod(0o600)
 
@@ -451,6 +457,21 @@ class Store:
         )
         if upgrade and rows:
             self._set(conn, "scrub_pending", "1")
+
+    @staticmethod
+    def _migrate_sharing(conn: sqlite3.Connection) -> None:
+        """Schema v7: paired computers, and what is needed to agree with them about a key."""
+        for column in (
+            "edited_at TEXT",  # The last change a person made, here or on another computer.
+            "first_seen_at TEXT",  # When another computer first saved it; NULL for our own.
+            "share_id TEXT",  # Of a removed key: its portable digest, sealed.
+        ):
+            conn.execute("ALTER TABLE credentials ADD COLUMN " + column)
+        conn.execute("""CREATE TABLE devices (
+            id INTEGER PRIMARY KEY, device_id TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
+            cert TEXT NOT NULL, token TEXT NOT NULL, address TEXT, port INTEGER,
+            paired_at TEXT NOT NULL, synced_at TEXT, problem TEXT
+        )""")
 
     @staticmethod
     def _set(conn: sqlite3.Connection, key: str, value: str | None) -> None:
@@ -554,9 +575,7 @@ class Store:
 
     def _reject_duplicate(self, conn, provider, base_url, secret, env, exclude=0):
         if self._find_duplicate(conn, provider, base_url, secret, env, exclude) is not None:
-            raise DuplicateCredential(
-                "This key is already saved."
-            )
+            raise DuplicateCredential("This key is already saved.")
 
     def gateway_key(self) -> str:
         path = self.data_dir / "gateway-key"
@@ -788,10 +807,20 @@ class Store:
     def delete_credential(self, identifier):
         with self.connection() as conn:
             row = conn.execute(
-                "SELECT 1 FROM credentials WHERE id=? AND deleted_at IS NULL", (identifier,)
+                "SELECT s.secret_value FROM credentials c "
+                "LEFT JOIN secrets s ON s.credential_id=c.id "
+                "WHERE c.id=? AND c.deleted_at IS NULL",
+                (identifier,),
             ).fetchone()
             if not row:
                 raise LookupError("Credential not found")
+            if row["secret_value"] is not None:
+                # Paired computers remove it too, and can only recognise it by its value.
+                value = self.vault.open(row["secret_value"], f"credential:{identifier}")
+                conn.execute(
+                    "UPDATE credentials SET share_id=? WHERE id=?",
+                    (self.vault.seal(portable_digest(value), f"share:{identifier}"), identifier),
+                )
             # An old qm/ route that named this key goes with it.
             conn.execute("DELETE FROM profile_targets WHERE credential_id=?", (identifier,))
             conn.execute(
