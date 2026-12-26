@@ -15,6 +15,7 @@ from test_recognize import CLAUDE, fake
 from quotamesh import __version__
 from quotamesh.app import create_app
 from quotamesh.demo import create_demo
+from quotamesh.envfile import assignment, assignments
 from quotamesh.routes.dashboard import PAGES
 
 EMPTY = {
@@ -248,6 +249,24 @@ async def test_the_variable_name_of_a_key(browser, tmp_path):
         "serper": "SERPER_API_KEY",  # pasted, so the service's usual name
         "password": None,
     }
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "sk-proj-abc_DEF-123",
+        "postgres://user:pass@host:5432/db?sslmode=require&x=1",
+        "two words",
+        "has # a hash",
+        '"starts with a quote',
+        "it's got $HOME and \\ in it",
+        'both \'single\' and "double" \\ quotes',
+        "-----BEGIN KEY-----\nabc\n-----END KEY-----",
+    ],
+)
+def test_a_copied_env_line_reads_back_as_the_same_value(value):
+    [read] = assignments(assignment("NAME", value))
+    assert (read.name, read.value.reveal()) == ("NAME", value)
 
 
 async def test_copy_as_env_in_the_desktop_app(app, browser):

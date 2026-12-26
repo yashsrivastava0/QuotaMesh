@@ -71,6 +71,8 @@
       const words = [key.service_name, key.kind_name, key.owner, key.state_name, key.username, key.env_name, key.hint, 'key',
         ...key.places.flatMap(place => [place.project, place.name])].filter(Boolean).join(' ');
       add('Keys', 'key', key.label, words, () => QM.openKey(key.id), [key.service_name, key.state !== 'stored' && key.state_name].filter(Boolean).join(', '));
+      add('Copy', 'copy', `Copy ${key.label}`, `${words} clipboard`, () => QM.copyKey(key, null), 'Value only');
+      if (key.env_name) add('Copy', 'copy', `Copy ${key.label} as ${key.env_name}=value`, `${words} clipboard env line`, () => QM.copyKey(key, null, 'env'), 'For a .env file');
     }
     return found;
   }
@@ -79,9 +81,11 @@
   const SKIP = new Set(['a', 'an', 'the', 'my', 'me', 'show', 'find', 'please', 'with', 'of', 'for']);
 
   function search(query) {
-    const all = commands();
     const typed = query.toLowerCase().split(/[^\p{L}\p{N}_.-]+/u).filter(Boolean);
     const words = typed.filter(word => !SKIP.has(word));
+    // Copy entries repeat every key, so they appear only once "cop…" is typed.
+    const copying = words.some(word => word.length > 2 && 'copy'.startsWith(word));
+    const all = commands().filter(entry => entry.group !== 'Copy' || copying);
     if (!words.length) return all.filter(entry => ['Actions', 'Pages'].includes(entry.group)).slice(0, 12);
     const scored = [];
     for (const entry of all) {

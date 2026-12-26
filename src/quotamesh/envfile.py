@@ -148,6 +148,16 @@ def _value(raw: str) -> tuple[str | None, str | None]:
     return value, None
 
 
+def assignment(name: str, value: str) -> str:
+    """``NAME=value`` for a ``.env`` file, quoted when the value would not survive bare."""
+    if re.fullmatch(r"[A-Za-z0-9_.,:/+=@%~-]*", value):
+        return f"{name}={value}"
+    if "'" not in value:
+        return f"{name}='{value}'"
+    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+    return f'{name}="{escaped}"'
+
+
 def decode(content: str | bytes) -> str:
     """Return bounded text. Raises :class:`EnvFileError` for unreadable input."""
     if isinstance(content, bytes):

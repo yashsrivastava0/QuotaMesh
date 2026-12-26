@@ -267,12 +267,19 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
 
   QM.field = (label, control, help) => h('label', {class: 'field'}, h('span', null, label), control, help && h('small', null, help));
 
+  // The same quoting as `assignment` in envfile.py, for a line that goes into a .env file.
+  const envLine = (name, value) => {
+    if (/^[A-Za-z0-9_.,:/+=@%~-]*$/.test(value)) return `${name}=${value}`;
+    if (!value.includes("'")) return `${name}='${value}'`;
+    return `${name}="${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+  };
+
   // `as` 'env' copies the whole NAME=value line instead of the value alone.
   QM.copyKey = (key, button, as) => QM.act(button, async () => {
     // The desktop app copies by itself, so the value never reaches this page.
     if (QM.state.desktop) { await QM.api(`/api/desktop/keys/${key.id}/copy`, as ? {as} : {}); return; }
     const {value} = await QM.api(`/api/keys/${key.id}/reveal`, {});
-    await navigator.clipboard.writeText(as === 'env' ? `${key.env_name}=${value}` : value);
+    await navigator.clipboard.writeText(as === 'env' ? envLine(key.env_name, value) : value);
   }, as === 'env' ? `Copied ${key.env_name} and its value` : `Copied ${key.label}`);
 
   // --- What needs a person ---------------------------------------------------------------------

@@ -12,6 +12,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, Request
 from pydantic import Field
 
+from quotamesh.envfile import assignment
 from quotamesh.library import LibraryError, NotFound
 from quotamesh.recovery import export
 from quotamesh.routes.library import Body, Passphrase, in_browser
@@ -47,7 +48,7 @@ def copy_key(request: Request, identifier: int, body: CopyAs | None = None):
         name = library.env_name(identifier)
         if not name:
             raise LibraryError("This key has no variable name. Copy the value on its own.")
-        text = f"{name}={text}"
+        text = assignment(name, text)
     desktop_app(request).copy(text)
     return {"copied": True}
 

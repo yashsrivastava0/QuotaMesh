@@ -135,7 +135,7 @@
       key.reason && h('p', {class: 'notice bad'}, key.reason),
       key.limited.length ? h('p', {class: 'notice'}, 'Rate limited: ', key.limited.map((limit, index) => [index ? ', ' : '', limit.model === '*' ? 'all models' : limit.model, ' until ', new Date(limit.until).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'})])) : '',
       h('div', {class: 'secret-row'}, value, reveal, button('Copy', event => QM.copyKey(key, event.currentTarget), 'primary')),
-      key.env_name && h('div', {class: 'actions'}, button(`Copy as ${key.env_name}=value`, event => QM.copyKey(key, event.currentTarget, 'env'), 'quiet')),
+      key.env_name && h('div', {class: 'actions'}, button(`Copy as ${key.env_name}=value`, event => QM.copyKey(key, event.currentTarget, 'env'))),
       explain(key),
       old(key) && h('p', {class: 'muted small'}, 'QuotaMesh has had this key for over 90 days. If you have not changed it in a while, consider making a new one.'),
       key.service === 'unknown' && h('p', {class: 'notice'}, 'QuotaMesh could not tell which service this belongs to. Choose it below.'),
