@@ -682,14 +682,14 @@ class Library:
 
     def due_checks(self, now: datetime | None = None) -> list[int]:
         """Keys whose next check has come, oldest first."""
-        now = now or datetime.now(UTC)
+        moment = now.isoformat() if now else utc_now()
         with self.store.connection() as conn:
             return [
                 row[0]
                 for row in conn.execute(
                     "SELECT id FROM credentials WHERE deleted_at IS NULL AND enabled=1 "
                     "AND next_check_at IS NOT NULL AND next_check_at<=? ORDER BY next_check_at",
-                    (now.isoformat(),),
+                    (moment,),
                 )
             ]
 
