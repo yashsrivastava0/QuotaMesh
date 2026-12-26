@@ -182,6 +182,19 @@ async def test_activity_of_the_demo(demo):
     assert current["spark"][-1]["requests"] == totals["requests"]
 
 
+def test_a_project_with_a_limit_shows_what_it_spent(demo):
+    library = demo.state.library
+
+    def agent():
+        return next(p for p in library.projects() if p["name"] == "research-agent")
+
+    assert agent()["spent"] is None
+    library.update_project(agent()["id"], {"paid_daily_cap_usd": 1.0})
+    spent = agent()["spent"]
+    assert spent == library.spent(agent()["id"])
+    assert 0 < spent["daily"] <= spent["monthly"]
+
+
 async def test_state_has_the_version_spark_and_default_preferences(browser):
     current = await state(browser)
     assert current["version"] == __version__

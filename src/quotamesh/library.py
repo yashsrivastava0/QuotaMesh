@@ -1052,6 +1052,9 @@ class Library:
                 ],
                 "daily_limit_usd": row["paid_daily_cap_usd"],
                 "monthly_limit_usd": row["paid_monthly_cap_usd"],
+                "spent": self.spent(row["id"])
+                if (row["paid_daily_cap_usd"], row["paid_monthly_cap_usd"]) != (None, None)
+                else None,
                 "keys": [
                     {"id": key_id, "places": places}
                     for key_id, places in by_project[row["id"]].items()
