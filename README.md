@@ -144,10 +144,12 @@ copyable, but not checked.
 
 The **Devices** page keeps your own computers on the same keys, Windows and Mac alike:
 
-- **Pair two computers** once with a code. On the same network they then stay the same by themselves.
+- **Connect a computer** once: press its name, compare six digits, done. On the same network both then
+  stay the same by themselves.
 - **Send a share file** with AirDrop, Bluetooth, a USB stick or anything else. It is encrypted with a
   passphrase.
-- **Scan a QR code** with a phone to copy a key, or to send one to the computer. No app needed.
+- **Scan a QR code** with a phone to copy a key, or to send one to the computer. No app needed. The
+  phone can stay connected, so one scan is enough.
 
 All of it is off until you use it. [How it works, and what is not shared](docs/devices.md).
 
@@ -220,8 +222,8 @@ Anyone who can use your user account on this computer can read your keys.
 10. After Undo the project token stays valid, so programs that are still running keep working.
     A browser stays signed in for 180 days.
 11. Sign-in tokens of a Claude subscription are ignored on purpose. Use an API key.
-12. Paired computers compare keys only while both run on the same network. A phone gets a page for ten
-    minutes, not a synced copy.
+12. Paired computers compare keys only while both run on the same network. A phone gets a page on
+    your own network, not a synced copy.
 
 ## Upgrading from 0.2
 

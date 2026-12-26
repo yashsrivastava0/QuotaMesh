@@ -51,7 +51,8 @@ in `tests/` and use made-up keys and stand-in services, except the two
 | A key is removed on one | It goes from the other too, and a late computer does not bring it back | `test_removing_a_key_removes_it_from_the_other_computer_too`, `test_a_removed_key_that_a_late_computer_still_has_does_not_return` |
 | No shared network | A share file works by AirDrop, Bluetooth or USB, and is useless without its passphrase | `test_the_share_file_needs_its_passphrase` |
 | Somebody else on the network | Wrong codes, other certificates and unknown tokens get nothing | `test_devices.py` |
-| An iPhone without an app | A QR code opens a page once, for ten minutes | `test_phone.py` |
+| Two new computers | Pressing a name and comparing six digits is enough, and nothing is saved before both confirm | `test_meet.py` |
+| An iPhone without an app | A QR code opens a page once, for ten minutes, or until the phone is removed if it is kept | `test_phone.py` |
 
 ## The whole path
 

@@ -135,6 +135,7 @@ Schema version 6, in `quotamesh.db` in the data folder.
 | `folders`, `sightings` | Watched folders; which key is in which file and line |
 | `connections` | The encrypted original lines, for Undo |
 | `paired_computers` | Paired computers: name, certificate, encrypted token, last address |
+| `paired_phones` | Phones that stay connected: name, a keyed digest of the token, last use |
 | `events` | Found, empty, recharged, switched, connected |
 | `attempts`, `usage_rollups`, `daily_usage` | One row per upstream call (no content), and totals |
 | `quota_state`, `settings` | Rate limits; user settings |
@@ -150,19 +151,27 @@ file, `POST /sync` and nothing else use it. Two computers never have the same va
 recognised by its value; for a removed key an encrypted digest of the value stays behind. Each
 detail has its own time in `share_edits`, which only a person's change sets, never a check, and the latest
 one wins. `share_edited_at` is the newest of them.
-`first_seen_at` keeps the original moment, so a late copy cannot bring a removed key back, while
+These columns and the `paired_` tables are added wherever they are missing, without a new schema
+version, so older versions still open the database.
+`share_first_seen_at` keeps the original moment, so a late copy cannot bring a removed key back, while
 `created_at` stays local, because Connect uses it to ask for a new recovery file.
 
 `devices.py` runs the second listener ("the door") in the same process and event loop: its own
-FastAPI application over TLS on port 8790, with `POST /pair`, `POST /sync` and the phone page. The
-dashboard's routes do not exist there. Pairing: the joining computer pins the certificate it sees,
+FastAPI application over TLS on port 8790, with `/pair`, `/sync` and the phone page only. The
+dashboard's routes do not exist there.
+
+The usual pairing compares six digits (`/pair/ask`, `/pair/show`, `/pair/finish`). The asking computer
+first commits to a random number, the other one answers with its own, and only then the first shows
+its number. The digits are a hash of both, of both certificates and of both names, so nobody in between can steer them.
+Each side saves the other only after its own person has confirmed. The typed code is the fallback: the joining computer pins the certificate it sees,
 then sends an HMAC over both certificates, keyed by scrypt of the code. The other side checks it
 against its own certificate and answers with its own proof and a random token. Later calls accept only
 that certificate and that token. UDP broadcasts on the same port only suggest addresses. The door
 accepts connections itself, to limit how many are open before TLS starts: they share the process's
 open files with the dashboard.
 
-`phone.py` opens one session at a time from a single-use link, shown as a QR code (`segno`).
+`phone.py` opens one session at a time from a single-use link, shown as a QR code (`segno`). A phone
+that asks to stay connected gets a long-lived cookie, of which only a keyed digest is saved.
 
 ## Dashboard API
 
@@ -179,7 +188,7 @@ All on `127.0.0.1`, with the browser session or the local key (`quotamesh key`) 
 | `PATCH /api/projects/{id}`, `POST /api/projects/owner` | Owner and spending limits |
 | `GET` and `POST /api/projects/{id}/connect`, `POST /api/projects/{id}/disconnect` | Show, connect, undo |
 | `POST /api/share/file`, `POST /api/share/receive` | Browser session only: make and open a share file |
-| `POST /api/sharing`, and `/pairing`, `/join`, `/sync`, `/devices/{id}`, `/phone` below it | Browser session only: paired computers and the phone page |
+| `POST /api/sharing`, and `/pairing`, `/meet`, `/join`, `/sync`, `/devices/{id}`, `/phone`, `/phones/{id}` below it | Browser session only: paired computers and the phone page |
 | `POST /api/settings`, `POST /api/session/link` | Settings; a one-time link for `quotamesh open` |
 
 ## Older `qm/<name>` routes

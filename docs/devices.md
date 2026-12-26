@@ -6,20 +6,26 @@ turn it on.
 
 | You want to | Use | Needs |
 | --- | --- | --- |
-| Keep two computers the same, by themselves | **Pair the computers** | QuotaMesh on both, the same network |
+| Keep two computers the same, by themselves | **Connect a computer** | QuotaMesh on both, the same network |
 | Send keys once, or without a shared network | **A share file** over AirDrop, Bluetooth, a USB stick or anything else | QuotaMesh on both |
 | Get a key onto an iPhone or Android phone, or send one back | **The QR code** | The same Wi-Fi. No app |
 
-## Pair two computers
+## Connect two computers
 
-1. On the first computer open **Devices** and press **Show a code**.
-2. On the second press **Enter a code**. Choose the first computer from the list, or type the
-   address it shows, then type the code.
+1. On both computers open **Devices** and press **Connect a computer**.
+2. On either one, press the name of the other.
+3. Both show the same six digits. Press **They match** on both.
+
+If the digits differ, press **They differ**: something else on the network answered.
+
+If the computers do not find each other, open **They don't find each other?** in the same window. It
+shows a code and an address to type on the other computer.
 
 From then on they compare keys whenever both are running on the same network: soon after a change,
 and about once a minute. When one is away it catches up later.
 
-A code works once, for ten minutes, and five wrong tries close it. Pair only your own computers:
+The window stays open for ten minutes. A code works once, and five wrong tries close it. Pair only
+your own computers:
 **all saved keys, passwords included, are copied both ways.** Removing a computer stops the
 comparing. The keys it already has stay there, so replace them at the service if you lost it.
 
@@ -42,7 +48,10 @@ you like:
 - A USB stick, a cloud drive, a message: the file is unreadable without the passphrase. Send that
   another way.
 
-On the other computer press **Open a share file**. Opening one adds and updates keys, and never
+The Mac app has **Send with AirDrop** right after saving, and the Windows app **Show in folder**.
+
+On the other computer double-click the file, if QuotaMesh is installed as an app there. Otherwise press
+**Open a share file**, or drop the file on the dashboard. Opening one adds and updates keys, and never
 removes any. The command line has the same: `quotamesh share FILE` and `quotamesh receive FILE`.
 
 Some browsers can only send the file with a `.txt` name. It is the same file.
@@ -56,6 +65,14 @@ Safari warns once that the connection is not private. That is expected: your com
 certificate, because no public authority can vouch for a computer at home. Tap **Show Details**, then
 **visit this website**. Do this on your own Wi-Fi, not in a café: on a network you do not trust,
 somebody could answer in your computer's place and the warning would look the same.
+
+**To scan only once,** press **Keep this phone connected** on the phone's page and bookmark the page.
+If you add it to the Home Screen and iOS offers **Open as Web App**, turn that off: a web app keeps its own
+data, apart from Safari, and may ask for a new code.
+It then opens whenever this computer runs QuotaMesh with sharing on and the phone is on the same
+network. Anyone who can unlock the phone can copy the keys there, so do this only on your own phone.
+Remove it on the Devices page at any time. A phone that is not used for 90 days is removed by itself. If
+the router gives the computer another address, scan a new code.
 
 The phone does not keep a synced copy. That would need an app from the App Store.
 
@@ -82,8 +99,12 @@ The phone does not keep a synced copy. That would need an app from the App Store
   idle ones cannot tie up the dashboard.
 - Everything on it is encrypted with TLS. Each computer has its own certificate. Pairing stores the
   other one's exact certificate, so nobody else on the network can take its place afterwards.
-- The pairing code proves both certificates to each other. Somebody in the middle cannot pass the
-  proof on, because it covers the certificate each side really sees.
+- The six digits are made from both certificates and from random numbers that neither side can choose
+  after seeing the other's. Somebody in the middle ends up with different digits on the two screens,
+  except by a chance of one in a million per try, and there are five tries at most. Nothing is saved
+  before both sides confirm.
+- The typed code proves both certificates to each other as well. Somebody in the middle cannot pass
+  the proof on, because it covers the certificate each side really sees.
 - After pairing, a random token per pair is needed as well. It and the certificate's private key are
   stored encrypted.
 - Computers find each other with a small broadcast that holds a random number and a port, plus the
