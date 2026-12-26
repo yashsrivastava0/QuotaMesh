@@ -1,22 +1,30 @@
 """Commands that need no running server, and their messages when something is wrong."""
 
+import json
 import os
 import signal
 import socket
 from types import SimpleNamespace
 
 import pytest
+from starlette.testclient import TestClient
 from typer.testing import CliRunner
 
+from quotamesh import __version__
+from quotamesh.app import create_app
+from quotamesh.check import Result
 from quotamesh.cli import app as cli
 from quotamesh.cli import load_env_file, port_available
 from quotamesh.demo import made_up
+from quotamesh.library import Library
+from quotamesh.lifecycle import process_lock
+from quotamesh.store import Store
 
 
 def test_version_does_not_open_storage(tmp_path, monkeypatch):
     monkeypatch.setenv("QUOTAMESH_DATA_DIR", str(tmp_path / "absent"))
     result = CliRunner().invoke(cli, ["--version"])
-    assert result.exit_code == 0 and result.stdout.strip() == "0.3.0"
+    assert result.exit_code == 0 and result.stdout.strip() == __version__
     assert not (tmp_path / "absent").exists()
 
 
@@ -91,9 +99,11 @@ def test_the_demo_deletes_its_folder_when_a_signal_stops_it(monkeypatch):
 def test_help_lists_the_current_commands_only():
     result = CliRunner().invoke(cli, ["--help"])
     assert result.exit_code == 0
-    for name in ("start", "open", "scan", "list", "backup", "restore", "key", "demo"):
+    for name in ("start", "open", "demo", "scan", "add", "list", "check", "projects", "owner"):
         assert name in result.stdout
-    for name in ("doctor", "profile", "import-env", "fake-upstream"):
+    for name in ("connect", "undo", "status", "doctor", "backup", "restore", "key"):
+        assert name in result.stdout
+    for name in ("profile", "import-env", "fake-upstream"):
         assert name not in result.stdout
 
 
@@ -101,3 +111,238 @@ def test_open_explains_a_server_that_is_not_running(tmp_path, monkeypatch):
     monkeypatch.setenv("QUOTAMESH_DATA_DIR", str(tmp_path))
     result = CliRunner().invoke(cli, ["open"])
     assert result.exit_code == 1 and "quotamesh start" in result.stdout
+
+
+def run(*arguments, **options):
+    return CliRunner().invoke(cli, list(arguments), **options)
+
+
+def free_port():
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+@pytest.fixture
+def shop(tmp_path, monkeypatch):
+    """One scanned project with a Claude key, which can be connected, and a Serper key."""
+    data = tmp_path / "data"
+    monkeypatch.setenv("QUOTAMESH_DATA_DIR", str(data))
+    claude = made_up("sk-ant-" + "api03-", 93) + "AA"
+    serper = made_up("", 40, "abcdef0123456789")
+    env = tmp_path / "work/shop/.env"
+    env.parent.mkdir(parents=True)
+    text = f"PORT=3000\nANTHROPIC_API_KEY={claude} # support\nSERPER_API_KEY={serper}\n"
+    env.write_bytes(text.encode())
+    assert run("scan", str(tmp_path / "work")).exit_code == 0
+    return SimpleNamespace(data=data, env=env, secrets=(claude, serper), original=text.encode())
+
+
+def assert_private(shop, *results):
+    for result in results:
+        for value in shop.secrets:
+            assert value not in result.output
+
+
+def test_reading_commands_create_nothing_before_the_first_scan(tmp_path, monkeypatch):
+    data = tmp_path / "absent"
+    monkeypatch.setenv("QUOTAMESH_DATA_DIR", str(data))
+    welcome = run()
+    assert welcome.exit_code == 0
+    assert __version__ in welcome.output and "quotamesh demo" in welcome.output
+    assert "quotamesh start" in welcome.output
+    facts = json.loads(run("status", "--json").output)
+    assert facts["initialized"] is False and facts["running"] is False
+    assert json.loads(run("list", "--json").output) == []
+    assert json.loads(run("projects", "--json").output) == []
+    for command in (["status"], ["list"], ["projects"], ["check"]):
+        assert run(*command).exit_code == 0
+    assert run("doctor", "--port", str(free_port())).exit_code == 0
+    for command in (["scan"], ["backup", str(tmp_path / "x.qm")], ["owner", "a", "b"]):
+        assert run(*command).exit_code == 1
+    assert not data.exists()
+
+
+def test_the_overview_counts_what_is_saved_and_says_what_needs_attention(shop):
+    result = run()
+    assert result.exit_code == 0, result.output
+    assert "Not running" in result.output and "without an owner: shop" in result.output
+    assert "No recovery file yet" in result.output
+    facts = json.loads(run("status", "--json").output)
+    assert facts["keys"] == {"total": 2, "states": {"unchecked": 2}}
+    assert facts["projects"] == {"total": 1, "connected": 0, "without_owner": 1}
+    assert_private(shop, result, run("status"))
+
+
+def test_list_filters_by_state_and_owner_and_prints_json_without_values(shop):
+    assert run("owner", "SHOP", "Mine").exit_code == 0
+    result = run("list", "--json", "--owner", "mine", "--state", "Not checked")
+    rows = json.loads(result.output)
+    assert {row["service"] for row in rows} == {"anthropic", "serper"}
+    assert rows[0]["used_in"] == ["shop"] and rows[0]["preview"]
+    assert json.loads(run("list", "--json", "--owner", "none").output) == []
+    assert json.loads(run("list", "--json", "--state", "rejected").output) == []
+    assert run("list", "--state", "broken").exit_code == 1
+    projects = run("projects", "--json")
+    assert json.loads(projects.output)[0]["owner"] == "Mine"
+    table = run("list")
+    assert "\x1b" not in table.output and "Used in" in table.output
+    assert_private(shop, result, projects, table)
+
+
+def test_add_reads_a_pasted_key_and_refuses_one_on_the_command_line(tmp_path, monkeypatch):
+    monkeypatch.setenv("QUOTAMESH_DATA_DIR", str(tmp_path / "data"))
+    value = made_up("gsk_", 52)
+    for arguments in (["add", value], ["add", "--value=" + value]):
+        refused = run(*arguments)
+        assert refused.exit_code == 1 and value not in refused.output
+    assert run("add", input="\n").exit_code == 1
+    assert not (tmp_path / "data").exists()
+    result = run("add", "--owner", "Mine", input=f"GROQ_API_KEY={value}\n")
+    assert result.exit_code == 0 and "Saved 1 key" in result.output, result.output
+    assert value not in result.output
+    again = run("add", input=value)
+    assert "Already saved 1 key" in again.output
+    [key] = json.loads(run("list", "--json").output)
+    assert key["owner"] == "Mine"
+
+
+def test_connect_shows_masked_lines_asks_first_and_undo_restores_the_file(shop, tmp_path):
+    ownerless = run("connect", "shop")
+    assert ownerless.exit_code == 1 and "quotamesh owner" in ownerless.output
+    run("owner", "shop", "Mine")
+    unsaved = run("connect", "shop", "--yes")
+    assert unsaved.exit_code == 1 and "quotamesh backup" in unsaved.output
+    assert shop.env.read_bytes() == shop.original
+    assert run("backup", str(tmp_path / "r.qm"), input="passphrase\npassphrase\n").exit_code == 0
+
+    declined = run("connect", "shop", input="n\n")
+    assert declined.exit_code == 1 and "Nothing was changed" in declined.output
+    assert "http://127.0.0.1:8787/px/anthropic" in declined.output
+    assert shop.env.read_bytes() == shop.original
+
+    connected = run("connect", "shop", "--yes")
+    assert connected.exit_code == 0, connected.output
+    changed = shop.env.read_text(encoding="utf-8")
+    token = changed.split("ANTHROPIC_API_KEY=")[1].split()[0]
+    assert token != shop.secrets[0] and token not in connected.output
+    assert "already connected" in run("connect", "shop").output
+
+    kept = run("undo", "shop", input="n\n")
+    assert kept.exit_code == 1 and shop.env.read_text(encoding="utf-8") == changed
+    undone = run("undo", "shop", "--yes")
+    assert undone.exit_code == 0, undone.output
+    assert shop.env.read_bytes() == shop.original
+    assert token not in kept.output + undone.output
+    assert "nothing to undo" in run("undo", "shop").output
+    assert_private(shop, unsaved, declined, connected, kept, undone)
+
+
+def test_an_unknown_project_or_key_gets_one_clear_line(shop):
+    for command in (["connect", "nowhere"], ["undo", "nowhere"], ["owner", "nowhere", "x"]):
+        result = run(*command)
+        assert result.exit_code == 1 and "quotamesh projects" in result.output
+        assert isinstance(result.exception, SystemExit)
+    assert run("check", "nothing").exit_code == 1
+    serper = run("check", "serper")
+    assert serper.exit_code == 1 and "cannot be checked" in serper.output
+
+
+def answer(monkeypatch, state, reason=None):
+    async def check_key(client, service, secret, username=None, **options):
+        return Result(state, reason)
+
+    monkeypatch.setattr("quotamesh.check.check_key", check_key)
+
+
+def test_check_runs_here_when_nothing_else_holds_the_data_folder(shop, monkeypatch):
+    answer(monkeypatch, "rejected", "auth")
+    result = run("check")
+    assert result.exit_code == 0, result.output
+    assert "Rejected" in result.output and "1 to look at" in result.output
+    [key] = json.loads(run("list", "--json", "--state", "rejected").output)
+    assert key["service"] == "anthropic"
+    assert "quotamesh list --state rejected" in run().output
+    assert_private(shop, result)
+
+
+def serve(monkeypatch, shop):
+    """The app a running `quotamesh start` would have, reached without a socket."""
+    server = create_app(shop.data)
+    server.state.lock_held = True
+    auth = {"Authorization": "Bearer " + server.state.local_key}
+    monkeypatch.setattr(
+        "quotamesh.cli.local_client",
+        lambda port: TestClient(server, base_url=f"http://127.0.0.1:{port}", headers=auth),
+    )
+    return server
+
+
+def test_commands_go_through_a_running_server(shop, monkeypatch):
+    server = serve(monkeypatch, shop)
+    answer(monkeypatch, "working")
+
+    def not_here(*_, **__):
+        raise AssertionError("a running server must do this itself")
+
+    monkeypatch.setattr("quotamesh.cli.create_app", not_here)
+    monkeypatch.setattr("quotamesh.wiring.plan_replace", not_here)
+    with process_lock(shop.data):
+        assert "Running at http://127.0.0.1:8787" in run("status").output
+        assert run("owner", "shop", "Mine").exit_code == 0
+        checked = run("check", "claude")
+        assert checked.exit_code == 0 and "1 working" in checked.output, checked.output
+        value = made_up("gsk_", 52)
+        added = run("add", "--owner", "Mine", input=value)
+        assert added.exit_code == 0 and "Saved 1 key" in added.output, added.output
+        server.state.store.set_setting("recovery_saved_at", "2999-01-01T00:00:00+00:00")
+        connected = run("connect", "shop", "--yes")
+        assert connected.exit_code == 0, connected.output
+        assert shop.env.read_bytes() != shop.original
+        assert run("undo", "shop", "--yes").exit_code == 0
+        assert shop.env.read_bytes() == shop.original
+    assert value not in added.output
+    assert_private(shop, checked, added, connected)
+
+
+def test_nothing_is_written_for_a_server_on_another_port(shop, monkeypatch):
+    Library(Store(shop.data)).update_project(2, {"owner": "Mine"})
+
+    class Silent:
+        def get(self, path):
+            return SimpleNamespace(status_code=404)
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr("quotamesh.cli.local_client", lambda port: Silent())
+    with process_lock(shop.data):
+        for command in (["connect", "shop", "--yes"], ["check"]):
+            result = run(*command)
+            assert result.exit_code == 1 and "--port" in result.output, result.output
+        assert "not on port 8787" in run("status").output
+    assert shop.env.read_bytes() == shop.original
+
+
+def test_doctor_warns_without_failing_and_fails_on_a_taken_port(shop):
+    result = run("doctor", "--port", str(free_port()))
+    assert result.exit_code == 0, result.output
+    assert "Vault opens" in result.output and "WARN  No recovery file yet" in result.output
+    with socket.socket() as holder:
+        holder.bind(("127.0.0.1", 0))
+        holder.listen(1)
+        taken = run("doctor", "--port", str(holder.getsockname()[1]))
+    assert taken.exit_code == 1 and "FAIL" in taken.output
+    (shop.data / "vault.key").unlink()
+    locked = run("doctor", "--port", str(free_port()))
+    assert locked.exit_code == 1 and "quotamesh restore" in locked.output
+
+
+def test_expected_failures_have_no_traceback(shop, tmp_path):
+    missing = run("scan", str(tmp_path / "nowhere"))
+    assert missing.exit_code == 1 and "does not exist" in missing.output
+    (shop.data / "vault.key").unlink()
+    for command in (["list"], ["status"], [], ["check"]):
+        result = run(*command)
+        assert result.exit_code == 1 and isinstance(result.exception, SystemExit)
+        assert "quotamesh restore" in result.output
