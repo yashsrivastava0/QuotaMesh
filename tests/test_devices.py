@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 import socket
+import ssl
 import stat
 import time
 
@@ -311,6 +312,32 @@ async def test_large_bodies_are_refused(pair_of):
     async with httpx.AsyncClient(transport=transport, base_url="https://door") as client:
         assert (await client.post("/sync", headers=claimed)).status_code == 413
         assert (await client.post("/sync", headers=token, content=chunks())).status_code == 413
+
+
+async def test_strangers_cannot_collect_open_connections(pair_of, monkeypatch):
+    monkeypatch.setattr(devices, "MAX_PER_ADDRESS", 4)
+    monkeypatch.setattr(devices, "HANDSHAKE_SECONDS", 0.5)
+    laptop, mac = pair_of
+    await laptop.switch(True)
+    idle = [await asyncio.open_connection("127.0.0.1", laptop.port) for _ in range(12)]
+    # The ones over the limit are closed at once, the silent ones when the handshake takes too long.
+    ended = [asyncio.wait_for(reader.read(), 5) for reader, _ in idle]
+    replies = await asyncio.gather(*ended, return_exceptions=True)
+    assert all(reply == b"" or isinstance(reply, ConnectionError) for reply in replies)
+    for _, writer in idle:
+        writer.close()
+    assert (await pair(laptop, mac))["name"] == "Laptop"  # And there is room again.
+
+
+async def test_a_connection_without_a_request_is_closed(pair_of, monkeypatch):
+    monkeypatch.setattr(devices, "FIRST_REQUEST_SECONDS", 0.2)
+    laptop, _ = pair_of
+    await laptop.switch(True)
+    anyone = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    anyone.check_hostname, anyone.verify_mode = False, ssl.CERT_NONE
+    reader, writer = await asyncio.open_connection("127.0.0.1", laptop.port, ssl=anyone)
+    assert await asyncio.wait_for(reader.read(), 5) == b""
+    writer.close()
 
 
 async def test_nothing_secret_is_readable_on_disk(pair_of):

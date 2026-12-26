@@ -67,7 +67,14 @@ MAX_HEARD = 64
 MAX_BEACON = 512
 MAX_SYNC = 16 * 1024 * 1024
 MAX_BODY = 1024 * 1024  # everything else the door accepts
+MAX_PAIR = 32 * 1024
 CONNECT_SECONDS = 3
+# Open connections share the app's limit on open files, so strangers must not collect them.
+MAX_CONNECTIONS = 48
+MAX_PER_ADDRESS = 12
+HANDSHAKE_SECONDS = 5
+FIRST_REQUEST_SECONDS = 10
+CONNECTION_SECONDS = 60  # then it closes after the running request
 CERT_FILE, KEY_FILE = "device.crt", "device.key"
 
 # No I, O, 0 or 1. Twelve of these are 60 random bits.
@@ -231,11 +238,90 @@ class Accepted(BaseModel):
 
 
 class DoorServer(uvicorn.Server):
-    """Runs beside the dashboard's server, which alone handles Ctrl+C and stop signals."""
+    """Runs beside the dashboard's server, which alone handles Ctrl+C and stop signals.
+
+    It accepts connections itself, because uvicorn has no limit on those that never send a
+    request. Only the person's own networks, and only a few at a time, get as far as TLS.
+    """
+
+    def __init__(self, config: uvicorn.Config, listener: socket.socket):
+        super().__init__(config)
+        self.listener = listener
+        self.open: dict[asyncio.Task, str] = {}
+        self.accepting: asyncio.Task | None = None
 
     @contextlib.contextmanager
     def capture_signals(self) -> Iterator[None]:
         yield
+
+    async def startup(self, sockets: list[socket.socket] | None = None) -> None:
+        await super().startup(sockets=[])
+        self.accepting = asyncio.create_task(self._welcome())
+
+    async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
+        if self.accepting:
+            self.accepting.cancel()
+            await asyncio.wait({self.accepting}, timeout=1)
+        self.listener.close()
+        await super().shutdown(sockets=[])
+        for task in list(self.open):
+            task.cancel()
+
+    async def _welcome(self) -> None:
+        loop = asyncio.get_running_loop()
+        while True:
+            try:
+                conn, address = await loop.sock_accept(self.listener)
+            except OSError:  # The caller left again, or no file can be opened right now.
+                await asyncio.sleep(0.2)
+                continue
+            host = address[0]
+            full = len(self.open) >= MAX_CONNECTIONS
+            if full or list(self.open.values()).count(host) >= MAX_PER_ADDRESS:
+                conn.close()
+                continue
+            if not own_network(host):
+                conn.close()
+                continue
+            task = asyncio.create_task(self._attend(conn))
+            self.open[task] = host
+            task.add_done_callback(lambda done: self.open.pop(done, None))
+
+    async def _attend(self, conn: socket.socket) -> None:
+        """One connection, from its TLS handshake until it is closed."""
+
+        def protocol():
+            return self.config.http_protocol_class(
+                config=self.config, server_state=self.server_state, app_state=self.lifespan.state
+            )
+
+        transport = None
+        try:
+            conn.setblocking(False)
+            transport, served = await asyncio.get_running_loop().connect_accepted_socket(
+                protocol,
+                conn,
+                ssl=self.config.ssl,
+                ssl_handshake_timeout=HANDSHAKE_SECONDS,
+                ssl_shutdown_timeout=HANDSHAKE_SECONDS,
+            )
+            started = time.monotonic()
+            while not transport.is_closing():
+                await asyncio.sleep(0.5)
+                age = time.monotonic() - started
+                if served.cycle is None and age > FIRST_REQUEST_SECONDS:
+                    transport.close()
+                elif age > CONNECTION_SECONDS * 2:
+                    transport.abort()
+                elif age > CONNECTION_SECONDS:
+                    served.shutdown()
+        except (OSError, EOFError):  # Includes a failed or slow handshake.
+            pass
+        finally:
+            if transport is None:
+                conn.close()
+            elif not transport.is_closing():
+                transport.abort()
 
 
 class Gate:
@@ -252,7 +338,7 @@ class Gate:
             refusal = api_error(403, "Only devices on your own network can connect.", "forbidden")
             await refusal(scope, receive, send)
             return
-        limit = MAX_SYNC if scope["path"] == "/sync" else MAX_BODY
+        limit = {"/sync": MAX_SYNC, "/pair": MAX_PAIR}.get(scope["path"], MAX_BODY)
         length = dict(scope["headers"]).get(b"content-length", b"0")
         if not length.isdigit() or int(length) > limit:
             await api_error(413, TOO_LARGE, "too_large")(scope, receive, send)
@@ -601,8 +687,8 @@ class Sharing:
             raise LibraryError(failed) from None
         listener = self._listen()
         port = listener.getsockname()[1]
-        server = DoorServer(config)
-        serving = asyncio.create_task(server.serve(sockets=[listener]))
+        server = DoorServer(config, listener)
+        serving = asyncio.create_task(server.serve(sockets=[]))
         while not server.started and not serving.done():
             await asyncio.sleep(0.01)
         if serving.done():
@@ -940,7 +1026,9 @@ class Sharing:
                 if result is not None:
                     problem, where = None, place
                 else:
-                    problem = {401: UNPAIRED, 413: TOO_LARGE}.get(status, UNREADABLE)
+                    # 503 means busy: the next try will tell.
+                    known = {401: UNPAIRED, 413: TOO_LARGE, 503: row["problem"]}
+                    problem = known.get(status, UNREADABLE)
                 break
             self._reached[device_id] = result is not None
             if problem == UNPAIRED:

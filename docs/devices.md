@@ -66,18 +66,20 @@ The phone does not keep a synced copy. That would need an app from the App Store
 - **Not shared:** projects and folders, because paths differ per computer; usage, credit you typed
   in and limits, because each computer counts its own; and settings. Each computer checks a key it
   receives by itself.
-- The latest change wins. Empty details are filled in from the other side.
+- The latest change wins, separately for the name, owner, username, note and so on. Clearing one is a
+  change too. A detail nobody changed is filled in from the other side.
 - Two different keys with one name both stay. One becomes "Claude (2)", on every computer the same one.
 - Removing a key removes it from paired computers too, unless a connected project there still
   depends on it. What you removed before pairing is left alone on both sides.
-- Times come from each computer's clock. A clock that is wrong by hours can make the older change
-  win.
+- Times come from each computer's clock. A clock that is minutes off can make the older of two close
+  changes win, so leave both on automatic time.
 
 ## How it is protected
 
 - The dashboard and the proxy still answer only on `127.0.0.1`. Sharing uses a second, separate
   listener on port 8790 that knows nothing but pairing, comparing keys and the phone page. It is off
-  by default and refuses addresses outside private networks.
+  by default, refuses addresses outside private networks, and limits how many connections are open, so
+  idle ones cannot tie up the dashboard.
 - Everything on it is encrypted with TLS. Each computer has its own certificate. Pairing stores the
   other one's exact certificate, so nobody else on the network can take its place afterwards.
 - The pairing code proves both certificates to each other. Somebody in the middle cannot pass the
