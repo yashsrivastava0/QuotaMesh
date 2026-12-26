@@ -32,7 +32,7 @@ from quotamesh.vault import (
 )
 
 LOG = logging.getLogger("quotamesh")
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 6
 
 
 def utc_now() -> str:
@@ -207,6 +207,8 @@ class Store:
         with self.connection() as conn:
             conn.execute("PRAGMA journal_mode=WAL")
             version = conn.execute("PRAGMA user_version").fetchone()[0]
+            if version == 7 and self._rename_first_sharing(conn):
+                version = 6
             if version > SCHEMA_VERSION:
                 raise RuntimeError(f"Database schema {version} is newer than this QuotaMesh build")
             if version == 0:
@@ -362,11 +364,7 @@ class Store:
                 conn.execute("PRAGMA user_version=6")
             else:
                 self.vault = self._open_vault(conn)
-            if version < 7:
-                if not conn.in_transaction:
-                    conn.execute("BEGIN IMMEDIATE")
-                self._migrate_sharing(conn)
-                conn.execute("PRAGMA user_version=7")
+            self._add_sharing(conn)
         if os.name != "nt":
             self.path.chmod(0o600)
 
@@ -459,19 +457,44 @@ class Store:
             self._set(conn, "scrub_pending", "1")
 
     @staticmethod
-    def _migrate_sharing(conn: sqlite3.Connection) -> None:
-        """Schema v7: paired computers, and what is needed to agree with them about a key."""
+    def _rename_first_sharing(conn: sqlite3.Connection) -> bool:
+        """A test build of sharing used version 7 and other names. True when this was one."""
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(credentials)")}
+        if not {"edits", "first_seen_at", "share_id"} <= columns:
+            return False
+        conn.execute("BEGIN IMMEDIATE")
+        for name in ("edited_at", "edits", "first_seen_at"):
+            conn.execute(f"ALTER TABLE credentials RENAME COLUMN {name} TO share_{name}")
+        conn.execute("ALTER TABLE devices RENAME TO paired_computers")
+        conn.execute("UPDATE settings SET key='sharing_device_id' WHERE key='device_id'")
+        conn.execute("PRAGMA user_version=6")
+        return True
+
+    @staticmethod
+    def _add_sharing(conn: sqlite3.Connection) -> None:
+        """What sharing with other devices needs, added where it is missing.
+
+        The version number stays the same, so older versions can still open the database. The names
+        start with ``share`` or ``paired``, so later versions can number their own changes.
+        """
+        known = {row["name"] for row in conn.execute("PRAGMA table_info(credentials)")}
         for column in (
-            "edited_at TEXT",  # The last change a person made, here or on another computer.
-            "edits TEXT NOT NULL DEFAULT '{}'",  # The same for each detail, as JSON.
-            "first_seen_at TEXT",  # When another computer first saved it; NULL for our own.
+            "share_edited_at TEXT",  # The last change a person made, here or on another computer.
+            "share_edits TEXT NOT NULL DEFAULT '{}'",  # The same for each detail, as JSON.
+            "share_first_seen_at TEXT",  # When another computer first saved it; NULL for our own.
             "share_id TEXT",  # Of a removed key: its portable digest, sealed.
         ):
-            conn.execute("ALTER TABLE credentials ADD COLUMN " + column)
-        conn.execute("""CREATE TABLE devices (
+            if column.split()[0] not in known:
+                conn.execute("ALTER TABLE credentials ADD COLUMN " + column)
+        conn.execute("""CREATE TABLE IF NOT EXISTS paired_computers (
             id INTEGER PRIMARY KEY, device_id TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
             cert TEXT NOT NULL, token TEXT NOT NULL, address TEXT, port INTEGER,
             paired_at TEXT NOT NULL, synced_at TEXT, problem TEXT
+        )""")
+        # Phones that stay connected. Only a keyed digest of each phone's token is kept.
+        conn.execute("""CREATE TABLE IF NOT EXISTS paired_phones (
+            id INTEGER PRIMARY KEY, name TEXT NOT NULL, token TEXT NOT NULL UNIQUE,
+            paired_at TEXT NOT NULL, seen_at TEXT NOT NULL
         )""")
 
     @staticmethod

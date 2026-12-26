@@ -290,10 +290,20 @@ class DoorServer(uvicorn.Server):
     async def _attend(self, conn: socket.socket) -> None:
         """One connection, from its TLS handshake until it is closed."""
 
+        gone = asyncio.Event()
+
         def protocol():
-            return self.config.http_protocol_class(
+            made = self.config.http_protocol_class(
                 config=self.config, server_state=self.server_state, app_state=self.lifespan.state
             )
+            lost = made.connection_lost
+
+            def connection_lost(exc: Exception | None) -> None:
+                gone.set()  # Its place is free at once, so quick visits do not add up.
+                lost(exc)
+
+            made.connection_lost = connection_lost
+            return made
 
         transport = None
         try:
@@ -306,8 +316,9 @@ class DoorServer(uvicorn.Server):
                 ssl_shutdown_timeout=HANDSHAKE_SECONDS,
             )
             started = time.monotonic()
-            while not transport.is_closing():
-                await asyncio.sleep(0.5)
+            while not transport.is_closing() and not gone.is_set():
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(gone.wait(), 0.5)
                 age = time.monotonic() - started
                 if served.cycle is None and age > FIRST_REQUEST_SECONDS:
                     transport.close()
@@ -423,10 +434,10 @@ class Sharing:
 
     def device_id(self) -> str:
         with self._identity_lock:
-            saved = self.store.setting("device_id")
+            saved = self.store.setting("sharing_device_id")
             if not saved:
                 saved = secrets.token_hex(16)
-                self.store.set_setting("device_id", saved)
+                self.store.set_setting("sharing_device_id", saved)
             self._own_id = saved
             return saved
 
@@ -522,7 +533,10 @@ class Sharing:
 
     def _devices(self) -> list[dict[str, Any]]:
         with self.store.connection() as conn:
-            return [dict(row) for row in conn.execute("SELECT * FROM devices ORDER BY name, id")]
+            return [
+                dict(row)
+                for row in conn.execute("SELECT * FROM paired_computers ORDER BY name, id")
+            ]
 
     def _device(self, identifier: int) -> dict[str, Any]:
         for row in self._devices():
@@ -538,13 +552,15 @@ class Sharing:
         sealed = self.store.vault.seal(token, f"device:{device_id}")
         with self.store.connection() as conn:
             conn.execute(
-                "INSERT INTO devices(device_id,name,cert,token,address,port,paired_at) "
+                "INSERT INTO paired_computers(device_id,name,cert,token,address,port,paired_at) "
                 "VALUES(?,?,?,?,?,?,?) ON CONFLICT(device_id) DO UPDATE SET name=excluded.name,"
                 "cert=excluded.cert,token=excluded.token,address=excluded.address,"
                 "port=excluded.port,paired_at=excluded.paired_at,synced_at=NULL,problem=NULL",
                 (device_id, clean(name, 60) or "Computer", cert, sealed, address, port, utc_now()),
             )
-            row = conn.execute("SELECT id FROM devices WHERE device_id=?", (device_id,)).fetchone()
+            row = conn.execute(
+                "SELECT id FROM paired_computers WHERE device_id=?", (device_id,)
+            ).fetchone()
         self._forget_state(device_id)
         return row["id"]
 
@@ -889,7 +905,7 @@ class Sharing:
 
         def delete() -> None:
             with self.store.connection() as conn:
-                conn.execute("DELETE FROM devices WHERE id=?", (row["id"],))
+                conn.execute("DELETE FROM paired_computers WHERE id=?", (row["id"],))
 
         await run_in_threadpool(delete)
         self._forget_state(row["device_id"])
@@ -940,7 +956,7 @@ class Sharing:
     def _note(self, row, problem, address=None, port=None, *, synced=False) -> None:
         with self.store.connection() as conn:
             conn.execute(
-                "UPDATE devices SET problem=?,address=COALESCE(?,address),port=COALESCE(?,port),"
+                "UPDATE paired_computers SET problem=?,address=COALESCE(?,address),port=COALESCE(?,port),"
                 "synced_at=COALESCE(?,synced_at) WHERE id=? AND token=?",
                 (problem, address, port, utc_now() if synced else None, row["id"], row["token"]),
             )

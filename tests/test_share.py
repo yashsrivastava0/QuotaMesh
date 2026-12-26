@@ -138,7 +138,7 @@ def test_changes_at_the_same_moment_end_the_same(mac, windows):
     for library in (mac, windows):
         with library.store.connection() as conn:
             conn.execute(
-                "UPDATE credentials SET edits=json_set(edits,'$.label','2026-01-01T00:00:00+00:00')"
+                "UPDATE credentials SET share_edits=json_set(share_edits,'$.label','2026-01-01T00:00:00+00:00')"
             )
     settle(mac, windows)
     settle(mac, windows)
@@ -213,7 +213,7 @@ def test_a_clock_in_the_future_does_not_win_for_ever(mac, windows):
     windows.update_key(windows.all_keys()[0]["id"], {"label": "Fixed"})
     assert windows.all_keys()[0]["label"] == "Fixed"
     with windows.store.connection() as conn:
-        assert conn.execute("SELECT edited_at FROM credentials").fetchone()[0] <= (
+        assert conn.execute("SELECT share_edited_at FROM credentials").fetchone()[0] <= (
             datetime.now(UTC).isoformat()
         )
 
@@ -304,19 +304,51 @@ def test_a_removed_keys_fingerprint_is_not_readable_in_the_database(mac):
     assert saved.startswith("v1:") and portable_digest(CLAUDE) not in saved
 
 
-def test_version_six_databases_gain_the_sharing_columns(tmp_path):
+SHARING = ("share_edited_at", "share_edits", "share_first_seen_at", "share_id")
+
+
+def saved_by(tmp_path, *changes):
+    """A database with one key, changed to look like another version of QuotaMesh wrote it."""
     store = Store(tmp_path)
-    library = Library(store)
-    paste(library, f"ANTHROPIC_API_KEY={CLAUDE}")
+    paste(Library(store), f"ANTHROPIC_API_KEY={CLAUDE}")
     store.close()
     with sqlite3.connect(tmp_path / "quotamesh.db") as conn:
-        for column in ("edited_at", "edits", "first_seen_at", "share_id"):
-            conn.execute(f"ALTER TABLE credentials DROP COLUMN {column}")
-        conn.execute("DROP TABLE devices")
-        conn.execute("PRAGMA user_version=6")
+        for change in changes:
+            conn.execute(change)
     conn.close()
+
+
+def test_databases_without_sharing_gain_it_and_older_versions_can_still_open_them(tmp_path):
+    dropped = [f"ALTER TABLE credentials DROP COLUMN {name}" for name in SHARING]
+    saved_by(tmp_path, *dropped, "DROP TABLE paired_computers", "DROP TABLE paired_phones")
     again = Library(Store(tmp_path))
     with again.store.connection() as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 6
     assert again.reveal(again.all_keys()[0]["id"]) == CLAUDE
     assert len(share.snapshot(again)["keys"]) == 1
+
+
+def test_a_database_of_the_first_sharing_build_is_taken_over(tmp_path):
+    renamed = [f"ALTER TABLE credentials RENAME COLUMN {n} TO {n[6:]}" for n in SHARING[:3]]
+    row = "'%s','Mac','c','t',NULL,NULL,'2026-01-01',NULL,NULL" % ("a" * 32)
+    saved_by(
+        tmp_path,
+        *renamed,
+        "ALTER TABLE paired_computers RENAME TO devices",
+        "DROP TABLE paired_phones",
+        f"INSERT INTO devices VALUES(1,{row})",
+        "INSERT INTO settings VALUES('device_id','mine')",
+        "PRAGMA user_version=7",
+    )
+    again = Library(Store(tmp_path))
+    assert again.store.setting("sharing_device_id") == "mine"
+    with again.store.connection() as conn:
+        assert conn.execute("SELECT name FROM paired_computers").fetchone()[0] == "Mac"
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 6
+    assert again.reveal(again.all_keys()[0]["id"]) == CLAUDE
+
+
+def test_a_newer_database_is_left_alone(tmp_path):
+    saved_by(tmp_path, "PRAGMA user_version=7")
+    with pytest.raises(RuntimeError, match="newer"):
+        Store(tmp_path)

@@ -12,7 +12,7 @@ When this document and the code differ, the code is right.
 | --- | --- |
 | `scan.py`, `recognize.py`, `envfile.py`, `services.py`, `registry/services.toml` | Find files, read them, recognise about 55 services from data |
 | `vault.py`, `recovery.py` | Encryption, the master key, the recovery file |
-| `store.py` | SQLite schema (version 7), migrations, attempts and usage totals |
+| `store.py` | SQLite schema (version 6), migrations, attempts and usage totals |
 | `library.py` | Keys, projects, owners, folders, credit, events: what the dashboard shows |
 | `check.py`, `monitor.py` | One check per service, balances, and when to repeat them |
 | `routes/proxy.py`, `metering.py`, `registry/prices.toml` | Connected projects: choose, switch, forward, count tokens and dollars |
@@ -125,7 +125,7 @@ and monthly limits (UTC) are checked before each call; calls already running can
 
 ## Storage
 
-Schema version 7, in `quotamesh.db` in the data folder.
+Schema version 6, in `quotamesh.db` in the data folder.
 
 | Table | Holds |
 | --- | --- |
@@ -134,7 +134,7 @@ Schema version 7, in `quotamesh.db` in the data folder.
 | `project_profiles` | Projects (path, owner, token) and the older `qm/` profiles |
 | `folders`, `sightings` | Watched folders; which key is in which file and line |
 | `connections` | The encrypted original lines, for Undo |
-| `devices` | Paired computers: name, certificate, encrypted token, last address |
+| `paired_computers` | Paired computers: name, certificate, encrypted token, last address |
 | `events` | Found, empty, recharged, switched, connected |
 | `attempts`, `usage_rollups`, `daily_usage` | One row per upstream call (no content), and totals |
 | `quota_state`, `settings` | Rate limits; user settings |
@@ -148,8 +148,8 @@ SQLite runs in WAL mode with `synchronous=NORMAL`. One running QuotaMesh owns a 
 `share.py` makes one payload (keys with values, and removals since pairing) and merges one. A share
 file, `POST /sync` and nothing else use it. Two computers never have the same vault key, so a key is
 recognised by its value; for a removed key an encrypted digest of the value stays behind. Each
-detail has its own time in `edits`, which only a person's change sets, never a check, and the latest
-one wins. `edited_at` is the newest of them.
+detail has its own time in `share_edits`, which only a person's change sets, never a check, and the latest
+one wins. `share_edited_at` is the newest of them.
 `first_seen_at` keeps the original moment, so a late copy cannot bring a removed key back, while
 `created_at` stays local, because Connect uses it to ask for a new recovery file.
 

@@ -287,6 +287,13 @@ async def test_strangers_get_nothing(pair_of):
     assert bad.status_code == 400 and "do-not-repeat-me" not in bad.text
 
 
+async def test_quick_visits_do_not_use_up_the_connections(pair_of):
+    laptop, _ = pair_of
+    await laptop.switch(True)
+    for _ in range(devices.MAX_PER_ADDRESS * 3):
+        assert (await stranger(laptop, "/")).status_code == 404
+
+
 async def test_only_the_persons_own_networks_reach_the_door(pair_of):
     laptop, _ = pair_of
     internet = ("8.8.8.8", "2001:4860:4860::8888", "::ffff:8.8.8.8", "203.0.113.9", "nonsense")

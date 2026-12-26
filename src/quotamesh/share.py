@@ -55,7 +55,7 @@ def revision(library: Library) -> str:
     """Changes whenever a key is added, edited or removed, without opening any value."""
     with library.store.connection() as conn:
         row = conn.execute(
-            "SELECT count(*),max(id),max(edited_at),max(deleted_at) FROM credentials"
+            "SELECT count(*),max(id),max(share_edited_at),max(deleted_at) FROM credentials"
         ).fetchone()
     return "|".join(str(value) for value in row)
 
@@ -88,8 +88,8 @@ def snapshot(
             | {
                 "value": store.vault.open(row["secret_value"], f"credential:{row['id']}"),
                 "base_url": row["base_url"],
-                "created_at": row["first_seen_at"] or row["created_at"],
-                "edits": json.loads(row["edits"]),
+                "created_at": row["share_first_seen_at"] or row["created_at"],
+                "edits": json.loads(row["share_edits"]),
             }
         )
     removed = [
@@ -184,8 +184,8 @@ def _add(library: Library, conn, key: dict[str, Any], now: str) -> None:
         edits["label"] = (moment + timedelta(microseconds=1)).isoformat()
     values = {name: key[name] for name in (*FIELDS, "base_url")} | {
         "label": label,
-        "edits": json.dumps(edits),
-        "edited_at": max(edits.values(), default=None),
+        "share_edits": json.dumps(edits),
+        "share_edited_at": max(edits.values(), default=None),
         "fingerprint": digest[:12],
         "digest": digest,
         "hint": mask(key["value"], key["kind"]),
@@ -193,7 +193,7 @@ def _add(library: Library, conn, key: dict[str, Any], now: str) -> None:
         # New on this computer, so its recovery file does not have it yet.
         "created_at": now,
         "updated_at": now,
-        "first_seen_at": key["created_at"],
+        "share_first_seen_at": key["created_at"],
         "next_check_at": now if service(key["provider_id"]).check else None,
     }
     identifier = conn.execute(
@@ -220,7 +220,7 @@ def _wins(detail: str, new: list, old: list, theirs: str, ours: str) -> bool:
 def _changes(mine: dict[str, Any], key: dict[str, Any], now: str) -> tuple[dict, dict]:
     """What to take over for a key both sides have, and when each detail was last changed."""
     values: dict[str, Any] = {}
-    edits = json.loads(mine["edits"])
+    edits = json.loads(mine["share_edits"])
     for detail, columns in DETAILS.items():
         theirs, ours = key["edits"].get(detail, ""), edits.get(detail, "")
         new, old = [key[name] for name in columns], [mine[name] for name in columns]
@@ -254,9 +254,9 @@ def merge(library: Library, payload: Any) -> dict[str, int]:
             if row and not row["deleted_at"]:
                 values, edits = _changes(dict(row), key, now)
                 result["updated"] += bool(values)
-                if values or edits != json.loads(row["edits"]):
-                    values |= {"edits": json.dumps(edits), "updated_at": now}
-                    values["edited_at"] = max(edits.values(), default=None)
+                if values or edits != json.loads(row["share_edits"]):
+                    values |= {"share_edits": json.dumps(edits), "updated_at": now}
+                    values["share_edited_at"] = max(edits.values(), default=None)
                     conn.execute(
                         f"UPDATE credentials SET {','.join(n + '=?' for n in values)} WHERE id=?",
                         [*values.values(), row["id"]],
@@ -283,7 +283,8 @@ def _remove(library: Library, conn, removed: dict[str, str], result: dict[str, i
     ).fetchall():
         value = store.vault.open(row["secret_value"], f"credential:{row['id']}")
         at = removed.get(portable_digest(value))
-        if not at or at <= max(row["first_seen_at"] or row["created_at"], row["edited_at"] or ""):
+        ours = max(row["share_first_seen_at"] or row["created_at"], row["share_edited_at"] or "")
+        if not at or at <= ours:
             continue
         try:
             library.remove_key(row["id"])

@@ -406,13 +406,13 @@ class Library:
                 # Its keys follow, except those already marked as belonging to somebody else.
                 now = utc_now()
                 conn.execute(
-                    "UPDATE credentials SET owner=?,edited_at=?,edits=json_set(edits,'$.owner',?) WHERE deleted_at IS NULL AND owner IS ? "
+                    "UPDATE credentials SET owner=?,share_edited_at=?,share_edits=json_set(share_edits,'$.owner',?) WHERE deleted_at IS NULL AND owner IS ? "
                     "AND id IN (SELECT credential_id FROM sightings WHERE project_id=? "
                     "AND gone_at IS NULL)",
                     (values["owner"], now, now, project["owner"], identifier),
                 )
                 conn.execute(
-                    "UPDATE credentials SET owner=?,edited_at=?,edits=json_set(edits,'$.owner',?) WHERE deleted_at IS NULL AND owner IS NULL "
+                    "UPDATE credentials SET owner=?,share_edited_at=?,share_edits=json_set(share_edits,'$.owner',?) WHERE deleted_at IS NULL AND owner IS NULL "
                     "AND id IN (SELECT credential_id FROM sightings WHERE project_id=? "
                     "AND gone_at IS NULL)",
                     (values["owner"], now, now, identifier),
@@ -580,8 +580,8 @@ class Library:
             # Kept for each detail, so an old copy elsewhere cannot undo a change, or a clearing.
             edited |= {"free"} if "service" in edited else set()
             edited |= {"label"} if "label" in values else set()
-            stamps = json.loads(key["edits"]) | dict.fromkeys(edited, values["updated_at"])
-            values |= {"edited_at": values["updated_at"], "edits": json.dumps(stamps)}
+            stamps = json.loads(key["share_edits"]) | dict.fromkeys(edited, values["updated_at"])
+            values |= {"share_edited_at": values["updated_at"], "share_edits": json.dumps(stamps)}
         with self.store.connection() as conn:
             conn.execute(
                 "UPDATE credentials SET " + ",".join(k + "=?" for k in values) + " WHERE id=?",
