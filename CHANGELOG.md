@@ -20,6 +20,7 @@ The first release of the key manager on PyPI. Version 0.1.0 there is the earlier
 ### Desktop apps
 
 - The Mac app has a unified title bar and native translucency.
+- Both apps have a new icon that matches the dashboard.
 
 ### Terminal
 
