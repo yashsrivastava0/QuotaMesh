@@ -88,8 +88,35 @@
       h('span', null, h('strong', null, 'Start QuotaMesh when I sign in'), h('span', {class: 'muted'}, `Connected projects need it. ${how}`))));
   }
 
+  const ACCENTS = [['blue', 'Blue'], ['purple', 'Purple'], ['pink', 'Pink'], ['orange', 'Orange'], ['green', 'Green'], ['graphite', 'Graphite']];
+
+  function appearance() {
+    const {settings} = QM.state;
+    const accent = settings.accent || 'blue';
+    return h('section', {class: 'card'}, h('h2', null, 'Appearance'),
+      h('div', {class: 'field'}, h('span', null, 'Theme'),
+        QM.segmented('Theme', [['system', 'System', 'monitor'], ['light', 'Light', 'sun'], ['dark', 'Dark', 'moon']],
+          settings.theme || 'system', theme => QM.setting({theme}))),
+      h('div', {class: 'field'}, h('span', null, 'Accent colour'),
+        h('div', {class: 'swatches', role: 'group', 'aria-label': 'Accent colour'}, ACCENTS.map(([value, name]) => h('button', {
+          type: 'button', class: 'swatch ' + value, 'aria-label': name, title: name, 'aria-pressed': String(value === accent),
+          onclick: () => QM.setting({accent: value}),
+        })))),
+      h('label', {class: 'option'},
+        h('input', {type: 'checkbox', name: 'reduce_glass', checked: Boolean(settings.reduce_glass), onchange: event => QM.setting({reduce_glass: event.target.checked})}),
+        h('span', null, h('strong', null, 'Reduce transparency'), h('span', {class: 'muted'}, 'Solid backgrounds without blur. Easier to read, and lighter on older computers.'))));
+  }
+
+  function about() {
+    const {version} = QM.state;
+    return h('section', {class: 'card'}, h('div', {class: 'card-head'},
+      h('div', null, h('h2', null, 'About'), h('p', {class: 'muted'}, version ? `QuotaMesh ${version}` : 'QuotaMesh'),
+        h('p', {class: 'muted small'}, 'Press ', h('kbd', null, '?'), ' anywhere to see the keyboard shortcuts.')),
+      h('div', {class: 'actions'}, button('Keyboard shortcuts', () => QM.showShortcuts()))));
+  }
+
   // In display order.
-  QM.settingsSections = [folders, checks, recovery, startup];
+  QM.settingsSections = [folders, checks, appearance, recovery, startup, about];
 
   QM.views['/settings'] = {
     title: 'Settings',

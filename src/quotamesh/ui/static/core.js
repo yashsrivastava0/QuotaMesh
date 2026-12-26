@@ -19,6 +19,42 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
 {
   const {h} = QM;
 
+  QM.icon = qmIcon;
+  QM.svg = qmSvg;
+  QM.badge = (name, tone = 'info') => h('span', {class: 'icon-badge ' + tone, 'aria-hidden': 'true'}, qmIcon(name));
+  QM.mac = /Mac|iPhone|iPad/.test(navigator.platform);
+  QM.motion = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  // A row of choices where one is pressed. Each option is [value, text, icon, accessible name].
+  QM.segmented = (label, options, value, onchange) => h('div', {class: 'segmented', role: 'group', 'aria-label': label},
+    options.map(([option, text, icon, name]) => h('button', {
+      type: 'button', 'aria-pressed': String(option === value), 'aria-label': name, title: name,
+      onclick: () => onchange(option),
+    }, icon && qmIcon(icon), text)));
+
+  QM.applyLook = () => {
+    const {settings} = QM.state;
+    const root = document.documentElement.dataset;
+    root.theme = settings.theme || 'system';
+    root.accent = settings.accent || 'blue';
+    root.glass = settings.reduce_glass ? 'reduced' : 'on';
+  };
+
+  // Save a preference and show it at once; put it back if it could not be saved.
+  QM.setting = async changes => {
+    const before = Object.fromEntries(Object.keys(changes).map(name => [name, QM.state.settings[name]]));
+    Object.assign(QM.state.settings, changes);
+    QM.render();
+    try {
+      await QM.api('/api/settings', changes);
+      await QM.refresh();
+    } catch (error) {
+      Object.assign(QM.state.settings, before);
+      QM.render();
+      QM.toast(error.message, true);
+    }
+  };
+
   // --- Server --------------------------------------------------------------------------------
 
   QM.request = async (path, body, method) => {
@@ -91,11 +127,18 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
     // An open dialog covers the page, so the message has to be inside it to be seen.
     const dialogs = document.querySelectorAll('dialog[open]');
     (dialogs[dialogs.length - 1] || document.body).append(area);
-    area.textContent = text;
+    area.replaceChildren(qmIcon(bad ? 'alert' : 'check'), ' ', h('span', null, text));
     area.classList.toggle('bad', bad);
     area.hidden = false;
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { area.hidden = true; }, bad ? 8000 : 3500);
+    const hideLater = () => {
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { area.hidden = true; }, bad ? 8000 : 3500);
+    };
+    // A message stays while someone is reading it under the pointer.
+    area.onpointerenter = () => clearTimeout(toastTimer);
+    area.onpointerleave = hideLater;
+    area.onclick = () => { area.hidden = true; };
+    hideLater();
   };
 
   // --- Words and numbers -----------------------------------------------------------------------
@@ -193,9 +236,11 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
     return box;
   };
 
+  let dialogs = 0;
   QM.dialog = (title, content, className = '') => {
-    const heading = h('h2', {id: 'dialog-title'}, title);
-    const dialog = h('dialog', {class: className, 'aria-labelledby': 'dialog-title'},
+    const id = `dialog-title-${++dialogs}`;
+    const heading = h('h2', {id}, title);
+    const dialog = h('dialog', {class: className, 'aria-labelledby': id},
       h('div', {class: 'dialog-head'}, heading,
         h('button', {type: 'button', class: 'close', 'aria-label': 'Close', onclick: () => dialog.close()}, '×')),
       content);
@@ -222,12 +267,13 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
 
   QM.field = (label, control, help) => h('label', {class: 'field'}, h('span', null, label), control, help && h('small', null, help));
 
-  QM.copyKey = (key, button) => QM.act(button, async () => {
+  // `as` 'env' copies the whole NAME=value line instead of the value alone.
+  QM.copyKey = (key, button, as) => QM.act(button, async () => {
     // The desktop app copies by itself, so the value never reaches this page.
-    if (QM.state.desktop) { await QM.api(`/api/desktop/keys/${key.id}/copy`, {}); return; }
+    if (QM.state.desktop) { await QM.api(`/api/desktop/keys/${key.id}/copy`, as ? {as} : {}); return; }
     const {value} = await QM.api(`/api/keys/${key.id}/reveal`, {});
-    await navigator.clipboard.writeText(value);
-  }, `Copied ${key.label}`);
+    await navigator.clipboard.writeText(as === 'env' ? `${key.env_name}=${value}` : value);
+  }, as === 'env' ? `Copied ${key.env_name} and its value` : `Copied ${key.label}`);
 
   // --- What needs a person ---------------------------------------------------------------------
 

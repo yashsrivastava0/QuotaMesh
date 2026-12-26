@@ -30,7 +30,13 @@ from quotamesh.demo import StandIns, create_demo, write_projects
 from quotamesh.envfile import parse_env
 from quotamesh.security import mint_bootstrap_token
 
-PAGES = {"Home": "/", "Keys": "/keys", "Projects": "/projects", "Settings": "/settings"}
+PAGES = {
+    "Home": "/",
+    "Keys": "/keys",
+    "Projects": "/projects",
+    "Activity": "/activity",
+    "Settings": "/settings",
+}
 SIZES = {"desktop": (1280, 860), "phone": (390, 800)}
 
 
@@ -85,7 +91,7 @@ class Walk:
 
     def shot(self, name, full=True):
         if self.shots:
-            self.page.wait_for_timeout(250)  # let transitions end
+            self.page.wait_for_timeout(900)  # let page and card animations end
             self.page.screenshot(path=self.shots / f"{name}.png", full_page=full)
         time.sleep(self.pause)
 

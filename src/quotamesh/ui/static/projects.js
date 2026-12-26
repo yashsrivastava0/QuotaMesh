@@ -33,6 +33,31 @@
       })));
   }
 
+  function linkPill(project) {
+    const [tone, words] = !project.connected_at ? ['info', 'Not connected']
+      : project.last_request_at ? ['good', 'Connected'] : ['warn', 'Waiting for first request'];
+    return h('span', {class: 'pill ' + tone}, words);
+  }
+
+  const HEALTH = [['working', 'good', 'working'], ['limited', 'warn', 'rate limited'], ['no_credit', 'bad', 'no credit'],
+    ['rejected', 'bad', 'rejected'], ['blocked', 'bad', 'blocked'], ['unchecked', 'info', 'not checked'], ['off', 'info', 'turned off']];
+
+  function health(project) {
+    const keys = project.keys.map(entry => QM.key(entry.id)).filter(Boolean);
+    const pills = HEALTH.map(([state, tone, words]) => {
+      const number = keys.filter(key => key.state === state).length;
+      return number > 0 && h('span', {class: 'pill ' + tone}, `${number} ${words}`);
+    });
+    return h('div', {class: 'inline'}, linkPill(project), pills);
+  }
+
+  function limits(project) {
+    const rows = [['Daily spending limit', project.daily_limit_usd], ['Monthly spending limit', project.monthly_limit_usd]]
+      .filter(row => row[1] !== null && row[1] !== undefined);
+    return rows.map(([words, value]) => h('div', {class: 'meter'},
+      h('div', {class: 'meter-head'}, h('span', null, words), h('span', {class: 'muted'}, QM.dollars(value)))));
+  }
+
   function card(project) {
     const change = owner => QM.act(null, () => QM.api(`/api/projects/${project.id}`, {owner}, 'PATCH'), 'Saved');
     return h('section', {class: 'card project'},
@@ -42,7 +67,7 @@
           project.connected_at && button('Limit', () => QM.limitDialog(project), '', {'aria-label': `Spending limit for ${project.name}`}),
           project.connected_at && button('Undo Connect', event => QM.disconnect(project, event.currentTarget), '', {'aria-label': `Undo Connect for ${project.name}`}),
           QM.canConnect(project) && button('Connect', () => QM.connect(project), 'primary', {'aria-label': `Connect ${project.name}`}))),
-      connection(project), usage(project),
+      health(project), connection(project), usage(project), limits(project),
       fileGroups(project).map(([file, rows]) => h('div', {class: 'file'}, h('h3', null, file),
         h('ul', {class: 'rows'}, rows.sort((a, b) => a.place.line - b.place.line).map(({place, key}) => key && h('li', {class: 'key-row'},
           h('button', {type: 'button', class: 'key-main', onclick: () => QM.openKey(key.id)}, tile(key),
