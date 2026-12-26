@@ -30,7 +30,13 @@ from quotamesh.demo import StandIns, create_demo, write_projects
 from quotamesh.envfile import parse_env
 from quotamesh.security import mint_bootstrap_token
 
-PAGES = {"Home": "/", "Keys": "/keys", "Projects": "/projects", "Settings": "/settings"}
+PAGES = {
+    "Home": "/",
+    "Keys": "/keys",
+    "Projects": "/projects",
+    "Devices": "/devices",
+    "Settings": "/settings",
+}
 SIZES = {"desktop": (1280, 860), "phone": (390, 800)}
 
 

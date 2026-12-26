@@ -17,7 +17,13 @@ router = APIRouter()
 UI = Path(__file__).parents[1] / "ui"
 templates = Jinja2Templates(directory=str(UI / "templates"))
 
-PAGES = {"/": "Home", "/keys": "Keys", "/projects": "Projects", "/settings": "Settings"}
+PAGES = {
+    "/": "Home",
+    "/keys": "Keys",
+    "/projects": "Projects",
+    "/devices": "Devices",
+    "/settings": "Settings",
+}
 SESSION_SECONDS = 180 * 86400
 
 LINK_USED = (
@@ -90,6 +96,7 @@ def bootstrap(request: Request, token: str = "") -> Response:
 @router.get("/", response_class=HTMLResponse)
 @router.get("/keys", response_class=HTMLResponse)
 @router.get("/projects", response_class=HTMLResponse)
+@router.get("/devices", response_class=HTMLResponse)
 @router.get("/settings", response_class=HTMLResponse)
 def home(request: Request) -> Response:
     """One shell for every page; its first data is embedded, so nothing has to load twice."""

@@ -34,7 +34,11 @@ class FakeShell:
         return self.folder
 
     def choose_save_file(self, name):
-        assert name.startswith("quotamesh-recovery-") and name.endswith(".qmr")
+        kinds = {"quotamesh-recovery-": ".qmr", "quotamesh-share-": ".qms"}
+        assert any(name.startswith(k) and name.endswith(v) for k, v in kinds.items())
+        return self.save
+
+    def choose_share_file(self):
         return self.save
 
     def copy(self, text):

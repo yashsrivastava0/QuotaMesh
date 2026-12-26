@@ -1,0 +1,116 @@
+/* The phone page. Same colours as ../static/app.css, sized for thumbs. */
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 16px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+
+  --page: #f6f7f5;
+  --surface: #ffffff;
+  --raised: #f0f3f0;
+  --line: #e0e5e0;
+  --control: #b9c4bc;
+  --text: #1b2620;
+  --muted: #5b6a62;
+  --accent: #17694f;
+  --accent-strong: #0f523c;
+  --accent-soft: #e2f0e9;
+  --on-accent: #ffffff;
+  --warn: #96600a;
+  --bad: #b3352a;
+  --warn-soft: #fdf3df;
+  --bad-soft: #fcebe8;
+  color: var(--text);
+  background: var(--page);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #101513;
+    --surface: #181f1c;
+    --raised: #212a26;
+    --line: #2a3530;
+    --control: #4a5a52;
+    --text: #e4ebe7;
+    --muted: #9aa8a1;
+    --accent: #63c7a0;
+    --accent-strong: #86d9b9;
+    --accent-soft: #1d3a2f;
+    --on-accent: #0c1c15;
+    --warn: #e0b25a;
+    --bad: #f08d80;
+    --warn-soft: #33290f;
+    --bad-soft: #3a1f1b;
+  }
+}
+
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+[hidden] { display: none !important; }
+body { margin: 0; min-height: 100vh; }
+h1, h2, p, ul { margin: 0; padding: 0; }
+ul { list-style: none; }
+h1 { font-size: 1.4rem; font-weight: 650; letter-spacing: -.02em; line-height: 1.25; }
+h2 { font-size: .94rem; font-weight: 600; color: var(--muted); margin: 0 4px 8px; }
+code { font-family: ui-monospace, Menlo, monospace; font-size: .9em; }
+button, input, select, textarea { font: inherit; color: inherit; margin: 0; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.muted { color: var(--muted); }
+.small { font-size: .9rem; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+header {
+  position: sticky; top: 0; z-index: 2;
+  display: flex; justify-content: space-between; align-items: center; gap: 12px;
+  padding: calc(10px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) 10px calc(16px + env(safe-area-inset-left));
+  background: var(--page); border-bottom: 1px solid var(--line);
+}
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 1.1rem; letter-spacing: -.02em; }
+.logo { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; background: var(--accent); color: var(--on-accent); font-size: 1rem; }
+.clock { padding: 4px 12px; border-radius: 14px; background: var(--raised); color: var(--muted); font-size: .9rem; font-weight: 550; white-space: nowrap; }
+.clock.soon { background: var(--warn-soft); color: var(--warn); }
+
+main { max-width: 620px; margin: 0 auto; padding: 16px calc(16px + env(safe-area-inset-right)) calc(96px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left)); }
+section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.tabs { display: flex; gap: 4px; padding: 4px; margin-bottom: 16px; border-radius: 12px; background: var(--raised); }
+.tab { flex: 1; min-height: 44px; border: 0; border-radius: 9px; background: none; color: var(--muted); font-weight: 550; }
+.tab[aria-pressed=true] { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgb(0 0 0 / 12%); }
+
+/* 16px or more keeps Safari from zooming in when a box gets the focus. */
+input, select, textarea { width: 100%; min-height: 48px; padding: 11px 14px; border: 1px solid var(--control); border-radius: 10px; background: var(--surface); font-size: 1rem; -webkit-appearance: none; appearance: none; }
+select {
+  padding-right: 40px; text-overflow: ellipsis;
+  background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(-45deg, transparent 50%, var(--muted) 50%);
+  background-position: right 21px center, right 15px center; background-size: 6px 6px; background-repeat: no-repeat;
+}
+textarea { display: block; resize: vertical; font-family: ui-monospace, Menlo, monospace; }
+::placeholder { color: var(--muted); opacity: .85; }
+.button { min-height: 44px; padding: 0 16px; border: 1px solid var(--control); border-radius: 10px; background: var(--surface); font-weight: 600; white-space: nowrap; }
+.button:active { background: var(--raised); }
+.button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.button.primary:active { background: var(--accent-strong); border-color: var(--accent-strong); }
+.button.quiet { min-width: 60px; padding: 0 8px; border-color: transparent; background: none; color: var(--accent); }
+.button.large { min-height: 50px; width: 100%; }
+.button:disabled { opacity: .55; }
+form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.field { display: grid; gap: 6px; }
+.field > span { font-size: .94rem; font-weight: 600; }
+
+.group + .group { margin-top: 22px; }
+.rows { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+.rows > li { padding: 10px 10px 10px 16px; }
+.rows > li + li { border-top: 1px solid var(--line); }
+.key { display: flex; align-items: center; gap: 2px; }
+.name { flex: 1; min-width: 0; display: grid; padding-right: 6px; overflow-wrap: anywhere; }
+.name strong { font-weight: 600; }
+.name span { color: var(--muted); font-size: .9rem; }
+.value { display: grid; gap: 6px; padding: 8px 6px 6px 0; }
+.value textarea { resize: none; max-height: 220px; background: var(--raised); border-color: var(--line); overflow-wrap: anywhere; word-break: break-all; }
+.empty { padding: 48px 16px; text-align: center; color: var(--muted); }
+.closed { padding-top: 22vh; text-align: center; display: grid; gap: 10px; }
+.closed:focus { outline: none; }
+.closed p { color: var(--muted); }
+
+.toast { position: fixed; left: 16px; right: 16px; bottom: calc(20px + env(safe-area-inset-bottom)); z-index: 3; max-width: 420px; margin: 0 auto; padding: 14px 18px; border-radius: 12px; background: var(--text); color: var(--page); text-align: center; font-weight: 550; box-shadow: 0 8px 28px rgb(0 0 0 / 25%); }
+.toast.bad { background: var(--bad-soft); color: var(--bad); border: 1px solid currentcolor; }

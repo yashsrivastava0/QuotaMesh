@@ -124,6 +124,7 @@
         text('User name or ID', 'username', {maxlength: 200}),
         text('Note', 'note', {rows: 2, maxlength: 500}, 'textarea')),
       h('div', {class: 'actions'},
+        button('Share', () => QM.shareFile([key.id])),
         button(key.enabled ? 'Turn off' : 'Turn on', event => QM.act(event.currentTarget, () => QM.api(`/api/keys/${key.id}`, {enabled: !key.enabled}, 'PATCH'))),
         button('Remove', async event => {
           const sure = await QM.confirm(`Remove ${key.label}?`, places.length ? 'It is deleted from QuotaMesh only. Your project files keep it, and the next scan will leave it out.' : 'Its value is deleted from this computer and cannot be brought back.', 'Remove');

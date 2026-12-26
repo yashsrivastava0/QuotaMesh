@@ -145,9 +145,29 @@ class WindowsShell:
     def choose_save_file(self, name: str) -> Path | None:
         def ask():
             dialog = Forms.SaveFileDialog()
-            dialog.Title = "Keep this file somewhere other than this computer"
+            shared = name.endswith(".qms")
+            dialog.Title = (
+                "Save the share file, then send it to your other device"
+                if shared
+                else "Keep this file somewhere other than this computer"
+            )
             dialog.FileName = name
-            dialog.Filter = "QuotaMesh recovery file (*.qmr)|*.qmr"
+            dialog.Filter = (
+                "QuotaMesh share file (*.qms)|*.qms"
+                if shared
+                else "QuotaMesh recovery file (*.qmr)|*.qmr"
+            )
+            with self.app.front() as owner:
+                chosen = dialog.ShowDialog(owner) == Forms.DialogResult.OK
+            return Path(str(dialog.FileName)) if chosen else None
+
+        return self.app.on_main(ask)
+
+    def choose_share_file(self) -> Path | None:
+        def ask():
+            dialog = Forms.OpenFileDialog()
+            dialog.Title = "Choose the share file from your other device"
+            dialog.Filter = "QuotaMesh share file (*.qms;*.txt)|*.qms;*.txt|All files (*.*)|*.*"
             with self.app.front() as owner:
                 chosen = dialog.ShowDialog(owner) == Forms.DialogResult.OK
             return Path(str(dialog.FileName)) if chosen else None

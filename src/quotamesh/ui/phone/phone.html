@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="format-detection" content="telephone=no">
+<meta name="theme-color" content="#f6f7f5" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#101513" media="(prefers-color-scheme: dark)">
+<title>Keys · QuotaMesh</title>
+<link rel="stylesheet" href="/phone/static/phone.css">
+<script src="/phone/static/phone.js" defer></script>
+</head>
+<body>
+<header>
+  <span class="brand"><span class="logo" aria-hidden="true">Q</span>QuotaMesh</span>
+  <span class="clock" id="clock" role="timer" hidden></span>
+</header>
+<main id="page">
+  <div class="tabs">
+    <button type="button" class="tab" id="tab-copy" aria-pressed="true">Copy a key</button>
+    <button type="button" class="tab" id="tab-send" aria-pressed="false">Send a key</button>
+  </div>
+  <section id="copy">
+    <h1 class="visually-hidden">Copy a key</h1>
+    <input type="search" id="search" placeholder="Search keys" aria-label="Search keys" enterkeyhint="search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false">
+    <p class="muted small" id="where" hidden></p>
+    <div id="keys"><p class="empty">Loading keys…</p></div>
+  </section>
+  <section id="send" hidden>
+    <h1>Send a key to the computer</h1>
+    <p class="muted">Paste one key, or lines such as <code>NAME=value</code>. QuotaMesh saves them encrypted on your computer.</p>
+    <form id="form" autocomplete="off">
+      <label class="field"><span>Key</span>
+        <textarea id="text" rows="5" required autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Paste here"></textarea>
+      </label>
+      <label class="field" id="owner-field" hidden><span>Who pays for it?</span>
+        <select id="owner"></select>
+      </label>
+      <button class="button primary large" id="send-button">Send to the computer</button>
+    </form>
+  </section>
+</main>
+<main class="closed" id="closed" tabindex="-1" hidden>
+  <h1>This page has closed</h1>
+  <p>On your computer, make a new code and scan it.</p>
+</main>
+<p class="toast" id="toast" role="status" hidden></p>
+<noscript><p class="empty">This page needs JavaScript.</p></noscript>
+</body>
+</html>

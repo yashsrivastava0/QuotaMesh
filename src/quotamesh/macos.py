@@ -72,7 +72,21 @@ class MacShell:
             bring_forward()
             panel = AppKit.NSSavePanel.savePanel()
             panel.setNameFieldStringValue_(name)
-            panel.setMessage_("Keep this file somewhere other than this computer.")
+            shared = name.endswith(".qms")
+            panel.setMessage_(
+                "In Finder, right-click the saved file and choose Share to send it with AirDrop."
+                if shared
+                else "Keep this file somewhere other than this computer."
+            )
+            return Path(str(panel.URL().path())) if panel.runModal() == OK else None
+
+        return self.app.on_main(ask)
+
+    def choose_share_file(self) -> Path | None:
+        def ask():
+            bring_forward()
+            panel = AppKit.NSOpenPanel.openPanel()
+            panel.setMessage_("Choose the share file from your other device.")
             return Path(str(panel.URL().path())) if panel.runModal() == OK else None
 
         return self.app.on_main(ask)

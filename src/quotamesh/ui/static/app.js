@@ -7,13 +7,21 @@
 
   function badges() {
     const issues = QM.attention(QM.state).length;
-    const numbers = {home: issues, keys: QM.state.keys.length, projects: QM.state.projects.length};
+    const numbers = {home: issues, keys: QM.state.keys.length, projects: QM.state.projects.length, devices: QM.state.sharing?.devices.length};
     for (const badge of document.querySelectorAll('[data-badge]')) {
       const value = numbers[badge.dataset.badge] || 0;
       badge.textContent = value;
       badge.hidden = !value;
       badge.classList.toggle('alert', badge.dataset.badge === 'home');
     }
+  }
+
+  let lost = true;
+  function note() {
+    if (lost) return;
+    const devices = QM.state.sharing?.devices.length;
+    live.textContent = QM.state.demo ? 'Demo with made-up keys' : devices ? `Shared with ${QM.count(devices, 'device')}` : 'Only on this computer';
+    live.classList.remove('bad');
   }
 
   QM.render = () => {
@@ -29,7 +37,9 @@
     }
     QM.views[current].update();
     QM.updateDrawer();
+    QM.updateDevices();
     badges();
+    note();
   };
 
   QM.go = path => {
@@ -79,15 +89,15 @@
     clearTimeout(timer);
     timer = setTimeout(() => QM.refresh().catch(() => {}), 200);
   });
-  let lost = false;
+  let dropped = false;
   feed.onopen = () => {
-    live.textContent = QM.state.demo ? 'Demo with made-up keys' : 'Only on this computer';
-    live.classList.remove('bad');
-    if (lost) QM.refresh().catch(() => {});
     lost = false;
+    note();
+    if (dropped) QM.refresh().catch(() => {});
+    dropped = false;
   };
   feed.onerror = () => {
-    lost = true;
+    lost = dropped = true;
     live.textContent = 'QuotaMesh is not running';
     live.classList.add('bad');
   };

@@ -38,6 +38,9 @@ BUNDLE(
         "NSHumanReadableCopyright": "MIT License",
         # The window only ever loads this app's own address, 127.0.0.1.
         "NSAppTransportSecurity": {"NSAllowsLocalNetworking": True},
+        # Asked for by macOS 15 and later when sharing with another device is turned on.
+        "NSLocalNetworkUsageDescription": "QuotaMesh shares your keys with your own computers "
+        "and phone on this network, when you turn that on.",
         "NSDesktopFolderUsageDescription": FOLDERS,
         "NSDocumentsFolderUsageDescription": FOLDERS,
         "NSDownloadsFolderUsageDescription": FOLDERS,

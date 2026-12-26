@@ -96,6 +96,7 @@ def snapshot(app) -> dict:
             "paid_checks": store.setting("paid_checks", "1") == "1",
             "autostart": autostart.enabled() if autostart.supported() and not demo else None,
         },
+        "sharing": app.state.sharing.view(),
         "demo": demo,
         "desktop": app.state.desktop.system if app.state.desktop else False,
     }

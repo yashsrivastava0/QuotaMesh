@@ -18,6 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from quotamesh import monitor
 from quotamesh.activity import ActivityFeed
 from quotamesh.config import data_directory
+from quotamesh.devices import Sharing
 from quotamesh.library import Library, LibraryError
 from quotamesh.lifecycle import process_lock
 from quotamesh.routes.dashboard import router as dashboard_router
@@ -26,6 +27,7 @@ from quotamesh.routes.gateway import router as gateway_router
 from quotamesh.routes.library import router as library_router
 from quotamesh.routes.proxy import router as proxy_router
 from quotamesh.routes.session import router as session_router
+from quotamesh.routes.share import router as share_router
 from quotamesh.security import api_error, local_host_guard
 from quotamesh.store import Store
 from quotamesh.vault import VaultError
@@ -80,6 +82,7 @@ def create_app(
         def begin() -> None:
             if background:
                 tasks.append(asyncio.create_task(monitor.run(application)))
+                tasks.append(asyncio.create_task(application.state.sharing.run()))
 
         try:
             if getattr(application.state, "lock_held", False):
@@ -115,6 +118,7 @@ def create_app(
     app.state.accounting_failed = not store.settle_accounting()
     app.state.activity = ActivityFeed()
     app.state.library = Library(store)
+    app.state.sharing = Sharing(app)  # paired computers and the phone page, off by default
     app.state.demo_folder = None  # the only folder `quotamesh demo` may read
     app.state.desktop = None  # the desktop app's native dialogs, when it runs inside one
     app.state.scan = None  # progress of a running folder scan
@@ -132,6 +136,7 @@ def create_app(
     app.include_router(library_router)
     app.include_router(proxy_router)
     app.include_router(desktop_router)
+    app.include_router(share_router)
 
     @app.exception_handler(LibraryError)
     async def refused(request: Request, exc: LibraryError):
