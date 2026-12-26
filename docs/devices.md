@@ -74,6 +74,10 @@ network. Anyone who can unlock the phone can copy the keys there, so do this onl
 Remove it on the Devices page at any time. A phone that is not used for 90 days is removed by itself. If
 the router gives the computer another address, scan a new code.
 
+The certificate warning can come back when you open the bookmark. Go on only on your own Wi-Fi. Anywhere
+else, close the page: whoever answers there would get this phone's access to your keys. If you did go
+on, remove the phone on the Devices page and scan a new code at home.
+
 The phone does not keep a synced copy. That would need an app from the App Store.
 
 ## What is kept the same

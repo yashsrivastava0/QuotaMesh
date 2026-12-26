@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import sqlite3
@@ -474,6 +475,19 @@ async def test_keeping_and_closing_at_the_same_moment(phone):
         assert answer.status_code == (200 if rows(phone) else 401)
         for row in rows(phone):
             phone.forget(row["id"])
+
+
+async def test_a_phone_removed_while_it_sends_saves_nothing(kept, phone, library):
+    async def slowly():
+        yield b'{"text": '
+        phone.forget(phone.phones()[0]["id"])
+        yield json.dumps(f"GEMINI_API_KEY={GOOGLE}").encode() + b"}"
+
+    before = len(library.all_keys())
+    reply = await kept.post(
+        "/phone/send", content=slowly(), headers={"Content-Type": "application/json"}
+    )
+    assert reply.status_code == 401 and len(library.all_keys()) == before
 
 
 async def test_a_database_problem_leaves_the_visit_open(safari, phone, monkeypatch):

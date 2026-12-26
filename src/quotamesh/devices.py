@@ -112,6 +112,7 @@ OWN_NETWORKS = [
 ROUTE_PROBES = ("192.0.2.1", "192.168.1.1", "10.255.255.255", "172.31.255.255", "100.100.100.100")
 
 UNPAIRED = "Unpaired on the other computer. Pair again."
+NOT_PAIRED = "This computer is not paired."
 OTHER_CERT = "Another computer answers at this address. If this goes on, pair again."
 UNREADABLE = "The keys could not be read. Update QuotaMesh on both computers."
 TOO_LARGE = "There is too much to share at once."
@@ -686,6 +687,10 @@ class Sharing:
                 return row
         raise NotFound("That computer is no longer paired.")
 
+    def _still_paired(self, row: dict[str, Any]) -> bool:
+        """False once the person removed this computer, even while a request of it is running."""
+        return any(now["token"] == row["token"] for now in self._devices())
+
     def _token(self, row: dict[str, Any]) -> str:
         return self.store.vault.open(row["token"], f"device:{row['device_id']}")
 
@@ -804,7 +809,7 @@ class Sharing:
             # The token is checked before the body is read, so a stranger cannot fill memory.
             row = await run_in_threadpool(self._known, request.headers.get("authorization", ""))
             if row is None:
-                return api_error(401, "This computer is not paired.", "unauthorized")
+                return api_error(401, NOT_PAIRED, "unauthorized")
             return await self._receive(row, await request.body(), request.client.host)
 
         door.include_router(self.phone.router)
@@ -1510,15 +1515,23 @@ class Sharing:
                 raise LibraryError(share.DAMAGED) from None
             if sender != device_id or not isinstance(payload, dict):
                 raise LibraryError(share.DAMAGED)
+            # Its body can take minutes to arrive, and the person may remove it meanwhile.
+            if not self._still_paired(row):
+                return None
             result = share.merge(self.library, payload)
             revision = share.revision(self.library)
             mine = share.snapshot(self.library, since=row["paired_at"])
+            if not self._still_paired(row):
+                return None
             # Its request came from where it is now, which also finds it without broadcasts.
             port = port if type(port) is int and 1 <= port <= 65535 else None
             self._note(row, None, address, port, synced=True)
             return result, revision, json.dumps({"payload": mine}).encode()
 
-        result, revision, answer = await run_in_threadpool(exchange)
+        done = await run_in_threadpool(exchange)
+        if done is None:
+            return api_error(401, NOT_PAIRED, "unauthorized")
+        result, revision, answer = done
         self._visited[device_id] = time.monotonic()
         self._sent[device_id] = revision
         if self._past and self._past.device_id == device_id:
@@ -1599,11 +1612,17 @@ class Sharing:
             revision = share.revision(self.library)
             body = {"device_id": self.device_id(), "port": self.port}
             body["payload"] = share.snapshot(self.library, since=row["paired_at"])
+            # Another sync can hold this one up for a while. A computer removed since gets nothing.
+            if not self._still_paired(row):
+                return None
             return revision, json.dumps(body).encode(), self._token(row)
 
         async with self._syncing:
+            ready = await run_in_threadpool(outgoing)
+            if ready is None:
+                return None
+            revision, body, token = ready
             self._tried[device_id] = time.monotonic()
-            revision, body, token = await run_in_threadpool(outgoing)
             result, problem, where = None, row["problem"], (None, None)
             for place in self._places(row):
                 try:

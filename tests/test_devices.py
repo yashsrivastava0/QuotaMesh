@@ -15,7 +15,7 @@ import pytest
 from cryptography.hazmat.primitives.serialization import load_pem_private_key
 from test_recognize import CLAUDE, GOOGLE
 
-from quotamesh import devices
+from quotamesh import devices, share
 from quotamesh.app import create_app
 from quotamesh.devices import Sharing
 from quotamesh.library import LibraryError
@@ -250,6 +250,65 @@ async def test_unpairing_stops_the_other_computer(pair_of):
     # Pairing again repairs it without a second entry.
     await pair(laptop, mac)
     assert device(mac)["problem"] is None and values(laptop) == {CLAUDE}
+
+
+async def test_a_computer_removed_during_its_request_gets_and_changes_nothing(pair_of):
+    """A lost laptop could hold a request open, and end it after it was removed."""
+    laptop, lost = pair_of
+    await pair(laptop, lost)
+    add(lost, f"ANTHROPIC_API_KEY={CLAUDE}")
+    payload = share.snapshot(lost.library)
+    body = json.dumps({"device_id": lost.device_id(), "payload": payload}).encode()
+    head = (
+        "POST /sync HTTP/1.1\r\nHost: laptop\r\nConnection: close\r\n"
+        f"Authorization: Bearer {lost._token(lost._devices()[0])}\r\n"
+        f"Content-Length: {len(body)}\r\n\r\n"
+    )
+    known, let_in = laptop._known, asyncio.Event()
+    loop = asyncio.get_running_loop()
+
+    def watched(header):
+        found = known(header)
+        loop.call_soon_threadsafe(let_in.set)
+        return found
+
+    laptop._known = watched
+    trusting = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    trusting.check_hostname, trusting.verify_mode = False, ssl.CERT_NONE
+    reader, writer = await asyncio.open_connection("127.0.0.1", laptop.port, ssl=trusting)
+    writer.write(head.encode() + body[:5])
+    await asyncio.wait_for(let_in.wait(), 10)
+    await laptop.forget(device(laptop)["id"])
+    add(laptop, f"GEMINI_API_KEY={GOOGLE}")
+    writer.write(body[5:])
+    answer = await asyncio.wait_for(reader.read(), 10)
+    writer.close()
+    assert answer.startswith(b"HTTP/1.1 401") and GOOGLE.encode() not in answer
+    assert values(laptop) == {GOOGLE}
+
+
+async def test_a_sync_that_waited_sends_nothing_to_a_removed_computer(pair_of):
+    laptop, lost = pair_of
+    await pair(laptop, lost)
+    real, sent = laptop._post, []
+    started, go = asyncio.Event(), asyncio.Event()
+
+    async def slow(*args):
+        sent.append(args)
+        started.set()
+        await go.wait()
+        return await real(*args)
+
+    laptop._post = slow
+    first = asyncio.create_task(laptop.sync())
+    await asyncio.wait_for(started.wait(), 10)
+    waiting = asyncio.create_task(laptop._sync_one(laptop._devices()[0]))
+    await asyncio.sleep(0)  # It now waits for the first one to end.
+    await laptop.forget(device(laptop)["id"])
+    add(laptop, f"GEMINI_API_KEY={GOOGLE}")
+    go.set()
+    assert (await first)["failed"] == 1 and await waiting is None
+    assert len(sent) == 1 and values(lost) == set()
 
 
 async def test_another_certificate_gets_no_token(pair_of):

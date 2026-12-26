@@ -371,6 +371,8 @@ class Phone:
             sent = Sent.model_validate_json(bytes(content))
         except ValidationError:
             raise LibraryError(NOT_ALLOWED) from None
+        # Again, because the person may have removed this phone while the text was arriving.
+        await run_in_threadpool(self._require, request)
         result = await run_in_threadpool(self._save, sent)
         return JSONResponse(result, status_code=201)
 
