@@ -690,6 +690,9 @@ class Sharing:
 
     async def _accept(self, body: PairBody, address: str) -> Response:
         """The side that shows the code: check that the other one knows it, then remember it."""
+        closed = api_error(403, "No pairing code is open on this computer.", "pairing_closed")
+        if self._pairing is None or not self._pairing.open:
+            return closed  # Before any real work, so strangers cannot keep this computer busy.
         own_id, own_name, own_pem, own = await run_in_threadpool(self._me)
         try:
             joiner_pem, joiner = one_certificate(body.cert)
@@ -699,7 +702,7 @@ class Sharing:
         pairing = self._pairing
         if pairing is None or not pairing.open:
             self._pairing = None
-            return api_error(403, "No pairing code is open on this computer.", "pairing_closed")
+            return closed
         # Checked with this computer's own certificate: someone in between has another one.
         expected = proof(pairing.key, b"join", own, joiner, body.device_id, body.name, body.port)
         if not hmac.compare_digest(expected, body.proof):
