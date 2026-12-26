@@ -1,0 +1,45 @@
+/* Devices: the windows that connect a computer or a phone. The page itself is made of the same
+   labelled groups as Settings (.prefs in insights.css). */
+
+.prefs .computer-name { width: 220px; margin-left: auto; }
+.notice.warn { background: color-mix(in srgb, var(--warn) 14%, transparent); }
+.dialog-head h2:focus { outline: none; }
+
+/* The number to compare, and the code for computers that do not find each other. */
+.code-box { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 16px; border-radius: var(--r-3); background: var(--inset); font-size: 12px; text-align: center; }
+.number { font-size: clamp(44px, 15vw, 64px); font-weight: 700; letter-spacing: .01em; line-height: 1.15; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.code { font-family: var(--mono); font-size: clamp(20px, 6.5vw, 27px); font-weight: 600; letter-spacing: .03em; white-space: nowrap; user-select: all; -webkit-user-select: all; }
+.address { padding: 1px 5px; border-radius: 5px; background: var(--fill); font-weight: 600; }
+input.code-input { font-family: var(--mono); letter-spacing: .05em; }
+
+/* Computers that were found. */
+.nearby { display: flex; flex-direction: column; gap: 10px; }
+.nearby .status { white-space: normal; font-size: 13px; }
+.nearby li + li { border-top: .5px solid var(--line); }
+.found { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 54px; padding: 8px 14px; border: 0; background: none; text-align: left; }
+.found:hover { background: var(--fill); }
+.found:focus-visible { outline-offset: -3px; border-radius: var(--r-3); }
+.found .muted { font-size: 12px; }
+.found .go { color: var(--accent-text); font-weight: 600; }
+.found[aria-busy=true] .go { color: var(--text-2); }
+.by-code summary { color: var(--text-2); cursor: pointer; }
+.by-code > .stack { margin-top: 12px; }
+.stack.tight { gap: 10px; }
+
+/* The code for a phone. Cameras need dark on white, in both themes. */
+.qr { display: block; width: 232px; height: 232px; margin: 0 auto; padding: 8px; border-radius: var(--r-3); background: #fff; box-shadow: var(--shadow-1); }
+.steps { display: flex; flex-direction: column; gap: 6px; padding-left: 20px; list-style: decimal; }
+.steps li::marker { color: var(--text-3); }
+.qr-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+
+/* Which keys go into a share file. */
+fieldset.field { min-width: 0; margin: 0; padding: 0; border: 0; }
+fieldset.field legend { padding: 0; color: var(--text-2); font-size: 12px; font-weight: 600; }
+.pick { display: flex; align-items: center; gap: 8px; padding: 3px 0; cursor: pointer; }
+.pick input { margin: 0; accent-color: var(--accent); }
+.picks { max-height: 240px; margin-top: 4px; overflow: auto; }
+.picks li + li { border-top: .5px solid var(--line); }
+
+@media (max-width: 760px) {
+  .prefs .computer-name { width: 100%; }
+}

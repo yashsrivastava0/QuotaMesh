@@ -177,9 +177,14 @@ that asks to stay connected gets a long-lived cookie, of which only a keyed dige
 
 All on `127.0.0.1`, with the browser session or the local key (`quotamesh key`) as bearer token.
 
+Before the command line sends that key, or anything typed into it, the server has to prove it holds
+the same key: `GET /health?challenge=` returns a signature over the challenge and the port the
+server listens on. A different program on that port gets nothing.
+
 | Address | Purpose |
 | --- | --- |
 | `GET /api/state`, `GET /events` | Everything the pages show; a signal when something changed |
+| `GET /api/activity?days=` | Requests and cost by day, project and key, and the latest requests (metadata only) |
 | `POST /api/folders`, `DELETE /api/folders/{id}`, `POST /api/scan`, `GET /api/browse` | Folders and scanning |
 | `POST /api/keys`, `POST /api/secrets`, `PATCH` and `DELETE /api/keys/{id}` | Paste keys, save a password, change, remove |
 | `POST /api/keys/{id}/check`, `POST /api/check` | Check one or all |
@@ -189,7 +194,7 @@ All on `127.0.0.1`, with the browser session or the local key (`quotamesh key`) 
 | `GET` and `POST /api/projects/{id}/connect`, `POST /api/projects/{id}/disconnect` | Show, connect, undo |
 | `POST /api/share/file`, `POST /api/share/receive` | Browser session only: make and open a share file |
 | `POST /api/sharing`, and `/pairing`, `/meet`, `/join`, `/sync`, `/devices/{id}`, `/phone`, `/phones/{id}` below it | Browser session only: paired computers and the phone page |
-| `POST /api/settings`, `POST /api/session/link` | Settings; a one-time link for `quotamesh open` |
+| `POST /api/settings`, `POST /api/session/link` | Settings, including theme, accent and list layout; a one-time link for `quotamesh open` |
 
 ## Older `qm/<name>` routes
 

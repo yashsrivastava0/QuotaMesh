@@ -10,17 +10,17 @@ import asyncio
 import json
 import os
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
-from quotamesh import autostart, monitor, wiring
+from quotamesh import __version__, autostart, monitor, wiring
 from quotamesh.check import run_all, run_check
 from quotamesh.envfile import MAX_BYTES
-from quotamesh.library import LibraryError
+from quotamesh.library import CHOICES, LibraryError
 from quotamesh.recovery import export
 from quotamesh.scan import SKIPPED, read_pasted
 from quotamesh.security import api_error, browser_authorized, management_authorized
@@ -28,6 +28,7 @@ from quotamesh.services import CATEGORIES, services
 from quotamesh.vault import MIN_PASSPHRASE
 
 NO_STORE = {"Cache-Control": "no-store"}
+SPARK_DAYS = 14
 SUGGESTED = (
     "Desktop",
     "OneDrive/Desktop",
@@ -95,8 +96,14 @@ def snapshot(app) -> dict:
             "checks_enabled": library.checks_on(),
             "paid_checks": store.setting("paid_checks", "1") == "1",
             "autostart": autostart.enabled() if autostart.supported() and not demo else None,
+            **library.preferences(),
         },
         "sharing": app.state.sharing.view(),
+        "version": __version__,
+        "spark": [
+            {name: day[name] for name in ("day", "requests", "cost_usd")}
+            for day in library.usage_by_day(SPARK_DAYS)
+        ],
         "demo": demo,
         "desktop": app.state.desktop.system if app.state.desktop else False,
     }
@@ -105,6 +112,12 @@ def snapshot(app) -> dict:
 @router.get("/api/state")
 def state(request: Request):
     return JSONResponse(snapshot(request.app), headers=NO_STORE)
+
+
+@router.get("/api/activity")
+def activity(request: Request, days: Annotated[int, Query(ge=1, le=90)] = 30):
+    """Use over the last days, for the Activity page."""
+    return JSONResponse(request.app.state.library.activity(days), headers=NO_STORE)
 
 
 @router.get("/events")
@@ -232,6 +245,7 @@ class KeyChanges(Body):
     enabled: bool | None = None
     free: bool | None = None
     credit_usd: Money | None = None
+    pinned: bool | None = None
 
 
 @router.post("/api/keys", status_code=201)
@@ -296,6 +310,11 @@ class Preferences(Body):
     checks_enabled: bool | None = None
     paid_checks: bool | None = None
     autostart: bool | None = None
+    theme: Literal[CHOICES["theme"]] | None = None
+    accent: Literal[CHOICES["accent"]] | None = None
+    keys_view: Literal[CHOICES["keys_view"]] | None = None
+    keys_sort: Literal[CHOICES["keys_sort"]] | None = None
+    reduce_glass: bool | None = None
 
 
 @router.post("/api/settings")
@@ -309,7 +328,8 @@ def save_settings(request: Request, body: Preferences):
         except OSError:
             raise LibraryError("Your computer did not allow this change.") from None
     for name, value in values.items():
-        request.app.state.store.set_setting(name, str(int(value)))
+        text = value if isinstance(value, str) else str(int(value))
+        request.app.state.store.set_setting(name, text)
     request.app.state.activity.changed()
     return {"saved": True}
 

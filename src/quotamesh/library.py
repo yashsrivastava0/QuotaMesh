@@ -52,6 +52,20 @@ REASONS = {
     "region_blocked": "The service does not accept this key from your location.",
     "balance": "The balance reported by the service is used up.",
 }
+# How the dashboard looks and sorts. The first choice of each is the default.
+CHOICES = {
+    "theme": ("system", "light", "dark"),
+    "accent": ("blue", "purple", "pink", "orange", "green", "graphite"),
+    "keys_view": ("list", "grid"),
+    "keys_sort": ("status", "name", "newest", "used"),
+}
+PINS = "pinned_keys"
+VARIABLE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+SUMMED = ("requests", "input_tokens", "output_tokens", "cost_usd", "unknown_cost")
+TOTALS = """sum(u.attempts) AS requests,sum(u.input_tokens) AS input_tokens,
+    sum(u.output_tokens) AS output_tokens,
+    sum(u.provider_cost_usd+u.estimated_cost_usd) AS cost_usd,
+    sum(u.unknown_cost) AS unknown_cost"""
 
 
 class LibraryError(ValueError):
@@ -68,6 +82,15 @@ def clean(text: str | None, limit: int = 100) -> str | None:
     """Trimmed printable text, or None when nothing is left."""
     value = "".join(ch for ch in (text or "").strip() if ch.isprintable())
     return value[:limit] or None
+
+
+def variable_name(places: list[dict[str, Any]], saved: str | None, service_id: str) -> str | None:
+    """The name to copy a key under: from its file, its reference, or the service's usual one."""
+    used = next((p["name"] for p in places if not p["gone"] and not p["commented"]), None)
+    known, usual = service(service_id), None
+    if known.category in {"ai", "search"} and known.names:
+        usual = "_".join(known.names[0]) + "_API_KEY"
+    return next((n for n in (used, saved, usual) if n and VARIABLE.fullmatch(n)), None)
 
 
 class Library:
@@ -572,6 +595,8 @@ class Library:
             }
             if "label" not in values and key["provider_id"] == "unknown":
                 values["label"] = f"{chosen.name} · {key['label']}"[:100]
+        if changes.get("pinned") is not None:
+            self.pin(identifier, changes["pinned"])
         if not values:
             return
         values["updated_at"] = utc_now()
@@ -603,12 +628,52 @@ class Library:
         self.store.delete_credential(identifier)
         with self.store.connection() as conn:
             conn.execute("DELETE FROM sightings WHERE credential_id=?", (identifier,))
+        self.pin(identifier, False)
 
     def reveal(self, identifier: int) -> str:
         value = self.store.reveal(identifier)
         if value is None:
             raise NotFound("Key not found")
         return value
+
+    def env_name(self, identifier: int) -> str | None:
+        """The variable name one key is copied under, as :meth:`all_keys` shows it."""
+        key = self.key(identifier)
+        with self.store.connection() as conn:
+            places = [
+                dict(row)
+                for row in conn.execute(
+                    "SELECT name,commented,gone_at AS gone FROM sightings WHERE credential_id=? "
+                    "ORDER BY file,line",
+                    (identifier,),
+                )
+            ]
+        return variable_name(places, key["env_name"], key["provider_id"])
+
+    # --- Pins and preferences -------------------------------------------------------------------
+
+    def pinned(self) -> set[int]:
+        try:
+            saved = json.loads(self.store.setting(PINS) or "[]")
+            return {int(identifier) for identifier in saved}
+        except (TypeError, ValueError):
+            return set()
+
+    def pin(self, identifier: int, on: bool) -> None:
+        with self.store.connection() as conn:
+            self.store._begin_immediate(conn)  # two quick clicks must not lose one another
+            pins = self.pinned()
+            if on == (identifier in pins):
+                return
+            self.store.set_setting(PINS, json.dumps(sorted(pins ^ {identifier})))
+
+    def preferences(self) -> dict[str, Any]:
+        """The saved look of the dashboard. Anything unreadable falls back to the default."""
+        chosen: dict[str, Any] = {}
+        for name, choices in CHOICES.items():
+            saved = self.store.setting(name)
+            chosen[name] = saved if saved in choices else choices[0]
+        return chosen | {"reduce_glass": self.store.setting("reduce_glass") == "1"}
 
     # --- Checks -------------------------------------------------------------------------------
 
@@ -859,8 +924,10 @@ class Library:
                     (month,),
                 )
             }
+        pins = self.pinned()
         return [
             self._key_view(row, places[row["id"]], limits[quota_key(row)], usage.get(row["id"]))
+            | {"pinned": row["id"] in pins}
             for row in rows
         ]
 
@@ -930,6 +997,7 @@ class Library:
             "usage": usage and {k: v for k, v in usage.items() if k != "credential_id"},
             "manage_url": known.manage_url,
             "places": places,
+            "env_name": variable_name(places, row["env_name"], row["provider_id"]),
         }
 
     def projects(self, keys: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
@@ -992,6 +1060,9 @@ class Library:
                 ],
                 "daily_limit_usd": row["paid_daily_cap_usd"],
                 "monthly_limit_usd": row["paid_monthly_cap_usd"],
+                "spent": self.spent(row["id"])
+                if (row["paid_daily_cap_usd"], row["paid_monthly_cap_usd"]) != (None, None)
+                else None,
                 "keys": [
                     {"id": key_id, "places": places}
                     for key_id, places in by_project[row["id"]].items()
@@ -1002,6 +1073,103 @@ class Library:
             for row in rows
             if by_project[row["id"]] or row["connected_at"]
         ]
+
+    # --- Activity -------------------------------------------------------------------------------
+
+    def usage_by_day(self, days: int, now: datetime | None = None) -> list[dict[str, Any]]:
+        """Use by connected projects per UTC day, oldest first, with every day present."""
+        today = (now or datetime.now(UTC)).date()
+        span = [(today - timedelta(days=back)).isoformat() for back in reversed(range(days))]
+        with self.store.connection() as conn:
+            found = {
+                row["day"]: dict(row)
+                for row in conn.execute(
+                    f"SELECT u.day,{TOTALS} FROM usage_rollups u "
+                    "WHERE u.day BETWEEN ? AND ? GROUP BY u.day",
+                    (span[0], span[-1]),
+                )
+            }
+        empty = dict.fromkeys(SUMMED, 0) | {"cost_usd": 0.0}
+        return [found.get(day) or {"day": day} | empty for day in span]
+
+    def activity(self, days: int, now: datetime | None = None) -> dict[str, Any]:
+        """Totals, charts and the latest requests. Counts and names only, never content.
+
+        Totals come from the daily rollups, which are kept. The single requests are pruned after
+        30 days.
+        """
+        daily = self.usage_by_day(days, now)
+        span = (daily[0]["day"], daily[-1]["day"])
+        order = "ORDER BY requests DESC,cost_usd DESC,id LIMIT 20"
+        with self.store.connection() as conn:
+            by_project = [
+                dict(row) | {"name": row["name"] or "Removed project"}
+                for row in conn.execute(
+                    "SELECT u.profile_id AS id,p.name,sum(u.attempts) AS requests,"
+                    "sum(u.provider_cost_usd+u.estimated_cost_usd) AS cost_usd,"
+                    "sum(u.unknown_cost) AS unknown_cost FROM usage_rollups u "
+                    "LEFT JOIN project_profiles p ON p.id=u.profile_id "
+                    f"WHERE u.day BETWEEN ? AND ? GROUP BY u.profile_id {order}",
+                    span,
+                )
+            ]
+            by_key = [
+                {
+                    "id": row["id"],
+                    "label": row["label"],
+                    "service": row["provider_id"],
+                    "service_name": service(row["provider_id"]).name,
+                    "requests": row["requests"],
+                    "cost_usd": row["cost_usd"],
+                    "unknown_cost": row["unknown_cost"],
+                }
+                for row in conn.execute(
+                    "SELECT c.id,c.label,c.provider_id,sum(u.attempts) AS requests,"
+                    "sum(u.provider_cost_usd+u.estimated_cost_usd) AS cost_usd,"
+                    "sum(u.unknown_cost) AS unknown_cost FROM usage_rollups u "
+                    "JOIN credentials c ON c.id=u.credential_id "
+                    f"WHERE u.day BETWEEN ? AND ? GROUP BY c.id {order}",
+                    span,
+                )
+            ]
+            recent = [
+                self._request_view(row)
+                for row in conn.execute(
+                    "SELECT a.*,p.name AS project,c.label FROM attempts a "
+                    "LEFT JOIN project_profiles p ON p.id=a.profile_id "
+                    "LEFT JOIN credentials c ON c.id=a.credential_id "
+                    "WHERE a.ts>=? ORDER BY a.ts DESC,a.id DESC LIMIT 50",
+                    (span[0],),
+                )
+            ]
+        return {
+            "days": daily,
+            "totals": {name: sum(day[name] for day in daily) for name in SUMMED},
+            "by_project": by_project,
+            "by_key": by_key,
+            "recent": recent,
+        }
+
+    @staticmethod
+    def _request_view(row) -> dict[str, Any]:
+        """One line of the request history. Columns are picked by name, never passed through."""
+        cost = row["provider_cost_usd"]
+        return {
+            "ts": row["ts"],
+            "project": row["project"] or row["profile_slug"] or "Removed project",
+            "project_id": row["profile_id"],
+            "key_id": row["credential_id"],
+            "key_label": row["label"] or row["credential_label"] or "Removed key",
+            "service": row["provider_id"],
+            "service_name": service(row["provider_id"]).name,
+            "model": clean(row["model"], 200) or "",
+            "ok": row["outcome"] == "OK",
+            "outcome": row["outcome"],
+            "status": row["http_status"],
+            "input_tokens": row["input_tokens"],
+            "output_tokens": row["output_tokens"],
+            "cost_usd": row["estimated_cost_usd"] if cost is None else cost,
+        }
 
     def owners(self) -> list[str]:
         with self.store.connection() as conn:

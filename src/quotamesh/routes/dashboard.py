@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 import hashlib
+import re
 from pathlib import Path
 
 from fastapi import APIRouter, Request
@@ -11,7 +12,12 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
 from quotamesh.routes.library import snapshot
-from quotamesh.security import browser_authorized, consume_bootstrap_token, session_cookie_name
+from quotamesh.security import (
+    browser_authorized,
+    consume_bootstrap_token,
+    server_proof,
+    session_cookie_name,
+)
 
 router = APIRouter()
 UI = Path(__file__).parents[1] / "ui"
@@ -21,6 +27,7 @@ PAGES = {
     "/": "Home",
     "/keys": "Keys",
     "/projects": "Projects",
+    "/activity": "Activity",
     "/devices": "Devices",
     "/settings": "Settings",
 }
@@ -53,9 +60,16 @@ def asset_url(name: str) -> str:
 
 
 @router.get("/health")
-def health() -> dict[str, str]:
-    """Return process liveness without exposing configuration state."""
-    return {"status": "ok"}
+def health(request: Request, challenge: str = "") -> dict[str, str]:
+    """Return process liveness without exposing configuration state.
+
+    With a challenge, also prove to the command line that this server holds the local key.
+    """
+    server = request.scope.get("server")
+    if not server or not re.fullmatch(r"[0-9a-f]{32}", challenge):
+        return {"status": "ok"}
+    proof = server_proof(request.app.state.local_key, challenge, server[1])
+    return {"status": "ok", "proof": proof}
 
 
 def login_page(status: int, message: str) -> HTMLResponse:
@@ -96,6 +110,7 @@ def bootstrap(request: Request, token: str = "") -> Response:
 @router.get("/", response_class=HTMLResponse)
 @router.get("/keys", response_class=HTMLResponse)
 @router.get("/projects", response_class=HTMLResponse)
+@router.get("/activity", response_class=HTMLResponse)
 @router.get("/devices", response_class=HTMLResponse)
 @router.get("/settings", response_class=HTMLResponse)
 def home(request: Request) -> Response:

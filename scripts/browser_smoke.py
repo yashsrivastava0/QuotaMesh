@@ -37,6 +37,7 @@ PAGES = {
     "Home": "/",
     "Keys": "/keys",
     "Projects": "/projects",
+    "Activity": "/activity",
     "Devices": "/devices",
     "Settings": "/settings",
 }
@@ -94,7 +95,7 @@ class Walk:
 
     def shot(self, name, full=True):
         if self.shots:
-            self.page.wait_for_timeout(250)  # let transitions end
+            self.page.wait_for_timeout(900)  # let page and card animations end
             self.page.screenshot(path=self.shots / f"{name}.png", full_page=full)
         time.sleep(self.pause)
 
@@ -155,6 +156,7 @@ def connect_and_undo(walk, project, env):
     """Connect once; the app then gets a working key without a change. Undo restores the file."""
     page, before = walk.page, env.read_bytes()
     walk.go("Projects")
+    page.locator(".project-row", has_text=project).click()
     walk.button(f"Connect {project}").click()
     expect(walk.dialog.locator(".lines").first).to_be_visible()
     walk.shot("04-connect", full=False)
@@ -195,7 +197,6 @@ def recharge(walk, services):
     services.empty.clear()
     walk.button("Check now").click()
     walk.says("works")
-    walk.button("Close", walk.dialog).click()
     walk.go("Home")
     expect(walk.page.get_by_text(re.compile("Claude.* has credit again"))).to_be_visible()
 
@@ -211,17 +212,16 @@ def look_after_keys(walk, secret):
     expect(page.locator(".key-row")).to_have_count(1)
     assert secret not in page.content()
     page.locator(".key-row .key-main").click()
+    inspector = page.locator(".inspector")
     walk.button("Reveal").click()
-    expect(walk.dialog.locator("code.secret")).to_have_text(secret)
+    expect(inspector.locator("code.secret")).to_have_text(secret)
     walk.button("Hide").click()
-    expect(walk.dialog.locator("code.secret")).not_to_have_text(secret)
-    walk.button("Close", walk.dialog).click()
+    expect(inspector.locator("code.secret")).not_to_have_text(secret)
     page.get_by_label("Search keys").fill("openai")
     page.locator(".key-row .key-main").click()
     page.get_by_label("Credit in dollars").fill("20")
     walk.button("Set credit").click()
-    expect(walk.dialog.get_by_text("$20.00 left")).to_be_visible()
-    walk.button("Close", walk.dialog).click()
+    expect(inspector.get_by_text("$20.00 left")).to_be_visible()
     walk.button("Add key").click()
     walk.button("Password or other secret").click()
     page.get_by_label("Name", exact=True).fill("Hosting login")
@@ -238,6 +238,57 @@ def look_after_keys(walk, secret):
     page.get_by_label("Check keys automatically").click()
     expect(page.locator("#toast.bad")).to_be_visible()
     page.unroute("**/api/settings")
+
+
+def new_features(walk, secret):
+    """The command palette, Activity, appearance, pins, grid view and copy as NAME=value."""
+    page = walk.page
+    walk.go("Home")
+    page.keyboard.press("Control+k")
+    box = page.get_by_role("combobox", name="Search or run a command")
+    box.fill("no credit")
+    results = page.get_by_role("listbox", name="Results")
+    expect(results.get_by_role("option").first).to_contain_text("no credit")
+    box.fill("copy stripe as")
+    expect(results.get_by_role("option").first).to_contain_text("STRIPE_SECRET_KEY=value")
+    box.fill("activity")
+    page.keyboard.press("Enter")
+    expect(page.locator("h1")).to_have_text("Activity")
+    expect(page.locator("table.calls tbody tr").first).to_be_visible()
+    walk.button("7 days").click()
+    expect(walk.button("7 days")).to_have_attribute("aria-pressed", "true")
+    walk.button("Cost").click()
+    expect(page.locator("svg.chart rect.bar")).to_have_count(7)
+    walk.shot("08-activity")
+    walk.go("Settings")
+    theme = page.get_by_role("group", name="Theme")
+    walk.button("Dark", theme).click()
+    expect(page.locator("html")).to_have_attribute("data-theme", "dark")
+    walk.button("Purple").click()
+    expect(page.locator("html")).to_have_attribute("data-accent", "purple")
+    page.reload()
+    expect(page.locator("html")).to_have_attribute("data-theme", "dark")
+    expect(page.locator("html")).to_have_attribute("data-accent", "purple")
+    walk.button("System", theme).click()
+    walk.button("Blue").click()
+    walk.go("Keys")
+    walk.button("Pin Stripe").click()
+    walk.says("Pinned")
+    expect(page.locator(".key-row").first).to_contain_text("Stripe")
+    walk.button("Grid view").click()
+    expect(page.locator("ul.key-grid").first).to_be_visible()
+    walk.shot("09-keys-grid")
+    walk.button("List view").click()
+    expect(page.locator("ul.key-grid")).to_have_count(0)
+    page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    page.locator(".key-row .key-main").first.click()
+    walk.button("Copy as STRIPE_SECRET_KEY=value").click()
+    walk.says("Copied")
+    assert page.evaluate("navigator.clipboard.readText()") == f"STRIPE_SECRET_KEY={secret}"
+    page.keyboard.press("?")
+    expect(walk.dialog.locator("dl.shortcuts")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(page.locator("dialog[open]")).to_have_count(0)
 
 
 def check_pages(walk, label):
@@ -275,6 +326,7 @@ def first_run_journey(browser, shots, pause=0.0, **options):
             connect_and_undo(walk, "online-shop", env)
             recharge(walk, services)
             look_after_keys(walk, stripe)
+            new_features(walk, stripe)
             if not pause:
                 check_pages(walk, "own")
             assert not walk.problems, walk.problems
@@ -329,6 +381,7 @@ def desktop_journey(browser, shots):
             expect(page.get_by_label("Who pays for online-shop")).to_have_count(0)
             walk.shot("app-home")
             walk.go("Projects")
+            page.locator(".project-row", has_text="online-shop").click()
             walk.button("Connect online-shop").click()
             walk.button("Save recovery file, then connect").click()
             for field in walk.dialog.locator("input[type=password]").all():
@@ -342,7 +395,7 @@ def desktop_journey(browser, shots):
             assert dialogs.save.stat().st_size and env.read_bytes() != before
             walk.go("Keys")
             page.get_by_label("Search keys").fill("stripe")
-            walk.button("Copy", exact=False).click()
+            walk.button("Copy Stripe").click()
             walk.says("Copied")
             assert (
                 dialogs.copied == values(home / "Developer/online-shop/.env")["STRIPE_SECRET_KEY"]
@@ -639,6 +692,7 @@ def app_share_file(walk, app, folder):
             dialogs.save.rename(folder / "moved.qms")
             walk.button(label).click()
             walk.says("Find the file where you saved it")
+            # A message in the window never covers the buttons of the dialog it belongs to.
         walk.button("Done").click()
     assert dialogs.offer_share_file(folder / "moved.qms")
     page.evaluate("QM.openShare({waiting: true})")

@@ -68,9 +68,50 @@ def menu(bar, item):
 
 
 def web_view_connected():
-    """The dashboard's live feed: only a page that loaded, signed in and ran keeps it open."""
+    """WebKit has a connection to the app. That does not yet mean the page's script has run."""
     listing = run("lsof", "-nP", "-iTCP:8787", "-sTCP:ESTABLISHED", check=False)
     return any(line.startswith("com.apple") for line in listing.splitlines())
+
+
+def window_text():
+    """The text in the window, read through accessibility. Empty when it cannot be read."""
+    script = """set found to ""
+tell application "System Events" to tell process "QuotaMesh"
+    repeat with part in (entire contents of window 1)
+        try
+            set found to found & (value of part as text) & linefeed
+        end try
+        try
+            set found to found & (name of part as text) & linefeed
+        end try
+    end repeat
+end tell
+return found"""
+    try:
+        done = subprocess.run(
+            ["osascript", "-e", script], capture_output=True, text=True, timeout=60, check=False
+        )
+    except subprocess.TimeoutExpired:
+        return ""
+    return done.stdout
+
+
+def home_drawn(seconds=30):
+    """Wait for Home's count of keys, which only the page's script writes.
+
+    Fails when the rest of the page can be read and the count never appears. False when
+    accessibility cannot read the page at all.
+    """
+    deadline = time.monotonic() + seconds
+    text = ""
+    while time.monotonic() < deadline:
+        text = window_text()
+        if "1 key in 1 project" in text:
+            return True
+        time.sleep(0.5)
+    if "Search or run" in text:  # Part of the page as served, before any script.
+        raise SystemExit("FAILED: Home stayed empty")
+    return False
 
 
 def main():
@@ -90,6 +131,15 @@ def main():
 
     def passed(text):
         print("ok  " + text, flush=True)
+
+    def home_shot(name):
+        if home_drawn():
+            passed("Home drew its content")
+        else:
+            print("--  the page cannot be read from here: its screenshot may be early", flush=True)
+            time.sleep(8)
+        time.sleep(2)  # The cards fade in.
+        shot(name)
 
     with TemporaryDirectory(prefix="quotamesh-mac-") as temporary:
         home, data = Path(temporary).resolve() / "home", Path(temporary).resolve() / "data"
@@ -138,7 +188,7 @@ def main():
             wait(healthy, "the app did not start")
             passed(f"started in {time.monotonic() - began:.1f} s")
             wait(web_view_connected, "the window did not show the dashboard")
-            passed("the window is signed in and follows changes")
+            passed("the window asked for the dashboard")
 
             bearer = {"Authorization": "Bearer " + (data / "gateway-key").read_text().strip()}
             client = httpx.Client(base_url=ORIGIN, follow_redirects=True, trust_env=False)
@@ -163,8 +213,11 @@ def main():
             passed("found the project and its key without being asked, and left Pictures alone")
             assert found["settings"]["vault"] == "keychain", found["settings"]["vault"]
             passed("the master key is in the macOS keychain")
-            time.sleep(2)
-            shot("home")
+            home_shot("home")
+            log = home / "app.log"
+            fallback = log.exists() and "Mac look" in log.read_text(errors="replace")
+            assert not fallback, "part of the window's Mac look could not be set up"
+            passed("the window has its unified title bar and translucent material")
 
             key = found["keys"][0]["id"]
             client.post(f"/api/desktop/keys/{key}/copy").raise_for_status()
@@ -188,6 +241,11 @@ def main():
             if menu("QuotaMesh", "Settings…"):
                 time.sleep(2)
                 shot("settings")
+                ui('if name of window 1 is not "QuotaMesh" then error "the window lost its name"')
+                menu("View", "Activity")
+                time.sleep(2)
+                shot("activity")
+                passed("the hidden title keeps the window's name, and View opens Activity")
                 answers = []
                 for name, body in (
                     ("folder", None),
@@ -230,8 +288,7 @@ def main():
             wait(web_view_connected, "opening the running app did not show its window")
             passed("opening it again shows the window")
             assert len(state()["keys"]) == 1
-            time.sleep(2)
-            shot("reopened")
+            home_shot("reopened")
 
             shared = home / "from my other Mac.qms"
             made = client.post("/api/share/file", json={"passphrase": PASSPHRASE}, timeout=60)

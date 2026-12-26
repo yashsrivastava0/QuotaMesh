@@ -4,13 +4,21 @@ build-backend = "hatchling.build"
 
 [project]
 name = "quotamesh"
-version = "0.3.0"
+version = "0.4.0"
 license = "MIT"
 license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
 authors = [{name = "Yash Srivastava"}]
+keywords = [
+  "api-keys", "secrets-manager", "env", "dotenv", "openai", "anthropic", "gemini",
+  "cli", "dashboard", "local-first",
+]
 classifiers = [
   "Development Status :: 4 - Beta",
   "Environment :: Console",
+  "Environment :: Web Environment",
+  "Topic :: Security",
+  "Topic :: Software Development",
+  "Topic :: Utilities",
   "Intended Audience :: Developers",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3.11",
@@ -18,6 +26,9 @@ classifiers = [
   "Programming Language :: Python :: 3.13",
   "Programming Language :: Python :: 3.14",
   "Operating System :: OS Independent",
+  "Operating System :: MacOS",
+  "Operating System :: Microsoft :: Windows",
+  "Operating System :: POSIX :: Linux",
 ]
 description = "Local key manager that finds, checks and switches the API keys in your projects"
 readme = "README.md"
@@ -42,6 +53,7 @@ dependencies = [
 Homepage = "https://github.com/yashsrivastava0/QuotaMesh"
 Repository = "https://github.com/yashsrivastava0/QuotaMesh"
 Issues = "https://github.com/yashsrivastava0/QuotaMesh/issues"
+Changelog = "https://github.com/yashsrivastava0/QuotaMesh/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 dev = ["pytest>=8,<10", "pytest-asyncio>=0.25,<2", "ruff>=0.11,<1", "build>=1.2,<2"]
@@ -69,7 +81,10 @@ quotamesh = "quotamesh.cli:app"
 packages = ["src/quotamesh"]
 
 [tool.hatch.build.targets.sdist]
-exclude = ["/QuotaMesh_MVP_Architecture_Product_Spec_v0.3.pdf", "/.codex", "/.DS_Store"]
+exclude = [
+  "/QuotaMesh_MVP_Architecture_Product_Spec_v0.3.pdf", "/HANDOFF.md", "/.codex", "/.DS_Store",
+  "/output", "/docs/assets",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

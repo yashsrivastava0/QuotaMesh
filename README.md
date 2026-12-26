@@ -2,7 +2,7 @@
 
 # QuotaMesh
 
-<img src="docs/assets/quotamesh-banner.svg" alt="QuotaMesh: your keys, kept working" width="100%">
+<img src="https://raw.githubusercontent.com/yashsrivastava0/QuotaMesh/main/docs/assets/quotamesh-banner.svg" alt="QuotaMesh: your keys, kept working" width="100%">
 
 ### A local manager for the API keys in your projects
 
@@ -15,16 +15,34 @@ It checks which keys work, which are out of credit and which are rate limited.
 It keeps a connected project on a working key, using only keys paid by the same owner.
 It runs on your computer. No account, no cloud, no telemetry.
 
-<img src="docs/assets/home.png" alt="The Home page: a Claude key without credit, and a project that switched to another Gemini key. All keys are made up." width="100%">
+<img src="https://raw.githubusercontent.com/yashsrivastava0/QuotaMesh/main/docs/assets/home.png" alt="The Home page: a bar showing which keys work, the setup steps, three things that need attention and recent changes. All keys are made up." width="100%">
 
 ## Quick start
 
 **On a Mac or a Windows PC** there is an app with its own window that finds your keys by itself:
-see [the Mac app](docs/mac-app.md) and [the Windows app](docs/windows-app.md). The rest of this
-section is for the command-line version.
+see [the Mac app](https://github.com/yashsrivastava0/QuotaMesh/blob/main/docs/mac-app.md) and [the Windows app](https://github.com/yashsrivastava0/QuotaMesh/blob/main/docs/windows-app.md). The rest of this
+section is for the command-line version, which needs Python 3.11 or newer.
 
-You need Python 3.11 or newer. The version on PyPI is older and does not have what is described
-here, so install from a copy of this repository:
+Try it without installing anything:
+
+```sh
+uvx quotamesh demo
+```
+
+Install it:
+
+```sh
+pipx install quotamesh
+quotamesh start
+```
+
+`pip install quotamesh` inside a virtual environment works too, and so does
+`python -m quotamesh start`. Upgrade later with `pipx upgrade quotamesh`.
+
+> Versions before 0.4.0 on PyPI are an older product (an AI gateway) without what is described here.
+> Check with `quotamesh --version`.
+
+To run from a copy of this repository instead:
 
 ```sh
 git clone https://github.com/yashsrivastava0/QuotaMesh.git
@@ -34,13 +52,8 @@ python3 -m venv .venv
 .venv/bin/quotamesh start
 ```
 
-On Windows:
-
-```powershell
-py -3 -m venv .venv
-.venv\Scripts\python.exe -m pip install .
-.venv\Scripts\quotamesh.exe start
-```
+On Windows use `py -3 -m venv .venv`, then `.venv\Scripts\python.exe -m pip install .` and
+`.venv\Scripts\quotamesh.exe start`.
 
 `quotamesh start` prints a one-time sign-in link and opens it in your browser. Leave the program
 running. If you need a new link later, run `quotamesh open`.
@@ -59,9 +72,11 @@ There are three ideas: a **key** (any secret), a **project** (a folder) and an *
 3. **Say who pays** for each project: Company, Mine or any name. The project's keys take that owner.
 4. **Connect** the projects that should switch keys by themselves.
 
-The dashboard has five pages: **Home** (what needs you, and recent changes), **Keys** (search,
-reveal, copy, check, credit), **Projects** (which key each one uses, Connect and Undo),
-**Devices** (your other computers and phone) and **Settings** (folders, checks, recovery file).
+The dashboard has six pages: **Home** (what needs you, and recent changes), **Keys** (search,
+pin, reveal, copy, check, credit), **Projects** (which key each one uses, Connect and Undo),
+**Activity** (requests and cost of connected projects), **Devices** (your other computers and phone)
+and **Settings** (folders, checks, recovery file, theme and colour). Press Cmd+K or Ctrl+K anywhere
+and type what you want, such as `no credit` or `connect shop`.
 
 ## Connect a project
 
@@ -102,7 +117,7 @@ OpenRouter, Groq, Mistral, DeepSeek, Moonshot, NVIDIA NIM, xAI and Cerebras can 
 only if your file already has an address line for them.
 
 The official Python SDKs for Claude, OpenAI and Gemini read these variables, so an app written
-with them needs no code change. The [examples](examples/README.md) show this.
+with them needs no code change. The [examples](https://github.com/yashsrivastava0/QuotaMesh/blob/main/examples/README.md) show this.
 
 ### How switching decides
 
@@ -155,19 +170,30 @@ All of it is off until you use it. [How it works, and what is not shared](docs/d
 
 ## Commands
 
+`quotamesh` on its own shows an overview: whether it is running and what needs you.
+
 | Command | What it does |
 | --- | --- |
 | `quotamesh start [--port 8787] [--no-browser]` | Run QuotaMesh and open the dashboard |
 | `quotamesh open [--port 8787] [--print]` | A new one-time link to a running QuotaMesh (valid for 2 minutes) |
+| `quotamesh demo [--port 8788]` | Sample projects and made-up keys, deleted when you stop it |
 | `quotamesh scan [FOLDER]` | Add a folder and find the keys in it. Without a folder, scan the saved ones |
-| `quotamesh list [TEXT]` | Saved keys, their state and where they are used. Values are never shown |
+| `quotamesh add [--owner NAME]` | Save a key, a `NAME=value` line or `.env` text, typed hidden or piped in |
+| `quotamesh list [TEXT] [--state S] [--owner O] [--json]` | Saved keys, their state and where they are used. Values are never shown |
+| `quotamesh check [KEY]` | Check one key, or all of them, now |
+| `quotamesh projects [--json]` | Projects, who pays and whether they are connected |
+| `quotamesh owner PROJECT NAME` | Say who pays for a project |
+| `quotamesh connect PROJECT [--yes]` | Show the lines that change, then connect the project |
+| `quotamesh undo PROJECT [--yes]` | Give the project's files their own lines back |
+| `quotamesh status [--json]` | Running or not, counts and what needs attention |
+| `quotamesh doctor` | Check that this computer is set up well |
 | `quotamesh backup FILE` | Write a recovery file, protected by a passphrase |
 | `quotamesh restore FILE` | Unlock or rebuild your keys from a recovery file (stop QuotaMesh first) |
 | `quotamesh share FILE [TEXT]` | Write a share file for another computer: all keys, or those whose name has TEXT |
 | `quotamesh receive FILE` | Add the keys of a share file |
-| `quotamesh demo [--port 8788]` | Sample projects and made-up keys, deleted when you stop it |
 | `quotamesh key` | The local key for apps that still use `qm/<name>` models |
 
+Commands that talk to a running QuotaMesh or name its address take `--port` when it is not 8787.
 Set `QUOTAMESH_DATA_DIR` to use another data folder.
 
 ## Data and privacy
@@ -262,9 +288,9 @@ python3 -m venv .venv
 
 On Windows use `.venv\Scripts\python.exe -m ruff`, `-m pytest` and so on.
 
-Ordinary tests reach no real service. The [live tests](docs/live-testing.md) do, and are opt-in.
+Ordinary tests reach no real service. The [live tests](https://github.com/yashsrivastava0/QuotaMesh/blob/main/docs/live-testing.md) do, and are opt-in.
 
-More: [Mac app](docs/mac-app.md), [Windows app](docs/windows-app.md), [architecture](docs/architecture.md), [dashboard](docs/frontend-experience.md),
-[user stories](docs/user-stories.md), [testing guide](docs/final-testing-guide.md),
-[roadmap](ROADMAP.md), [contributing](CONTRIBUTING.md), [agent guide](AGENTS.md).
+More: [Mac app](https://github.com/yashsrivastava0/QuotaMesh/blob/main/docs/mac-app.md), [Windows app](https://github.com/yashsrivastava0/QuotaMesh/blob/main/docs/windows-app.md), [architecture](https://github.com/yashsrivastava0/QuotaMesh/blob/main/docs/architecture.md), [dashboard](https://github.com/yashsrivastava0/QuotaMesh/blob/main/docs/frontend-experience.md),
+[user stories](https://github.com/yashsrivastava0/QuotaMesh/blob/main/docs/user-stories.md), [testing guide](https://github.com/yashsrivastava0/QuotaMesh/blob/main/docs/final-testing-guide.md),
+[roadmap](https://github.com/yashsrivastava0/QuotaMesh/blob/main/ROADMAP.md), [contributing](https://github.com/yashsrivastava0/QuotaMesh/blob/main/CONTRIBUTING.md), [agent guide](https://github.com/yashsrivastava0/QuotaMesh/blob/main/AGENTS.md).
 Licensed under MIT.

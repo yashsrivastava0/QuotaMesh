@@ -9,6 +9,12 @@
   const followers = new Set();
   let root;
 
+  // The same short labelled groups as in Settings.
+  const section = (title, rows, note) => h('section', {class: 'pref'},
+    h('h2', {class: 'group-label'}, title), h('div', {class: 'group'}, rows), note && h('p', {class: 'hint'}, note));
+  const words = (title, ...detail) => h('span', {class: 'text'}, h('strong', null, title), detail.length > 0 && h('span', null, detail));
+  const glyph = name => h('span', {class: 'glyph'}, QM.icon(name));
+
   // "3 keys added, 1 updated"
   const changes = result => [['added', result.added], ['updated', result.updated], ['removed', result.removed]]
     .filter(([, number]) => number)
@@ -91,7 +97,7 @@
     h('div', {class: 'actions end'}, h('button', {class: 'button'}, 'Connect with this code')));
     const area = h('details', {class: 'by-code'}, h('summary', null, 'They don’t find each other?'), h('div', {class: 'stack'},
       h('p', null, 'Both have to be on the same Wi-Fi. If Windows or your Mac asks, allow QuotaMesh on the network. Guest Wi-Fi often keeps computers apart.'),
-      h('p', {class: 'notice'}, BOTH_WAYS),
+      h('p', {class: 'notice warn'}, BOTH_WAYS),
       h('p', null, 'You can also use a code. Type this one on the other computer, in this same place:'),
       own,
       h('p', null, 'Or type the other computer’s code here. One of the two is enough.'),
@@ -147,8 +153,8 @@
       QM.fill(nearby,
         !addresses.length ? h('p', {class: 'notice bad', role: 'status'}, 'This computer is not on a network right now. Join the same Wi-Fi as the other computer first.')
           : h('p', {role: 'status', class: found.length ? '' : 'status checking'}, asking ? 'Asking the other computer…' : found.length ? 'Found. Press your other computer:' : 'Looking for your other computer…'),
-        found.length ? h('ul', {class: 'choices'}, found.map(item => h('li', null, h('button', {type: 'button', class: 'found', 'aria-label': `Connect ${item.name || item.address}`, 'aria-busy': asking === item.address, onclick: () => ask(item)},
-          h('span', {class: 'tile ai', 'aria-hidden': 'true'}, (item.name || '?')[0].toUpperCase()),
+        found.length ? h('ul', {class: 'group'}, found.map(item => h('li', null, h('button', {type: 'button', class: 'found', 'aria-label': `Connect ${item.name || item.address}`, 'aria-busy': asking === item.address, onclick: () => ask(item)},
+          QM.tile({service_name: item.name}),
           h('span', {class: 'key-name'}, h('strong', null, item.name || 'Computer'), h('span', {class: 'muted'}, item.address.replace(`:${DEFAULT_PORT}`, ''))),
           h('span', {class: 'go', 'aria-hidden': 'true'}, asking === item.address ? 'Asking…' : 'Connect')))))
           : h('p', {class: 'muted small'}, 'It shows up here, or this computer shows up over there. Press whichever comes first. Once is enough.'));
@@ -175,7 +181,7 @@
       // This can appear by itself under a hand that was about to press something else.
       setTimeout(() => { for (const control of answers) control.disabled = false; }, 700);
       return [h('p', null, 'Look at ', h('strong', null, name), '. It has to show the same number as this computer.'), sameNumber,
-        h('p', {class: 'notice'}, BOTH_WAYS), h('div', {class: 'actions end'}, answers)];
+        h('p', {class: 'notice warn'}, BOTH_WAYS), h('div', {class: 'actions end'}, answers)];
     }
 
     const finish = text => {
@@ -235,6 +241,8 @@
     });
   }
 
+  QM.connectComputer = async control => { if (await openPairing(control)) connect(); };
+
   QM.updateDevices = () => {
     for (const update of [...followers]) update();
     // The other computer asked, and nobody opened the window on this page.
@@ -249,32 +257,32 @@
   }
 
   function computers() {
-    const {devices} = sharing();
+    const {on, devices} = sharing();
     const off = Boolean(QM.state.demo);
-    return h('section', {class: 'card'},
-      h('div', {class: 'card-head'},
-        h('div', null, h('h2', null, 'Your computers'), h('p', {class: 'muted'}, 'Connect a Windows computer and a Mac once. After that both keep the same keys whenever they are on the same network.')),
-        h('div', {class: 'actions'}, button(CONNECT, async event => { if (await openPairing(event.currentTarget)) connect(); }, 'primary', {disabled: off}))),
-      devices.length > 0 && h('ul', {class: 'rows'}, devices.map(device => h('li', {class: 'issue device'},
-        h('span', {class: 'tile ai', 'aria-hidden': 'true'}, (device.name || '?')[0].toUpperCase()),
-        h('div', {class: 'key-name'}, h('strong', null, device.name), deviceState(device)),
+    return section('Your computers', [
+      devices.map(device => h('div', {class: 'row'}, glyph('monitor'),
+        h('span', {class: 'text'}, h('strong', null, device.name), deviceState(device)),
         button('Remove', async event => {
           const control = event.currentTarget;
           const sure = await QM.confirm(`Remove ${device.name}?`, 'The two computers stop sharing. Keys already copied stay on that computer. If you no longer have it, replace those keys at their services.', 'Remove');
           if (sure) QM.act(control, () => QM.api('/api/sharing/devices/' + device.id, undefined, 'DELETE'), `${device.name} removed`);
-        }, 'quiet', {'aria-label': `Remove ${device.name}`, disabled: off})))),
-      h('div', {class: 'actions foot'}, h('p', {class: 'muted small'}, BOTH_WAYS),
+        }, 'quiet', {'aria-label': `Remove ${device.name}`, disabled: off}))),
+      devices.length === 0 && h('div', {class: 'row'}, glyph('monitor'),
+        words('No other computer yet', 'Connect a Windows computer and a Mac once. After that both keep the same keys whenever they are on the same network.')),
+      h('div', {class: 'row foot'},
+        button(CONNECT, event => QM.connectComputer(event.currentTarget), devices.length ? '' : 'primary', {disabled: off}),
         devices.length > 0 && button('Sync now', event => QM.act(event.currentTarget, () => QM.api('/api/sharing/sync', {}), result => {
           if (!result.synced) return 'Nothing was copied. The list says why.';
           return `In sync. ${changes(result) || 'Nothing was different'}.${result.failed ? ` ${QM.count(result.failed, 'computer')} could not be reached.` : ''}`;
-        }), '', {disabled: off || !sharing().on})));
+        }), '', {disabled: off || !on})),
+    ], BOTH_WAYS);
   }
 
   // --- Phone -------------------------------------------------------------------------------------
 
   const keepHint = () => ['To skip this next time, press ', h('strong', null, 'Keep this phone connected'), ' on the phone.'];
 
-  async function showPhone(control) {
+  QM.connectPhone = async (control = null) => {
     const make = from => QM.act(from, () => QM.api('/api/sharing/phone', {}));
     let link = await make(control);
     if (!link) return;
@@ -325,7 +333,7 @@
             h('li', null, 'Open the Camera, point it here and tap the link.'),
             h('li', null, 'Safari warns once, because your computer made its own certificate. Tap ', h('strong', null, 'Show Details'), ', then ', h('strong', null, 'visit this website'), '.'),
             h('li', null, keepHint())),
-          h('div', {class: 'actions foot'}, h('p', {class: 'muted small'}, 'Works for one phone. Closes in ', left, '.'), finish)];
+          h('div', {class: 'qr-foot'}, h('p', {class: 'muted small'}, 'Works for one phone. Closes in ', left, '.'), finish)];
       },
       // Without the picture on screen nobody can use the code any more, unless a phone already did.
       async closed() {
@@ -334,27 +342,26 @@
         if (sharing().phone && !sharing().phone.opened) stop('/api/sharing/phone');
       },
     });
-  }
+  };
 
-  function phoneCard() {
-    const {phone, phones} = sharing();
+  function phone() {
+    const {phone: open, phones} = sharing();
     const off = Boolean(QM.state.demo);
-    const connected = phone?.opened && seconds(phone.expires_at) > 0;
-    return h('section', {class: 'card'}, h('div', {class: 'card-head'},
-      h('div', null, h('h2', null, 'Your phone'), h('p', {class: 'muted'}, 'Scan a code with the camera to copy a key on your phone, or to send one to this computer. No app needed. The page closes after ten minutes, unless you keep the phone connected.')),
-      h('div', {class: 'actions'},
-        connected && button('Stop', event => QM.act(event.currentTarget, () => QM.api('/api/sharing/phone', undefined, 'DELETE'), 'The phone page is closed'), 'danger'),
-        button('Show QR code', event => showPhone(event.currentTarget), '', {disabled: off}))),
-    connected && h('p', {class: 'notice busy', role: 'status'}, 'Your phone is connected. The page closes at ',
-      new Date(phone.expires_at).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'}), '.'),
-    phones.length > 0 && h('ul', {class: 'rows'}, phones.map(item => h('li', {class: 'issue device'},
-      h('span', {class: 'tile ai', 'aria-hidden': 'true'}, (item.name || '?')[0].toUpperCase()),
-      h('div', {class: 'key-name'}, h('strong', null, item.name), h('span', {class: 'muted'}, 'Stays connected. Last used ', QM.time(item.seen_at))),
-      button('Remove', async event => {
-        const control = event.currentTarget;
-        const sure = await QM.confirm(`Remove ${item.name}?`, 'It can no longer open your keys. Keys already copied stay on the phone. If you no longer have it, replace those keys at their services.', 'Remove');
-        if (sure) QM.act(control, () => QM.api('/api/sharing/phones/' + item.id, undefined, 'DELETE'), `${item.name} removed`);
-      }, 'quiet', {'aria-label': `Remove ${item.name}`, disabled: off})))));
+    const connected = open?.opened && seconds(open.expires_at) > 0;
+    return section('Your phone', [
+      connected && h('div', {class: 'row', role: 'status'}, glyph('phone'),
+        words('Your phone is connected', 'The page closes at ', new Date(open.expires_at).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'}), '.'),
+        button('Stop', event => QM.act(event.currentTarget, () => QM.api('/api/sharing/phone', undefined, 'DELETE'), 'The phone page is closed'), 'danger')),
+      phones.map(item => h('div', {class: 'row'}, glyph('phone'), words(item.name, 'Stays connected. Last used ', QM.time(item.seen_at)),
+        button('Remove', async event => {
+          const control = event.currentTarget;
+          const sure = await QM.confirm(`Remove ${item.name}?`, 'It can no longer open your keys. Keys already copied stay on the phone. If you no longer have it, replace those keys at their services.', 'Remove');
+          if (sure) QM.act(control, () => QM.api('/api/sharing/phones/' + item.id, undefined, 'DELETE'), `${item.name} removed`);
+        }, 'quiet', {'aria-label': `Remove ${item.name}`, disabled: off}))),
+      !connected && phones.length === 0 && h('div', {class: 'row'}, glyph('phone'),
+        words('No phone connected', 'Scan a code with the camera to copy a key on your phone, or to send one to this computer. No app needed.')),
+      h('div', {class: 'row foot'}, button('Show QR code', event => QM.connectPhone(event.currentTarget), '', {disabled: off})),
+    ], 'The page on the phone closes after ten minutes, unless you keep the phone connected.');
   }
 
   // --- A file ------------------------------------------------------------------------------------
@@ -408,9 +415,9 @@
     const picked = new Set();
     let some = false;
 
-    const list = h('ul', {class: 'choices picks', hidden: true, 'aria-label': 'Keys to share'}, keys.map(key => h('li', null, h('label', null,
+    const list = h('ul', {class: 'group choices picks', hidden: true, 'aria-label': 'Keys to share'}, keys.map(key => h('li', null, h('label', null,
       h('input', {type: 'checkbox', onchange: event => { if (event.target.checked) picked.add(key.id); else picked.delete(key.id); }}),
-      h('span', null, h('strong', null, key.label), h('span', {class: 'muted'}, [key.service_name, key.owner].filter(Boolean).join(' · ')))))));
+      h('span', {class: 'choice-name'}, h('strong', null, key.label), h('span', {class: 'muted'}, [key.service_name, key.owner].filter(Boolean).join(' · ')))))));
     const which = (value, title) => h('label', {class: 'pick'}, h('input', {type: 'radio', name: 'which', checked: some === value, onchange: () => { some = value; list.hidden = !some; }}), title);
     const chosen = () => (ids || (some ? [...picked] : null));
 
@@ -503,9 +510,12 @@
     else QM.toast('Only a QuotaMesh share file can be dropped here. Its name ends in .qms.', true);
   });
 
-  const fileCard = () => h('section', {class: 'card'}, h('div', {class: 'card-head'},
-    h('div', null, h('h2', null, 'Send a file'), h('p', {class: 'muted'}, 'One encrypted file for AirDrop, Bluetooth, a USB stick or anything else. The computers do not need the same network.')),
-    h('div', {class: 'actions'}, button('Open a share file', () => QM.openShare(), '', {disabled: Boolean(QM.state.demo)}), button('Make a share file', () => QM.shareFile(), '', {disabled: !QM.state.keys.length}))));
+  const file = () => section('Send a file', [
+    h('div', {class: 'row'}, glyph('external'),
+      words('One encrypted file', 'For AirDrop, Bluetooth, a USB stick or anything else. The computers do not need the same network.')),
+    h('div', {class: 'row foot'}, button('Open a share file', () => QM.openShare(), '', {disabled: Boolean(QM.state.demo)}),
+      button('Make a share file', () => QM.shareFile(), '', {disabled: !QM.state.keys.length})),
+  ]);
 
   // --- The switch --------------------------------------------------------------------------------
 
@@ -513,34 +523,35 @@
     const {on, problem, name} = sharing();
     const off = Boolean(QM.state.demo);
     const save = (control, changed) => QM.act(control, () => QM.api('/api/sharing', changed), 'Saved');
-    const field = h('input', {type: 'text', name: 'computer-name', value: name, maxlength: 60, autocomplete: 'off', disabled: off, onchange: () => {
+    const field = h('input', {type: 'text', name: 'computer-name', class: 'computer-name', 'aria-label': 'Name of this computer', value: name, maxlength: 60, autocomplete: 'off', disabled: off, onchange: () => {
       if (!field.value.trim()) { field.value = name; return; }
       field.dataset.done = 'true';
       save(null, {name: field.value.trim()});
     }});
-    return h('section', {class: 'card'}, h('h2', null, 'Sharing over the network'),
-      problem && h('p', {class: 'notice', role: 'status'}, problem),
-      h('label', {class: 'option'},
-        h('input', {type: 'checkbox', name: 'sharing', checked: on, disabled: off, onchange: async event => {
+    return section('Sharing over the network', [
+      problem && h('div', {class: 'row'}, h('p', {class: 'notice warn', role: 'status'}, problem)),
+      h('label', {class: 'row switch'},
+        h('span', {class: 'text'}, h('strong', {id: 'set-sharing'}, 'Share over this network'),
+          h('span', {id: 'set-sharing-about'}, 'Off by default. When it is on, this computer answers your paired devices on the local network. Everything is encrypted. If Windows asks, allow QuotaMesh on private networks.')),
+        h('input', {type: 'checkbox', name: 'sharing', checked: on, disabled: off, 'aria-labelledby': 'set-sharing', 'aria-describedby': 'set-sharing-about', onchange: async event => {
           // Turning it on can fail, for example on a busy port, and the reason is in the state.
           if (!await save(event.target, {on: event.target.checked})) QM.refresh().catch(() => {});
-        }}),
-        h('span', null, h('strong', null, 'Share over this network'), h('span', {class: 'muted'}, 'Off by default. When it is on, this computer answers your paired devices on the local network. Everything is encrypted. If Windows asks, allow QuotaMesh on private networks.'))),
-      h('div', {class: 'name-field'}, QM.field('Name of this computer', field, 'Your other devices show this name.')),
-      h('p', {class: 'muted small'}, 'Shared: keys with their names, owners and notes. Not shared: projects, folders, usage and credit, because those differ on each computer.'));
+        }})),
+      h('div', {class: 'row wrap'}, words('Name of this computer', 'Your other devices show this name.'), field),
+    ], 'Shared: keys with their names, owners and notes. Not shared: projects, folders, usage and credit, because those differ on each computer.');
   }
 
   QM.views['/devices'] = {
     title: 'Devices',
     mount(area) {
-      root = h('div', {class: 'stack'});
-      area.append(h('div', {class: 'page-head'}, h('div', null, h('h1', null, 'Devices'), h('p', {class: 'muted'}, 'Use the same keys on your other computers and your phone.'))), root);
+      root = h('div', {class: 'prefs'});
+      area.append(QM.head('Devices', 'Use the same keys on your other computers and your phone.'), h('div', {class: 'page-body'}, root));
     },
     update() {
       if (QM.busy(root)) return;
       QM.fill(root,
         QM.state.demo && h('p', {class: 'notice'}, 'Connecting devices is off in the demo. It works in your own QuotaMesh.'),
-        computers(), phoneCard(), fileCard(), network());
+        computers(), phone(), file(), network());
     },
   };
 }

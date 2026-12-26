@@ -27,7 +27,7 @@ NAME = "QuotaMesh"
 SIZE, SMALLEST = (1180, 800), (720, 520)
 # The icon and the WebView2 libraries, which packaging/windows/build.ps1 fetches.
 PARTS = Path(getattr(sys, "_MEIPASS", Path(__file__).parents[2] / "build")) / "window"
-PAGE, DARK_PAGE = "#f6f7f5", "#101513"  # --page in app.css: no white flash before it loads
+PAGE, DARK_PAGE = "#f2f3f8", "#0e0f14"  # --page in app.css: no white flash before it loads
 GET_WEBVIEW = "https://go.microsoft.com/fwlink/p/?LinkId=2124703"  # Microsoft's own installer
 EDITING = {"undo", "redo", "cut", "copy", "paste", "selectAll"}
 # Keep a copied key out of the clipboard history and off other devices.

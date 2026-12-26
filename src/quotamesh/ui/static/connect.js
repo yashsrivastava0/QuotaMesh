@@ -9,9 +9,20 @@
       line.old !== null && h('li', {class: 'old'}, h('span', {class: 'visually-hidden'}, 'Before: '), line.old),
       h('li', {class: 'new'}, h('span', {class: 'visually-hidden'}, 'After: '), line.new)]))));
 
-  const kept = plan => plan.kept.length > 0 && h('details', {open: !plan.changes.length},
+  const kept = plan => plan.kept.length > 0 && h('details', {class: 'kept', open: !plan.changes.length},
     h('summary', null, plan.kept.length === 1 ? '1 key stays as it is' : `${plan.kept.length} keys stay as they are`),
     h('ul', {class: 'places'}, plan.kept.map(row => h('li', null, h('strong', null, row.label), h('code', null, `${row.name} in ${row.file}`), h('span', null, row.reason)))));
+
+  // Where the person is in a short flow. `current` counts from 0.
+  const steps = (names, current) => h('ol', {class: 'flow', 'aria-label': 'Steps'}, names.map((name, index) => h('li',
+    {class: index < current ? 'done' : '', 'aria-current': index === current ? 'step' : undefined},
+    h('span', {class: 'step-mark', 'aria-hidden': 'true'}, index < current ? QM.icon('check') : String(index + 1)), h('span', null, name))));
+
+  // What will happen, one plain line each.
+  const facts = (...rows) => h('ul', {class: 'facts'}, rows.filter(Boolean).map(([icon, words]) => h('li', null, QM.icon(icon), h('span', null, words))));
+
+  // The buttons stay in reach while long diffs scroll above them.
+  const foot = (...buttons) => h('div', {class: 'sheet-foot'}, buttons);
 
   const load = async path => {
     try { return await QM.api(path); } catch (error) { QM.toast(error.message, true); return null; }
@@ -28,6 +39,7 @@
   QM.siblings = key => QM.state.keys.filter(other => other.id !== key.id && other.enabled && other.service === key.service && other.owner === key.owner && !['rejected', 'no_credit', 'blocked'].includes(other.state));
 
   QM.connect = async project => {
+    QM.selectProject?.(project.id);
     if (!project.owner) { QM.toast('Choose who pays for this project first.', true); return; }
     const plan = await load(`/api/projects/${project.id}/connect`);
     if (!plan) return;
@@ -40,19 +52,25 @@
       dialog.close();
       return result;
     }, `${project.name} is connected. Restart the app so it reads its settings again.`);
-    const dialog = QM.dialog(`Connect ${project.name}`, h('div', {class: 'stack'}, plan.changes.length ? [
-      h('p', null, `This project will get its ${names} key from QuotaMesh. When a key is empty, limited or rejected, the next key paid by ${project.owner} takes over.`),
+    const flow = plan.needs_recovery ? ['Review the lines', 'Save a recovery file', 'Restart your app'] : ['Review the lines', 'Restart your app'];
+    const dialog = QM.dialog(`Connect ${project.name}`, h('div', {class: 'stack sheet'}, plan.changes.length ? [
+      steps(flow, 0),
+      h('p', null, `This project will get its ${names} key from QuotaMesh. These are the only lines that change.`),
       changes(plan), kept(plan),
-      h('p', {class: 'notice'}, 'QuotaMesh has to be running whenever this project makes a call. Undo puts these lines back.'),
-      autostart === false && h('label', {class: 'option'}, start, h('span', null, h('strong', null, QM.state.desktop ? 'Open QuotaMesh when I sign in' : 'Start QuotaMesh with Windows'), h('span', {class: 'muted'}, QM.state.desktop ? QM.quietStart() : 'It runs in the background, without a window.'))),
-      plan.needs_recovery && h('p', null, 'The real key leaves the file, so save a recovery file first. It is your copy if this computer breaks.'),
-      h('div', {class: 'actions end'}, button('Cancel', () => dialog.close()),
+      facts(
+        ['swap', `When a key is empty, limited or rejected, the next key paid by ${project.owner} takes over.`],
+        ['monitor', 'QuotaMesh has to be running whenever this project makes a call.'],
+        ['refresh', 'Undo Connect puts these lines back.'],
+        plan.needs_recovery && ['shield', 'The real key leaves the file, so you save a recovery file first. It is your copy if this computer breaks.']),
+      autostart === false && h('div', {class: 'group'}, h('label', {class: 'option row'}, start, h('span', null, h('strong', null, QM.state.desktop ? 'Open QuotaMesh when I sign in' : 'Start QuotaMesh with Windows'), h('span', {class: 'muted'}, QM.state.desktop ? QM.quietStart() : 'It runs in the background, without a window.')))),
+      foot(button('Cancel', () => dialog.close()),
         button(plan.needs_recovery ? 'Save recovery file, then connect' : 'Connect', event => (plan.needs_recovery ? QM.recoveryDialog(() => run(null)) : run(event.currentTarget)), 'primary')),
     ] : [h('p', null, 'None of the keys in this project can be switched automatically.'), kept(plan),
-      h('div', {class: 'actions end'}, button('Close', () => dialog.close(), 'primary'))]), 'wide');
+      foot(button('Close', () => dialog.close(), 'primary'))]), 'wide');
   };
 
   QM.disconnect = async (project, control) => {
+    QM.selectProject?.(project.id);
     const sure = await QM.confirm(`Undo Connect for ${project.name}?`, 'Its files get their own keys back, exactly as they were. It will no longer switch keys by itself.', 'Undo Connect', false);
     if (sure) await QM.act(control, () => QM.api(`/api/projects/${project.id}/disconnect`, {}),
       result => (result.missed.length ? `Undone, but some lines had been changed by hand in ${list(result.missed)}. Please check them.` : 'Undone. Restart the app so it reads its settings again.'));
@@ -74,9 +92,12 @@
       write.disabled = !plan?.changes.length;
     };
     const choice = h('select', {onchange: show}, others.map(other => h('option', {value: other.id}, `${other.label} (${other.hint})`)));
-    const dialog = QM.dialog(`Replace ${key.label}`, h('div', {class: 'stack'},
-      QM.field('Write this key instead', choice), area,
-      h('div', {class: 'actions end'}, button('Cancel', () => dialog.close()), write)), 'wide');
+    const dialog = QM.dialog(`Replace ${key.label}`, h('div', {class: 'stack sheet'},
+      steps(['Choose a key', 'Review the lines', 'Restart your app'], 1),
+      h('div', {class: 'group'}, h('label', {class: 'row'}, h('span', {class: 'row-label'}, 'Write this key instead'), choice)),
+      area,
+      facts(['monitor', 'Only the key itself changes. Restart the app afterwards so it reads the new one.']),
+      foot(button('Cancel', () => dialog.close()), write)), 'wide');
     await show();
   };
 
@@ -85,12 +106,15 @@
     const day = amount('Dollars per day', project.daily_limit_usd);
     const month = amount('Dollars per month', project.monthly_limit_usd);
     const number = control => (control.value === '' ? null : Number(control.value));
-    const dialog = QM.dialog(`Spending limit for ${project.name}`, h('form', {class: 'stack', onsubmit: async event => {
+    const line = (label, control) => h('label', {class: 'row'}, h('span', {class: 'row-label'}, label),
+      h('span', {class: 'money'}, h('span', {class: 'prefix', 'aria-hidden': 'true'}, '$'), control));
+    const dialog = QM.dialog(`Spending limit for ${project.name}`, h('form', {class: 'stack sheet', onsubmit: async event => {
       event.preventDefault();
       if (await QM.act(event.submitter, () => QM.api(`/api/projects/${project.id}`, {paid_daily_cap_usd: number(day), paid_monthly_cap_usd: number(month)}, 'PATCH'), 'Saved')) dialog.close();
     }},
-    h('p', {class: 'muted'}, 'Paid keys stop answering this project once it has spent this much. Requests without a known price are not counted.'),
-    QM.field('Dollars per day', day), QM.field('Dollars per month', month),
-    h('div', {class: 'actions end'}, button('Cancel', () => dialog.close()), h('button', {class: 'button primary'}, 'Save'))), 'small');
+    h('p', {class: 'muted'}, 'Paid keys stop answering this project once it has spent this much. Leave a field empty for no limit.'),
+    h('div', {class: 'group'}, line('Dollars per day', day), line('Dollars per month', month)),
+    h('p', {class: 'muted small'}, 'Requests without a known price are not counted.'),
+    foot(button('Cancel', () => dialog.close()), h('button', {class: 'button primary'}, 'Save'))), 'small');
   };
 }

@@ -1,48 +1,62 @@
 # Dashboard
 
-The dashboard should be usable by someone who has never seen QuotaMesh: four pages, three words
-(key, project, owner) and no settings needed before it works.
+The dashboard should be usable by someone who has never seen QuotaMesh: six pages, three words
+(key, project, owner) and no settings needed before it works. It should behave like a Mac app:
+a sidebar, a list beside the chosen item, one primary button per view, and colour only where it
+says something.
 
 Plain HTML, CSS and JavaScript in `src/quotamesh/ui/`, with no build step and no third-party
-assets. One page shell serves all four addresses and carries the first data with it.
+assets. One page shell serves all five addresses and carries the first data with it.
+`static/app.css` holds the design tokens and shared parts; each page adds only its own layout.
 
 ## First run
 
-"Where are your projects?" lists likely folders to tick, with **Another folder…** and **Paste a
+"Where are your projects?" lists likely folders to switch on, with **Another folder…** and **Paste a
 key instead**. **Find my keys** starts the scan, and counts fill in while it runs. Home then asks
 who pays for each project.
 
 The [Mac](mac-app.md) and [Windows](windows-app.md) apps skip this question: they add the likely
 folders and scan at once.
 
+## Around every page
+
+The sidebar has **Search or run**, the six pages, and smart lists that open Keys already filtered:
+needs attention, working, pinned and each owner. On a phone-width window it becomes a tab bar at
+the bottom.
+
 ## Pages
 
 | Page | What is there |
 | --- | --- |
-| **Home** `/` | Counts by state (each opens Keys filtered), "Who pays for these projects?", "Needs attention" with the fitting actions (Connect, Use another key, Add credit, Details, Name it), and recent changes |
-| **Keys** `/keys` | Search, filters for status, owner and type, keys grouped by type, Copy on each row, **Check all** and **Add key** |
-| **Projects** `/projects` | Each project's files and keys, who pays, the key in use now, requests and dollars in 30 days, **Connect**, **Undo Connect** and **Limit** |
-| **Settings** `/settings` | Folders (scan now, add, stop watching), automatic checks, the paid one-token check, the recovery file (the apps can also restore one), and Start with Windows (Windows) or Open at login (Mac app) |
+| **Home** `/` | A one-line verdict, a bar of keys by state (each part opens Keys filtered), the four setup steps while unfinished, "Needs attention" with the fitting actions (Connect, Use another key, Add credit, Details, Name it, who pays), 14 days of use and recent changes |
+| **Keys** `/keys` | A list grouped by type, pinned first, with search, filters and sorting; the chosen key beside it; or a grid. **Check all** and **Add key** |
+| **Projects** `/projects` | A list of projects; the chosen one beside it with who pays, how Connect works or the key in use now, requests and dollars in 30 days, spending limits, and the keys in each file |
+| **Activity** `/activity` | Requests, cost and tokens of connected projects over 7, 30 or 90 days, a bar per day, shares by project and by key, and the latest calls |
+| **Devices** `/devices` | Your computers (Connect a computer, Sync now, Remove), your phone (QR code, phones that stay connected), one encrypted file to send or open, and the network switch with this computer's name. How it works: [`devices.md`](devices.md) |
+| **Settings** `/settings` | Folders (scan now, add, stop watching), automatic checks, the paid one-token check, theme, accent and transparency, the recovery file (the apps can also restore one), and Start with Windows (Windows) or Open at login (Mac app) |
 
-## Dialogs
+## Panels and sheets
 
-- **Key** (a side panel): state and last check, Reveal and Copy, credit, every place it is used,
-  name, owner, service, user name, note, Turn off and Remove.
-- **Add**: paste a key, a line or a whole `.env` file (or choose a file), or save a password.
-- **Connect** and **Use another key**: the exact lines before and after, with secrets masked, and
-  the keys that stay as they are with the reason.
+- **Key** (beside the list, or a side panel elsewhere and in narrow windows): state and what to do
+  about it, Copy and Copy as `NAME=value`, Reveal, who pays, service, every place it is used,
+  credit, details, Turn off and Remove.
+- **Add**: paste a key, a line or a whole `.env` file (or choose or drop a file), or save a password.
+- **Connect** and **Use another key**: the steps, the exact lines before and after with secrets
+  masked, and the keys that stay as they are with the reason.
 - **Recovery file**: two passphrase fields; the file downloads.
 - Removing a key, undoing a connection and leaving a folder ask first.
 
 ## Behaviour
 
 - **Live:** the page listens on `/events` and reloads its data when something changes. The note
-  under the menu says "Only on this computer", or "QuotaMesh is not running".
-- **No lost typing:** an area is not redrawn while you type or choose in it, and keyboard focus
-  returns to the same control after a redraw.
-- **Keyboard:** `/` jumps to search. Dialogs close with Escape. Buttons and fields have labels.
-- **Phone width** (860 px and less): the menu moves to the top and rows show name and status only.
-- **Dark mode** follows the system. Motion is off when the system asks for less motion.
+  at the foot of the sidebar says "Only on this computer", or "QuotaMesh is not running".
+- **Nothing moves by itself:** new data never replays an animation, an area is not redrawn while
+  you type or choose in it, and keyboard focus returns to the same control after a redraw.
+- **Keyboard:** Cmd+K or Ctrl+K searches and runs commands in plain words, `/` jumps to search,
+  `g` then `h` `k` `p` `a` `d` `s` changes page, `?` lists the shortcuts, Escape closes.
+- **Narrow windows** (980 px and less): the list takes the page and the chosen item opens as a panel.
+- **Appearance:** follows the system unless Light or Dark is chosen. Motion and transparency are
+  off when the system asks for less, and lines are stronger when it asks for more contrast.
 - Errors appear as a short message that says what happened and leave the data as it was.
 
 ## Checking it

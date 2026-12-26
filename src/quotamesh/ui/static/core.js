@@ -19,6 +19,42 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
 {
   const {h} = QM;
 
+  QM.icon = qmIcon;
+  QM.svg = qmSvg;
+  QM.badge = (name, tone = 'info') => h('span', {class: 'icon-badge ' + tone, 'aria-hidden': 'true'}, qmIcon(name));
+  QM.mac = /Mac|iPhone|iPad/.test(navigator.platform);
+  QM.motion = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  // A row of choices where one is pressed. Each option is [value, text, icon, accessible name].
+  QM.segmented = (label, options, value, onchange) => h('div', {class: 'segmented', role: 'group', 'aria-label': label},
+    options.map(([option, text, icon, name]) => h('button', {
+      type: 'button', 'aria-pressed': String(option === value), 'aria-label': name, title: name,
+      onclick: () => onchange(option),
+    }, icon && qmIcon(icon), text)));
+
+  QM.applyLook = () => {
+    const {settings} = QM.state;
+    const root = document.documentElement.dataset;
+    root.theme = settings.theme || 'system';
+    root.accent = settings.accent || 'blue';
+    root.glass = settings.reduce_glass ? 'reduced' : 'on';
+  };
+
+  // Save a preference and show it at once; put it back if it could not be saved.
+  QM.setting = async changes => {
+    const before = Object.fromEntries(Object.keys(changes).map(name => [name, QM.state.settings[name]]));
+    Object.assign(QM.state.settings, changes);
+    QM.render();
+    try {
+      await QM.api('/api/settings', changes);
+      await QM.refresh();
+    } catch (error) {
+      Object.assign(QM.state.settings, before);
+      QM.render();
+      QM.toast(error.message, true);
+    }
+  };
+
   // --- Server --------------------------------------------------------------------------------
 
   QM.request = async (path, body, method) => {
@@ -91,11 +127,24 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
     // An open dialog covers the page, so the message has to be inside it to be seen.
     const dialogs = document.querySelectorAll('dialog[open]');
     (dialogs[dialogs.length - 1] || document.body).append(area);
-    area.textContent = text;
+    area.replaceChildren(qmIcon(bad ? 'alert' : 'check'), ' ', h('span', null, text));
     area.classList.toggle('bad', bad);
     area.hidden = false;
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { area.hidden = true; }, bad ? 8000 : 3500);
+    // On top of everything, and placed in the window: a dialog would put it on its own buttons.
+    if (area.showPopover) {
+      area.popover = 'manual';
+      if (area.matches(':popover-open')) area.hidePopover();
+      area.showPopover();
+    }
+    const hideLater = () => {
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { area.hidden = true; }, bad ? 8000 : 3500);
+    };
+    // A message stays while someone is reading it under the pointer.
+    area.onpointerenter = () => clearTimeout(toastTimer);
+    area.onpointerleave = hideLater;
+    area.onclick = () => { area.hidden = true; };
+    hideLater();
   };
 
   // --- Words and numbers -----------------------------------------------------------------------
@@ -127,7 +176,7 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
     const active = document.activeElement;
     return area.contains(active) && active.matches('input:not([type=checkbox]),textarea,select') && !active.dataset.done;
   };
-  const nameOf = element => element.getAttribute('aria-label') || element.name || element.textContent;
+  const nameOf = element => element.dataset.focus || element.getAttribute('aria-label') || element.name || element.textContent;
   // Replace the content and put keyboard focus back on the control with the same name.
   QM.fill = (area, ...children) => {
     const before = area.contains(document.activeElement) ? document.activeElement : null;
@@ -147,7 +196,21 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
     working: `${key.label} works`, no_credit: `${key.label} has no credit`, rejected: `${key.label} was rejected`,
     blocked: `${key.label} does not work from your location`, limited: `${key.label} is rate limited right now`,
   }[result.state] || 'The service did not give a clear answer. Nothing was changed.'));
-  QM.tile = key => h('span', {class: 'tile ' + key.kind, 'aria-hidden': 'true'}, (key.service_name || '?')[0].toUpperCase());
+  // A monogram in a steady colour per service; passwords, databases and app secrets get a glyph.
+  const GLYPHS = {password: 'lock', app: 'key', database: 'database'};
+  const tone = text => [...text].reduce((sum, letter) => (sum * 31 + letter.codePointAt(0)) >>> 0, 7) % 8;
+  QM.tile = (key, big) => {
+    const glyph = GLYPHS[key.kind] || (key.service === 'unknown' && 'key');
+    const name = key.service_name || '?';
+    const look = [glyph ? '' : `tone-${tone(name)}`, big ? 'big' : ''].join(' ');
+    return h('span', {class: `tile ${look}`.trim(), 'aria-hidden': 'true'}, glyph ? qmIcon(glyph) : name[0].toUpperCase());
+  };
+  // The toolbar at the top of every page: the title, one line under it and the page's actions.
+  QM.head = (title, subtitle, ...actions) => h('div', {class: 'page-head'},
+    h('div', null, h('h1', null, title), subtitle instanceof Node ? subtitle : subtitle && h('p', null, subtitle)),
+    QM.solid(actions).length > 0 && h('div', {class: 'actions'}, actions));
+  // True where a list and its inspector fit side by side.
+  QM.wide = () => matchMedia('(min-width: 981px)').matches;
   QM.current = key => key.places.filter(place => !place.gone);
   QM.usedIn = key => [...new Set(QM.current(key).map(place => place.project))];
   QM.key = id => QM.state.keys.find(key => key.id === id);
@@ -193,9 +256,11 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
     return box;
   };
 
+  let dialogs = 0;
   QM.dialog = (title, content, className = '') => {
-    const heading = h('h2', {id: 'dialog-title'}, title);
-    const dialog = h('dialog', {class: className, 'aria-labelledby': 'dialog-title'},
+    const id = `dialog-title-${++dialogs}`;
+    const heading = h('h2', {id}, title);
+    const dialog = h('dialog', {class: className, 'aria-labelledby': id},
       h('div', {class: 'dialog-head'}, heading,
         h('button', {type: 'button', class: 'close', 'aria-label': 'Close', onclick: () => dialog.close()}, '×')),
       content);
@@ -222,12 +287,20 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
 
   QM.field = (label, control, help) => h('label', {class: 'field'}, h('span', null, label), control, help && h('small', null, help));
 
-  QM.copyKey = (key, button) => QM.act(button, async () => {
+  // The same quoting as `assignment` in envfile.py, for a line that goes into a .env file.
+  const envLine = (name, value) => {
+    if (!/[\s#]/.test(value) && !/^["']/.test(value)) return `${name}=${value}`;
+    if (!value.includes("'")) return `${name}='${value}'`;
+    return `${name}="${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+  };
+
+  // `as` 'env' copies the whole NAME=value line instead of the value alone.
+  QM.copyKey = (key, button, as) => QM.act(button, async () => {
     // The desktop app copies by itself, so the value never reaches this page.
-    if (QM.state.desktop) { await QM.api(`/api/desktop/keys/${key.id}/copy`, {}); return; }
+    if (QM.state.desktop) { await QM.api(`/api/desktop/keys/${key.id}/copy`, as ? {as} : {}); return; }
     const {value} = await QM.api(`/api/keys/${key.id}/reveal`, {});
-    await navigator.clipboard.writeText(value);
-  }, `Copied ${key.label}`);
+    await navigator.clipboard.writeText(as === 'env' ? envLine(key.env_name, value) : value);
+  }, as === 'env' ? `Copied ${key.env_name} and its value` : `Copied ${key.label}`);
 
   // --- What needs a person ---------------------------------------------------------------------
 

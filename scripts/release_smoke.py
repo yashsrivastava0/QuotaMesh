@@ -181,8 +181,8 @@ def demo(installed):
         page = client.get(re.search(r"http\S+/bootstrap\?token=\S+", log)[0], follow_redirects=True)
         assert page.status_code == 200 and "<h1" not in page.text
         assets = re.findall(r'(?:src|href)="(/static/[^"]+)"', page.text)
-        scripts = Path(__file__).parents[1].glob("src/quotamesh/ui/static/*.js")
-        assert len(assets) == len(list(scripts)) + 2, assets  # with the styles and the icon
+        static = Path(__file__).parents[1] / "src/quotamesh/ui/static"
+        assert len(assets) == len(list(static.iterdir())), assets
         for path in assets:
             assert client.get(path).status_code == 200, path
         projects = Path(re.search(r"Sample projects: (.+)", log)[1].strip())

@@ -1,11 +1,14 @@
 """QuotaMesh.app: a native window, menus and a menu bar icon around the local dashboard.
 
 Closing the window leaves QuotaMesh running, because connected projects need it. Quit stops it.
+The page runs to the top of the window, over the Mac's translucent material. Each part of that look
+is optional: when one cannot be set up the window stays plain and the app works the same.
 Cocoa objects are touched on the main thread only; everything slow happens on another one.
 """
 
 from __future__ import annotations
 
+import logging
 import os
 import sys
 from collections.abc import Callable
@@ -24,6 +27,15 @@ CONCEALED = "org.nspasteboard.ConcealedType"  # Asks clipboard managers not to k
 OK = AppKit.NSModalResponseOK
 COMMAND = AppKit.NSEventModifierFlagCommand
 SHIFT = AppKit.NSEventModifierFlagShift
+TITLE_BAR = 28  # Height of the drag strip. The page keeps 30 px free at the top for it.
+# Reports the theme the dashboard is set to, so the window and its material can match it.
+WATCH_THEME = """(() => {
+  const root = document.documentElement;
+  const tell = () => window.webkit.messageHandlers.theme.postMessage(root.dataset.theme || 'system');
+  new MutationObserver(tell).observe(root, {attributeFilter: ['data-theme']});
+  tell();
+})();"""
+logger = logging.getLogger("quotamesh")
 
 
 def bring_forward() -> None:
@@ -48,6 +60,40 @@ def open_outside(url) -> None:
     """Web links belong in the person's own browser."""
     if url is not None and str(url.scheme()).lower() in {"http", "https"}:
         AppKit.NSWorkspace.sharedWorkspace().openURL_(url)
+
+
+def plain(part: str, error: Exception) -> None:
+    """Note that a part of the Mac look could not be set up. Nothing else depends on it."""
+    logger.warning("Mac look: %s is not available (%r)", part, error)
+
+
+def double_click_title(window) -> None:
+    """Do what System Settings says a double-click on a title bar does."""
+    defaults = Foundation.NSUserDefaults.standardUserDefaults()
+    wanted = defaults.stringForKey_("AppleActionOnDoubleClick")
+    if wanted == "Minimize":
+        window.performMiniaturize_(None)
+    elif wanted != "None":
+        window.performZoom_(None)
+
+
+class TitleDragStrip(AppKit.NSView):
+    """Stands in for the title bar the web view covers: drag to move, double-click to zoom."""
+
+    def mouseDownCanMoveWindow(self):
+        return False  # Both are handled here, so macOS must not move the window as well.
+
+    def acceptsFirstMouse_(self, event):
+        return True
+
+    def mouseDown_(self, event):
+        if event.clickCount() == 2:
+            double_click_title(self.window())
+        else:
+            self.window().performWindowDragWithEvent_(event)
+
+    def mouseUp_(self, event):
+        pass  # Passed on, the window could answer the same double-click a second time.
 
 
 class MacShell(ShareFiles):
@@ -172,6 +218,9 @@ class Delegate(AppKit.NSObject):
     def webViewWebContentProcessDidTerminate_(self, view):
         self.owner.reload()
 
+    def userContentController_didReceiveScriptMessage_(self, controller, message):
+        self.owner.themed(str(message.body()))
+
 
 class MacApp(DesktopApp):
     def __init__(self, background: bool):
@@ -242,6 +291,7 @@ class MacApp(DesktopApp):
             | AppKit.NSWindowStyleMaskClosable
             | AppKit.NSWindowStyleMaskMiniaturizable
             | AppKit.NSWindowStyleMaskResizable
+            | AppKit.NSWindowStyleMaskFullSizeContentView
         )
         window = AppKit.NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
             frame, style, AppKit.NSBackingStoreBuffered, False
@@ -254,12 +304,70 @@ class MacApp(DesktopApp):
         settings = WebKit.WKWebViewConfiguration.alloc().init()
         # Signed in anew at every start, so nothing about the session is kept on disk.
         settings.setWebsiteDataStore_(WebKit.WKWebsiteDataStore.nonPersistentDataStore())
+        self.watch_theme(settings)
         view = WebKit.WKWebView.alloc().initWithFrame_configuration_(frame, settings)
         view.setNavigationDelegate_(self.delegate)
         view.setUIDelegate_(self.delegate)
-        window.setContentView_(view)
+        content = AppKit.NSView.alloc().initWithFrame_(frame)
+        view.setAutoresizingMask_(AppKit.NSViewWidthSizable | AppKit.NSViewHeightSizable)
+        content.addSubview_(view)
+        window.setContentView_(content)
         window.setInitialFirstResponder_(view)
+        self.unify_title_bar(window, content)
+        self.add_material(content, view)
         self.window, self.view = window, view
+
+    def unify_title_bar(self, window, content) -> None:
+        """Keep only the traffic lights of the title bar. The window keeps its name."""
+        try:
+            size = content.bounds().size
+            top = Foundation.NSMakeRect(0, size.height - TITLE_BAR, size.width, TITLE_BAR)
+            strip = TitleDragStrip.alloc().initWithFrame_(top)
+            strip.setAutoresizingMask_(AppKit.NSViewWidthSizable | AppKit.NSViewMinYMargin)
+            window.setTitlebarAppearsTransparent_(True)
+            window.setTitleVisibility_(AppKit.NSWindowTitleHidden)
+            content.addSubview_(strip)  # Last, so it lies above the web view.
+        except Exception as error:  # noqa: BLE001 - only looks; the window must still open
+            plain("the unified title bar", error)
+
+    def add_material(self, content, view) -> None:
+        """Put translucent material behind the web view, and only then let it show through."""
+        try:
+            material = AppKit.NSVisualEffectView.alloc().initWithFrame_(content.bounds())
+            material.setAutoresizingMask_(AppKit.NSViewWidthSizable | AppKit.NSViewHeightSizable)
+            material.setBlendingMode_(AppKit.NSVisualEffectBlendingModeBehindWindow)
+            material.setMaterial_(AppKit.NSVisualEffectMaterialSidebar)
+            material.setState_(AppKit.NSVisualEffectStateFollowsWindowActiveState)
+            content.addSubview_positioned_relativeTo_(material, AppKit.NSWindowBelow, view)
+            # WebKit has no public switch for this. The page's own background is transparent in
+            # the Mac app, so without the material the web view must go on drawing one.
+            view.setValue_forKey_(False, "drawsBackground")
+        except Exception as error:  # noqa: BLE001 - only looks; the window must still open
+            plain("the translucent material", error)
+
+    def watch_theme(self, settings) -> None:
+        try:
+            scripts = settings.userContentController()
+            script = WebKit.WKUserScript.alloc().initWithSource_injectionTime_forMainFrameOnly_(
+                WATCH_THEME, WebKit.WKUserScriptInjectionTimeAtDocumentEnd, True
+            )
+            scripts.addScriptMessageHandler_name_(self.delegate, "theme")
+            scripts.addUserScript_(script)
+        except Exception as error:  # noqa: BLE001 - only looks; the window must still open
+            plain("following the theme", error)
+
+    def themed(self, theme: str) -> None:
+        """Match the window to a forced light or dark page; otherwise follow the system."""
+        try:
+            names = {
+                "light": AppKit.NSAppearanceNameAqua,
+                "dark": AppKit.NSAppearanceNameDarkAqua,
+            }
+            name = names.get(theme)
+            look = AppKit.NSAppearance.appearanceNamed_(name) if name else None
+            self.window.setAppearance_(look)
+        except Exception as error:  # noqa: BLE001 - only looks; the window must still open
+            plain("following the theme", error)
 
     def reload(self) -> None:
         if self.view is None or not self.service.running:
@@ -352,7 +460,8 @@ class MacApp(DesktopApp):
         self.item(edit, "Select All", "selectAll:", "a")
 
         view = submenu("View")
-        pages = {"Home": "/", "Keys": "/keys", "Projects": "/projects"}
+        names = ("Home", "Keys", "Projects", "Activity", "Devices")
+        pages = {name: "/" if name == "Home" else f"/{name.lower()}" for name in names}
         for number, (title, path) in enumerate(pages.items(), 1):
             self.item(view, title, go(path), str(number))
         line(view)

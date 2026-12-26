@@ -35,7 +35,7 @@ dashboard from other devices, cloud or Vercel sync, browser password autofill, r
 - `src/quotamesh/routes/gateway.py`, `routing.py`, `engine/`, `registry/`: the older `/v1/chat/completions` with `qm/<name>`, kept working. `engine/classify.py` also reads refusals for checks and the proxy.
 - `src/quotamesh/desktop.py`, `macos.py`, `windows.py`, `instance.py`, `routes/desktop.py`, `packaging/`: the Mac and Windows apps: server on a thread, native window and dialogs, builds. See [`docs/mac-app.md`](docs/mac-app.md) and [`docs/windows-app.md`](docs/windows-app.md).
 - `src/quotamesh/share.py`, `devices.py`, `phone.py`, `routes/share.py`, `ui/phone/`, `ui/static/devices.js`: the same keys on a person's own devices: share files, paired computers, the phone page.
-- `src/quotamesh/app.py`, `cli.py`, `demo.py`: application factory, commands, and sample projects with made-up keys and stand-in services.
+- `src/quotamesh/app.py`, `cli.py`, `terminal.py`, `demo.py`: application factory, commands and their terminal output, and sample projects with made-up keys and stand-in services.
 - `tests/`: behaviour and security tests; `tests/conftest.py` blocks real network; `tests/live/` is the opt-in real-service suite; `tests/fixtures/providers/` holds sanitized real replies.
 - `scripts/`: browser, release, sharing and SDK smoke checks, live probe, benchmark, demo video, testing-guide PDF.
 - `examples/`: ordinary SDK apps used to try Connect.
