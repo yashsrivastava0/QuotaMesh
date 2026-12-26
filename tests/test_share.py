@@ -164,7 +164,7 @@ def test_removing_a_key_removes_it_from_the_other_computer_too(mac, windows):
 def test_what_was_removed_before_pairing_stays_on_the_other_computer(mac, windows):
     paste(windows, f"ANTHROPIC_API_KEY={CLAUDE}")
     mac.remove_key(paste(mac, f"ANTHROPIC_API_KEY={CLAUDE}"))
-    paired = datetime.now(UTC).isoformat()
+    paired = utc_now()  # as `devices.py` notes it
     assert send(mac, windows, since=paired)["removed"] == 0
     assert share.snapshot(mac)["removed"] == []  # A share file never removes anything.
     assert len(windows.all_keys()) == 1
@@ -213,9 +213,8 @@ def test_a_clock_in_the_future_does_not_win_for_ever(mac, windows):
     windows.update_key(windows.all_keys()[0]["id"], {"label": "Fixed"})
     assert windows.all_keys()[0]["label"] == "Fixed"
     with windows.store.connection() as conn:
-        assert conn.execute("SELECT share_edited_at FROM credentials").fetchone()[0] <= (
-            datetime.now(UTC).isoformat()
-        )
+        edited = conn.execute("SELECT share_edited_at FROM credentials").fetchone()[0]
+    assert edited < utc_now()
 
 
 def test_the_same_value_twice_in_one_payload_is_one_key(mac, windows):

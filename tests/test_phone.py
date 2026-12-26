@@ -19,7 +19,7 @@ from quotamesh import phone as phone_module
 from quotamesh.library import Library, LibraryError, NotFound
 from quotamesh.phone import COOKIE, KEPT_DAYS, MAX_BODY, MAX_PHONES, MAX_WRONG, Phone, days_ago
 from quotamesh.scan import read_pasted
-from quotamesh.store import Store
+from quotamesh.store import Store, utc_now
 
 SITE = "https://testserver"
 SERPER = fake("", 40, HEX)
@@ -414,10 +414,10 @@ async def test_a_phone_not_used_for_long_is_disconnected(kept, phone):
 
 async def test_a_clock_that_was_ahead_keeps_nobody_longer(kept, phone):
     seen(phone, days_ago(-YEAR))
-    assert phone.phones()[0]["seen_at"] <= days_ago(0)
+    assert phone.phones()[0]["seen_at"] <= utc_now()
     seen(phone, days_ago(-YEAR))
     assert "set-cookie" in (await kept.get("/phone/keys")).headers
-    assert rows(phone)[0]["seen_at"] <= days_ago(0)
+    assert rows(phone)[0]["seen_at"] <= utc_now()
 
 
 @pytest.mark.parametrize(

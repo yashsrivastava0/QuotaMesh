@@ -32,6 +32,7 @@ from quotamesh.library import LibraryError, NotFound
 from quotamesh.scan import read_pasted
 from quotamesh.security import api_error, secret_matches
 from quotamesh.share import device_name
+from quotamesh.store import utc_now
 
 UI = Path(__file__).parent / "ui" / "phone"
 ASSETS = {"phone.css": "text/css", "phone.js": "text/javascript"}
@@ -344,7 +345,7 @@ class Phone:
         if visitor.renew:
             with self._store.connection() as conn:
                 conn.execute(
-                    "UPDATE paired_phones SET seen_at=? WHERE id=?", (days_ago(0), visitor.kept)
+                    "UPDATE paired_phones SET seen_at=? WHERE id=?", (utc_now(), visitor.kept)
                 )
             self._set_cookie(response, visitor.token, KEPT_DAYS * 86400)
             self.sharing.app.state.activity.changed()
@@ -392,7 +393,7 @@ class Phone:
 
     def _save_phone(self, token: str, name: str) -> None:
         """Turn the running visit into a kept phone, which ends the visit and its QR code."""
-        now = days_ago(0)
+        now = utc_now()
         with self._lock:
             if not self._seconds_left() or not secret_matches(token, self._session):
                 return
