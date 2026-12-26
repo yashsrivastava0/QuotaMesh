@@ -202,8 +202,8 @@ def test_the_service_starts_signs_in_finds_keys_and_stops(home, tmp_path):
         pass
 
 
-def test_an_open_window_does_not_delay_quitting(tmp_path):
-    service = Service(FakeShell(), free_port(), tmp_path)
+def test_an_open_window_does_not_delay_quitting(home, tmp_path, caplog):
+    service = Service(FakeShell(), free_port(), tmp_path / "data")
     service.start()
     with httpx.Client(follow_redirects=True, trust_env=False) as client:
         client.get(service.link())
@@ -213,7 +213,9 @@ def test_an_open_window_does_not_delay_quitting(tmp_path):
             began = time.monotonic()
             service.stop()
             assert time.monotonic() - began < STOP_SECONDS
-            assert not any("activity" in line for line in lines)  # it ended properly
+            # The first look through the folders may still have told of its progress.
+            assert not any("null" in line for line in lines)  # The end itself is not an event.
+    assert not [record for record in caplog.records if record.levelname == "ERROR"]
 
 
 def test_a_busy_port_is_explained_and_not_replaced(tmp_path):
