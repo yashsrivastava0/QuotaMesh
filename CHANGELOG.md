@@ -6,11 +6,14 @@ The first release of the key manager on PyPI. Version 0.1.0 there is the earlier
 
 ### Dashboard
 
-- A new glass design with a floating sidebar, motion, light and dark themes, six accent colours
-  and a "Reduce transparency" switch. It follows the system's motion, transparency and contrast
-  settings.
+- A new design that works like a Mac app: a sidebar with smart lists, translucent toolbars and
+  sheets, light and dark themes, six accent colours and a "Reduce transparency" switch. It follows
+  the system's motion, transparency and contrast settings.
 - Command palette (Cmd+K or Ctrl+K) that understands plain words, and keyboard shortcuts.
-- Home shows a health ring, a one-line summary, a setup checklist and recent activity.
+- Home shows a one-line verdict, a bar of which keys work, the setup steps, what needs you,
+  14 days of use and recent changes.
+- Keys and Projects show a list beside the chosen item, so nothing is lost behind a dialog.
+- A spending limit shows how much of it is used, and says what happens when it is reached.
 - New Activity page: requests and cost by day, project and key, and the latest calls.
 - Keys can be pinned, sorted, shown as a grid, and copied as `NAME=value`.
 

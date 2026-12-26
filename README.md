@@ -15,7 +15,7 @@ It checks which keys work, which are out of credit and which are rate limited.
 It keeps a connected project on a working key, using only keys paid by the same owner.
 It runs on your computer. No account, no cloud, no telemetry.
 
-<img src="https://raw.githubusercontent.com/yashsrivastava0/QuotaMesh/main/docs/assets/home.png" alt="The Home page: a ring showing how many keys work, three things that need attention and a setup checklist. All keys are made up." width="100%">
+<img src="https://raw.githubusercontent.com/yashsrivastava0/QuotaMesh/main/docs/assets/home.png" alt="The Home page: a bar showing which keys work, the setup steps, three things that need attention and recent changes. All keys are made up." width="100%">
 
 ## Quick start
 
