@@ -1,0 +1,89 @@
+# Your other devices
+
+Keep the same keys on your Windows laptop, your Mac and your phone. Everything is on the
+**Devices** page. Nothing here uses an account or a server of ours, and all of it is off until you
+turn it on.
+
+| You want to | Use | Needs |
+| --- | --- | --- |
+| Keep two computers the same, by themselves | **Pair the computers** | QuotaMesh on both, the same network |
+| Send keys once, or without a shared network | **A share file** over AirDrop, Bluetooth, a USB stick or anything else | QuotaMesh on both |
+| Get a key onto an iPhone or Android phone, or send one back | **The QR code** | The same Wi-Fi. No app |
+
+## Pair two computers
+
+1. On the first computer open **Devices** and press **Show a code**.
+2. On the second press **Enter a code**. Choose the first computer from the list, or type the
+   address it shows, then type the code.
+
+From then on they compare keys whenever both are running on the same network: soon after a change,
+and about once a minute. When one is away it catches up later.
+
+A code works once, for ten minutes, and five wrong tries close it. Pair only your own computers:
+**all saved keys, passwords included, are copied both ways.** Removing a computer stops the
+comparing. The keys it already has stay there, so replace them at the service if you lost it.
+
+If they do not find each other:
+
+- **Windows** asks once whether QuotaMesh may use the network. Allow it on *private* networks, and
+  check that your Wi-Fi is set to *Private*.
+- **macOS 15 and later** asks whether QuotaMesh may find devices on your local network. Allow it, or
+  turn it on later in System Settings, Privacy & Security, Local Network.
+- Guest and office Wi-Fi often keeps devices apart. Use a phone hotspot or a share file.
+
+## A share file
+
+**Make a share file** asks for a passphrase and gives you one encrypted `.qms` file. Send it however
+you like:
+
+- **AirDrop:** press **Send…** in Safari, or right-click the file in Finder and choose Share.
+- **Bluetooth or nearby sharing on Windows:** press **Send…**, or right-click the file and choose
+  Share.
+- A USB stick, a cloud drive, a message: the file is unreadable without the passphrase. Send that
+  another way.
+
+On the other computer press **Open a share file**. Opening one adds and updates keys, and never
+removes any. The command line has the same: `quotamesh share FILE` and `quotamesh receive FILE`.
+
+Some browsers can only send the file with a `.txt` name. It is the same file.
+
+## Your phone
+
+Press **Show QR code** and point the phone's camera at it. The page lists your keys, copies one when
+you tap it, and can send a key to the computer. It closes after ten minutes or when you press Stop.
+
+Safari warns once that the connection is not private. That is expected: your computer made its own
+certificate, because no public authority can vouch for a computer at home. Tap **Show Details**, then
+**visit this website**. Do this on your own Wi-Fi, not in a café: on a network you do not trust,
+somebody could answer in your computer's place and the warning would look the same.
+
+The phone does not keep a synced copy. That would need an app from the App Store.
+
+## What is kept the same
+
+- **Shared:** keys and passwords with their name, service, owner, username, note, and whether they
+  are turned on or free.
+- **Not shared:** projects and folders, because paths differ per computer; usage, credit you typed
+  in and limits, because each computer counts its own; and settings. Each computer checks a key it
+  receives by itself.
+- The latest change wins. Empty details are filled in from the other side.
+- Removing a key removes it from paired computers too, unless a connected project there still
+  depends on it. What you removed before pairing is left alone on both sides.
+- Times come from each computer's clock. A clock that is wrong by hours can make the older change
+  win.
+
+## How it is protected
+
+- The dashboard and the proxy still answer only on `127.0.0.1`. Sharing uses a second, separate
+  listener on port 8790 that knows nothing but pairing, comparing keys and the phone page. It is off
+  by default and refuses addresses outside private networks.
+- Everything on it is encrypted with TLS. Each computer has its own certificate. Pairing stores the
+  other one's exact certificate, so nobody else on the network can take its place afterwards.
+- The pairing code proves both certificates to each other. Somebody in the middle cannot pass the
+  proof on, because it covers the certificate each side really sees.
+- After pairing, a random token per pair is needed as well. It and the certificate's private key are
+  stored encrypted.
+- Computers find each other with a small broadcast that holds a random number and a port, plus the
+  computer's name while a code is shown. It is only a hint about the address, never proof.
+- A share file uses the same encryption as the recovery file: AES-256-GCM, with a key made from your
+  passphrase by scrypt.

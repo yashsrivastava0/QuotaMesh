@@ -18,7 +18,8 @@ The 0.2 endpoint `/v1/chat/completions` with `qm/<name>` keeps working for apps 
 
 ## Open ideas, not planned
 
-- Access from other devices on your network.
+- An iPhone or Android app with its own synced copy. Today a phone gets a short-lived page.
+- Using the proxy or the dashboard from another device.
 - Vercel or cloud sync.
 - Browser password autofill.
 - Running apps on a Claude subscription.

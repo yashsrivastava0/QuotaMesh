@@ -11,8 +11,9 @@ projects on a working key of the same owner. There are three ideas: **key** (any
 how it is built, and [`docs/key-manager-plan.md`](docs/key-manager-plan.md) the approved plan.
 Version 0.3.0 replaced the earlier AI gateway; the PDF spec and the phase plans are history.
 
-Not in scope unless explicitly requested: access from other devices, cloud or Vercel sync,
-browser password autofill, running apps on a Claude subscription, and AI identification of keys.
+Sharing keys with the person's own devices was requested and is described in
+[`docs/devices.md`](docs/devices.md). Not in scope unless explicitly requested: using the proxy or the
+dashboard from other devices, cloud or Vercel sync, browser password autofill, running apps on a Claude subscription, and AI identification of keys.
 
 ## Start each task
 
@@ -33,21 +34,22 @@ browser password autofill, running apps on a Claude subscription, and AI identif
 - `src/quotamesh/routes/library.py`, `routes/dashboard.py`, `routes/session.py`, `security.py`, `ui/`: dashboard API, page shell, local access checks, plain JavaScript.
 - `src/quotamesh/routes/gateway.py`, `routing.py`, `engine/`, `registry/`: the older `/v1/chat/completions` with `qm/<name>`, kept working. `engine/classify.py` also reads refusals for checks and the proxy.
 - `src/quotamesh/desktop.py`, `macos.py`, `windows.py`, `instance.py`, `routes/desktop.py`, `packaging/`: the Mac and Windows apps: server on a thread, native window and dialogs, builds. See [`docs/mac-app.md`](docs/mac-app.md) and [`docs/windows-app.md`](docs/windows-app.md).
+- `src/quotamesh/share.py`, `devices.py`, `phone.py`, `routes/share.py`, `ui/phone/`, `ui/static/devices.js`: the same keys on a person's own devices: share files, paired computers, the phone page.
 - `src/quotamesh/app.py`, `cli.py`, `demo.py`: application factory, commands, and sample projects with made-up keys and stand-in services.
 - `tests/`: behaviour and security tests; `tests/conftest.py` blocks real network; `tests/live/` is the opt-in real-service suite; `tests/fixtures/providers/` holds sanitized real replies.
-- `scripts/`: browser, release and SDK smoke checks, live probe, benchmark, demo video, testing-guide PDF.
+- `scripts/`: browser, release, sharing and SDK smoke checks, live probe, benchmark, demo video, testing-guide PDF.
 - `examples/`: ordinary SDK apps used to try Connect.
 - `docs/`: architecture, dashboard, user stories, testing.
 
 ## Engineering constraints
 
-- Keep the service bound to loopback and single-process. Do not expose it on a network interface.
+- Keep the dashboard, the proxy and their API bound to loopback, in a single process. The only thing on a network interface is the sharing listener in `devices.py`: off by default, TLS only, and limited to pairing, sync and the phone page. Never add another route to it, or mount an existing router there.
 - Never log or persist prompts, completions, secrets, or authorization headers. Request history is metadata only.
-- Saved secrets are always encrypted. A secret value reaches a page only through Reveal or Copy.
+- Saved secrets are always encrypted. A secret value reaches a page only through Reveal or Copy, on the computer or on the phone page.
 - Read files only inside folders the user added. The desktop app adds the home's project folders itself, once, on its first start (`likely_folders` in `scan.py`). Edit `.env` files only through Connect, Undo and Use another key, showing the lines first.
 - Switch keys only between keys of the same owner, and only before any part of a reply has been passed on. A project without an owner gets no key.
 - Paid keys work without a separate permission, within their owner. Spending limits per project are optional.
-- A key is sent only to its own service. An address read from a scanned file is never used to send it.
+- A key is sent only to its own service, or to a device its owner paired. An address read from a scanned file is never used to send it.
 - Background checks run while QuotaMesh is open. The one-token paid check for Claude and OpenAI can be turned off in Settings.
 - Forward requests unchanged apart from the key. The one exception is documented in the README.
 - Keep redirects disabled. Validate custom remote endpoints as HTTPS and allow HTTP only for loopback.

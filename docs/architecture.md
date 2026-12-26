@@ -1,7 +1,7 @@
 # Architecture
 
-QuotaMesh is one local Python process (FastAPI and Uvicorn) on `127.0.0.1`. It holds the
-dashboard, the proxy for connected projects, the background checks and one SQLite database. The
+QuotaMesh is one local Python process (FastAPI and Uvicorn) on `127.0.0.1`, plus an optional second
+listener for the person's own devices (see [Sharing](#sharing)). It holds the dashboard, the proxy for connected projects, the background checks and one SQLite database. The
 dashboard is plain HTML, CSS and JavaScript with no build step and no third-party assets.
 
 When this document and the code differ, the code is right.
@@ -12,7 +12,7 @@ When this document and the code differ, the code is right.
 | --- | --- |
 | `scan.py`, `recognize.py`, `envfile.py`, `services.py`, `registry/services.toml` | Find files, read them, recognise about 55 services from data |
 | `vault.py`, `recovery.py` | Encryption, the master key, the recovery file |
-| `store.py` | SQLite schema (version 6), migrations, attempts and usage totals |
+| `store.py` | SQLite schema (version 7), migrations, attempts and usage totals |
 | `library.py` | Keys, projects, owners, folders, credit, events: what the dashboard shows |
 | `check.py`, `monitor.py` | One check per service, balances, and when to repeat them |
 | `routes/proxy.py`, `metering.py`, `registry/prices.toml` | Connected projects: choose, switch, forward, count tokens and dollars |
@@ -20,6 +20,7 @@ When this document and the code differ, the code is right.
 | `routes/library.py`, `routes/dashboard.py`, `routes/session.py`, `security.py`, `ui/` | Dashboard API, page shell, sign-in |
 | `routes/gateway.py`, `routing.py`, `engine/` | The older `/v1/chat/completions` with `qm/<name>` models |
 | `desktop.py`, `macos.py`, `windows.py`, `instance.py`, `routes/desktop.py` | The [Mac](mac-app.md) and [Windows](windows-app.md) apps: window, native dialogs and clipboard |
+| `share.py`, `devices.py`, `phone.py`, `routes/share.py`, `ui/phone/` | The same keys on a person's own [devices](devices.md): merge rules and share files, pairing and sync, the phone page |
 | `cli.py`, `demo.py` | Commands; sample projects with made-up keys and stand-in services |
 
 `engine/classify.py` is shared: both the checks and the proxy use it to read what a refusal means.
@@ -124,7 +125,7 @@ and monthly limits (UTC) are checked before each call; calls already running can
 
 ## Storage
 
-Schema version 6, in `quotamesh.db` in the data folder.
+Schema version 7, in `quotamesh.db` in the data folder.
 
 | Table | Holds |
 | --- | --- |
@@ -133,6 +134,7 @@ Schema version 6, in `quotamesh.db` in the data folder.
 | `project_profiles` | Projects (path, owner, token) and the older `qm/` profiles |
 | `folders`, `sightings` | Watched folders; which key is in which file and line |
 | `connections` | The encrypted original lines, for Undo |
+| `devices` | Paired computers: name, certificate, encrypted token, last address |
 | `events` | Found, empty, recharged, switched, connected |
 | `attempts`, `usage_rollups`, `daily_usage` | One row per upstream call (no content), and totals |
 | `quota_state`, `settings` | Rate limits; user settings |
@@ -140,6 +142,24 @@ Schema version 6, in `quotamesh.db` in the data folder.
 Older databases upgrade in one step at start. Plain-text keys are encrypted, checked, then
 overwritten on disk. Detailed call rows are kept for 30 days or 50,000 rows; totals are kept.
 SQLite runs in WAL mode with `synchronous=NORMAL`. One running QuotaMesh owns a data folder.
+
+## Sharing
+
+`share.py` makes one payload (keys with values, and removals since pairing) and merges one. A share
+file, `POST /sync` and nothing else use it. Two computers never have the same vault key, so a key is
+recognised by its value; for a removed key an encrypted digest of the value stays behind. Merging
+takes the latest `edited_at`, which only a person's change sets, and never a check result.
+`first_seen_at` keeps the original moment, so a late copy cannot bring a removed key back, while
+`created_at` stays local, because Connect uses it to ask for a new recovery file.
+
+`devices.py` runs the second listener ("the door") in the same process and event loop: its own
+FastAPI application over TLS on port 8790, with `POST /pair`, `POST /sync` and the phone page. The
+dashboard's routes do not exist there. Pairing: the joining computer pins the certificate it sees,
+then sends an HMAC over both certificates, keyed by scrypt of the code. The other side checks it
+against its own certificate and answers with its own proof and a random token. Later calls accept only
+that certificate and that token. UDP broadcasts on the same port only suggest addresses.
+
+`phone.py` opens one session at a time from a single-use link, shown as a QR code (`segno`).
 
 ## Dashboard API
 
@@ -155,6 +175,8 @@ All on `127.0.0.1`, with the browser session or the local key (`quotamesh key`) 
 | `GET` and `POST /api/keys/{id}/replace` | Show, then write another key |
 | `PATCH /api/projects/{id}`, `POST /api/projects/owner` | Owner and spending limits |
 | `GET` and `POST /api/projects/{id}/connect`, `POST /api/projects/{id}/disconnect` | Show, connect, undo |
+| `POST /api/share/file`, `POST /api/share/receive` | Browser session only: make and open a share file |
+| `POST /api/sharing`, and `/pairing`, `/join`, `/sync`, `/devices/{id}`, `/phone` below it | Browser session only: paired computers and the phone page |
 | `POST /api/settings`, `POST /api/session/link` | Settings; a one-time link for `quotamesh open` |
 
 ## Older `qm/<name>` routes
@@ -166,11 +188,16 @@ call cannot be recorded, paid use pauses.
 
 ## Trust boundaries
 
-- Loopback only. Other `Host` names, foreign `Origin` and cross-site writes are refused.
+- The dashboard and the proxy are loopback only. Other `Host` names, foreign `Origin` and cross-site writes are refused.
 - The dashboard needs a session from a one-time link. The session cookie is `HttpOnly`,
   `SameSite=Strict`, named per port and lasts 180 days. Pages have a strict content policy.
 - Secret values reach a page only when the user presses Reveal or Copy.
+- The sharing listener is off by default, refuses addresses outside private networks, and trusts only
+  pinned certificates with a token per pair. A paired computer is trusted with every key.
+- The phone page cannot prove the computer's identity to the phone: its certificate is self-made. An
+  attacker already on the same network could imitate it, so the guide says to use it at home.
 - Logs and history never hold secrets, prompts, replies or authorization headers.
 - Anyone who can act as the same operating-system user can read the vault. This is not a defence
   against that.
-- No telemetry. The only outside calls are key checks and the calls of connected projects.
+- No telemetry. The only outside calls are key checks, the calls of connected projects, and paired
+  computers on the local network.

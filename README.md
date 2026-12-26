@@ -6,7 +6,7 @@
 
 ### A local manager for the API keys in your projects
 
-[Quick start](#quick-start) · [How it works](#how-it-works) · [Connect](#connect-a-project) · [Commands](#commands) · [Privacy](#data-and-privacy) · [Limits](#limits) · [Troubleshooting](#troubleshooting) · [Development](#development)
+[Quick start](#quick-start) · [How it works](#how-it-works) · [Connect](#connect-a-project) · [Devices](#your-other-devices) · [Commands](#commands) · [Privacy](#data-and-privacy) · [Limits](#limits) · [Troubleshooting](#troubleshooting) · [Development](#development)
 
 </div>
 
@@ -59,9 +59,9 @@ There are three ideas: a **key** (any secret), a **project** (a folder) and an *
 3. **Say who pays** for each project: Company, Mine or any name. The project's keys take that owner.
 4. **Connect** the projects that should switch keys by themselves.
 
-The dashboard has four pages: **Home** (what needs you, and recent changes), **Keys** (search,
-reveal, copy, check, credit), **Projects** (which key each one uses, Connect and Undo) and
-**Settings** (folders, checks, recovery file).
+The dashboard has five pages: **Home** (what needs you, and recent changes), **Keys** (search,
+reveal, copy, check, credit), **Projects** (which key each one uses, Connect and Undo),
+**Devices** (your other computers and phone) and **Settings** (folders, checks, recovery file).
 
 ## Connect a project
 
@@ -140,6 +140,17 @@ can choose it yourself. These have a check:
 Everything else (Stripe, databases, passwords, Serper and so on) is found, named, searchable and
 copyable, but not checked.
 
+## Your other devices
+
+The **Devices** page keeps your own computers on the same keys, Windows and Mac alike:
+
+- **Pair two computers** once with a code. On the same network they then stay the same by themselves.
+- **Send a share file** with AirDrop, Bluetooth, a USB stick or anything else. It is encrypted with a
+  passphrase.
+- **Scan a QR code** with a phone to copy a key, or to send one to the computer. No app needed.
+
+All of it is off until you use it. [How it works, and what is not shared](docs/devices.md).
+
 ## Commands
 
 | Command | What it does |
@@ -150,6 +161,8 @@ copyable, but not checked.
 | `quotamesh list [TEXT]` | Saved keys, their state and where they are used. Values are never shown |
 | `quotamesh backup FILE` | Write a recovery file, protected by a passphrase |
 | `quotamesh restore FILE` | Unlock or rebuild your keys from a recovery file (stop QuotaMesh first) |
+| `quotamesh share FILE [TEXT]` | Write a share file for another computer: all keys, or those whose name has TEXT |
+| `quotamesh receive FILE` | Add the keys of a share file |
 | `quotamesh demo [--port 8788]` | Sample projects and made-up keys, deleted when you stop it |
 | `quotamesh key` | The local key for apps that still use `qm/<name>` models |
 
@@ -175,11 +188,15 @@ computer. Without its passphrase nobody can open it.
   token when it finds a key, when it retries an empty one and when you press Check. That costs a
   tiny fraction of a cent. You can turn this off in Settings.
 - Calls from a connected project go to the service they were meant for.
+- If you pair a computer or open the phone page, your keys go to that device, encrypted, over your
+  own network. Nothing passes through a server.
 
 **What is stored about calls:** time, project, key label, model, status, tokens and cost. Never
 prompts, replies or authorization headers.
 
-**Local only:** QuotaMesh listens on `127.0.0.1` and refuses other hosts and other web pages.
+**Local only:** the dashboard and the proxy listen on `127.0.0.1` and refuse other hosts and other web
+pages. Sharing with your own devices uses a separate encrypted listener, which is
+[off until you turn it on](docs/devices.md#how-it-is-protected).
 Anyone who can use your user account on this computer can read your keys.
 
 ## Limits
@@ -203,6 +220,8 @@ Anyone who can use your user account on this computer can read your keys.
 10. After Undo the project token stays valid, so programs that are still running keep working.
     A browser stays signed in for 180 days.
 11. Sign-in tokens of a Claude subscription are ignored on purpose. Use an API key.
+12. Paired computers compare keys only while both run on the same network. A phone gets a page for ten
+    minutes, not a synced copy.
 
 ## Upgrading from 0.2
 
