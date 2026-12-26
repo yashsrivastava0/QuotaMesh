@@ -67,6 +67,7 @@ The phone does not keep a synced copy. That would need an app from the App Store
   in and limits, because each computer counts its own; and settings. Each computer checks a key it
   receives by itself.
 - The latest change wins. Empty details are filled in from the other side.
+- Two different keys with one name both stay. One becomes "Claude (2)", on every computer the same one.
 - Removing a key removes it from paired computers too, unless a connected project there still
   depends on it. What you removed before pairing is left alone on both sides.
 - Times come from each computer's clock. A clock that is wrong by hours can make the older change

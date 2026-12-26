@@ -14,7 +14,7 @@ computer checks a key it receives by itself.
 from __future__ import annotations
 
 import socket
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -160,8 +160,15 @@ def _free_label(conn, label: str) -> str:
 def _add(library: Library, conn, key: dict[str, Any], now: str) -> None:
     store = library.store
     digest = store.vault.digest(key["value"])
-    values = {name: key[name] for name in (*FIELDS, "base_url", "edited_at")} | {
-        "label": _free_label(conn, key["label"]),
+    label, edited = _free_label(conn, key["label"]), key["edited_at"]
+    if label != key["label"]:
+        # Two keys had one name. The new name has to reach the other computer, or the old one
+        # would mean a different key there. One step newer is enough, and does not undo a removal.
+        moment = datetime.fromisoformat(max(key["created_at"], edited or ""))
+        edited = (moment + timedelta(microseconds=1)).isoformat()
+    values = {name: key[name] for name in (*FIELDS, "base_url")} | {
+        "label": label,
+        "edited_at": edited,
         "fingerprint": digest[:12],
         "digest": digest,
         "hint": mask(key["value"], key["kind"]),
@@ -182,7 +189,10 @@ def _add(library: Library, conn, key: dict[str, Any], now: str) -> None:
 
 def _changes(mine: dict[str, Any], key: dict[str, Any], now: str) -> dict[str, Any]:
     """What to take over for a key both sides have."""
-    if (key["edited_at"] or "") <= (mine["edited_at"] or ""):
+    theirs, ours = key["edited_at"] or "", mine["edited_at"] or ""
+    if theirs and theirs == ours:  # Both sides have to choose the same one.
+        theirs, ours = ([str(side[name] or "") for name in FIELDS] for side in (key, mine))
+    if theirs <= ours:
         return {name: key[name] for name in FILL if key[name] and not mine[name]}
     names = [name for name in (*FIELDS, "base_url") if key[name] != mine[name]]
     if key["provider_id"] == "unknown" != mine["provider_id"]:
@@ -205,6 +215,7 @@ def merge(library: Library, payload: Any) -> dict[str, int]:
     result = dict.fromkeys(("added", "updated", "removed", "kept"), 0)
     with store.connection() as conn:
         store._begin_immediate(conn)
+        new: dict[str, dict[str, Any]] = {}
         for key in keys:
             digest = store.vault.digest(key["value"])
             row = conn.execute(
@@ -226,6 +237,8 @@ def merge(library: Library, payload: Any) -> dict[str, int]:
                 continue  # Removed here after that; the other side hears about it.
             if row:
                 conn.execute("UPDATE credentials SET digest='' WHERE digest=?", (digest,))
+            new.setdefault(digest, key)
+        for key in new.values():  # After the changes, because those may free or take a name.
             _add(library, conn, key, now)
             result["added"] += 1
         if removed:

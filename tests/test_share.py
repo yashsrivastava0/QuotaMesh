@@ -80,6 +80,39 @@ def test_the_latest_change_wins_and_blanks_are_filled(mac, windows):
         assert (key["label"], key["enabled"]) == ("Claude for work", 0)
 
 
+def named(library):
+    return {key["label"]: library.reveal(key["id"]) for key in library.all_keys()}
+
+
+def test_one_name_means_the_same_key_on_every_computer(mac, windows, tmp_path):
+    third = Library(Store(tmp_path / "third"))
+    computers = (mac, windows, third)
+    for library, letter in zip(computers, "abc", strict=True):
+        library.add_secret(
+            name="Mail", value=f"{letter}-made-up", username=None, note=None, owner=None
+        )
+    for _ in range(3):
+        for one, other in ((mac, windows), (windows, third), (third, mac)):
+            settle(one, other)
+    assert named(mac) == named(windows) == named(third)
+    assert sorted(named(mac).values()) == ["a-made-up", "b-made-up", "c-made-up"]
+    assert not any(send(one, other)["updated"] for one in computers for other in computers)
+
+
+def test_changes_at_the_same_moment_end_the_same(mac, windows):
+    here, there = (paste(library, f"ANTHROPIC_API_KEY={CLAUDE}") for library in (mac, windows))
+    mac.update_key(here, {"label": "One", "note": "hello"})
+    windows.update_key(there, {"label": "Two"})
+    for library in (mac, windows):
+        with library.store.connection() as conn:
+            conn.execute("UPDATE credentials SET edited_at='2026-01-01T00:00:00+00:00'")
+    settle(mac, windows)
+    settle(mac, windows)
+    for library in (mac, windows):
+        key = library.all_keys()[0]
+        assert (key["label"], key["note"]) == ("Two", "hello")
+
+
 def test_removing_a_key_removes_it_from_the_other_computer_too(mac, windows):
     here = paste(mac, f"ANTHROPIC_API_KEY={CLAUDE}")
     settle(mac, windows)
@@ -149,6 +182,13 @@ def test_a_clock_in_the_future_does_not_win_for_ever(mac, windows):
         assert conn.execute("SELECT edited_at FROM credentials").fetchone()[0] <= (
             datetime.now(UTC).isoformat()
         )
+
+
+def test_the_same_value_twice_in_one_payload_is_one_key(mac, windows):
+    paste(mac, f"ANTHROPIC_API_KEY={CLAUDE}")
+    payload = share.snapshot(mac)
+    payload["keys"] *= 2
+    assert share.merge(windows, payload)["added"] == 1 == len(windows.all_keys())
 
 
 @pytest.mark.parametrize(
