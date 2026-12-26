@@ -4,10 +4,16 @@ The dashboard and the proxy stay on this computer only. Sharing opens a second, 
 ("the door") that is off until the person turns it on and that serves only pairing, sync and the
 phone page, always over TLS.
 
-Trust comes from pairing once with a code shown on the other computer. Each side then keeps the
-other's certificate and one shared token: a connection is used only when that exact certificate
-answers, and a sync is accepted only with that token. Broadcasts on the network only say where a
-computer is now, and are never trusted for more than that.
+Trust comes from pairing once. Both screens show the same six digits and a person on each says so
+("a meeting"), or one of them types a code that the other shows. Each side then keeps the other's
+certificate and one shared token: a connection is used only when that exact certificate answers,
+and a sync is accepted only with that token. Broadcasts on the network only say where a computer is
+now, and are never trusted for more than that.
+
+A meeting compares numbers the way Bluetooth does. The computer that asks first binds itself to a
+random value it does not show yet, the other one then picks its own, and the number covers both
+values and both certificates. So somebody in the middle, who needs a certificate of their own, gets
+two different numbers and cannot choose either.
 """
 
 from __future__ import annotations
@@ -27,7 +33,7 @@ import socket
 import ssl
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Coroutine, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -58,6 +64,12 @@ LOG = logging.getLogger("quotamesh")
 DEFAULT_PORT = 8790
 PAIRING_SECONDS = 600
 PAIRING_TRIES = 5
+MEETING_SECONDS = 120  # to compare the number on both computers
+MEETINGS = 5  # numbers shown, or requests from others, before the pairing window closes
+ASK_SECONDS = 10  # from the first request until both computers show the number
+ANSWER_SECONDS = 10  # for one request during a meeting
+POLL_SECONDS = 1  # how often to ask whether the other person said yes
+KEPT_SECONDS = 30  # how long the final answer can at least be asked for again
 SYNC_EVERY = 60
 BEACON_EVERY = 15
 TICK = 3  # how often to look for something to sync or to show
@@ -106,14 +118,32 @@ TOO_LARGE = "There is too much to share at once."
 DEMO = "The demo cannot connect to other devices."
 NO_ANSWER = (
     "No QuotaMesh answered at {place}. Check that both computers are on the same network and "
-    "that the other one shows a pairing code."
+    "that Connect a computer is open on the other one."
 )
 REFUSALS = {
     "wrong_code": "The code is not right. Check it on the other computer.",
     "pairing_closed": "The other computer shows no pairing code now. Make a new one there.",
     "same_device": "That is this computer, or a copy of its data.",
 }
+BUSY = "The other computer is busy with another request. Try again in a moment."
+MEET_REFUSALS = {
+    "pairing_closed": "Press Connect a computer on the other computer too, then try again.",
+    "same_device": REFUSALS["same_device"],
+    "busy": BUSY,
+    "asking_you": BUSY,
+}
+# How a meeting ended, for the person at this computer.
+STOPPED = "Stopped. Nothing was paired."
+SAID_NO = "The other computer said the numbers differ, or closed the question."
+TIME_OVER = "Time ran out."
+LOST = "The connection was lost."
+BROKEN = (
+    "The two computers did not understand each other. Update QuotaMesh on both, then try again."
+)
+TOO_MANY = "There were too many tries. Press Connect a computer again."
 NOTHING = {"added": 0, "updated": 0, "removed": 0}
+# What the dashboard shows and what can change without anyone pressing something there.
+SHOWN = ("on", "problem", "nearby", "pairing", "meeting", "met", "phone", "phones")
 
 
 def own_network(host: str | None) -> bool:
@@ -148,13 +178,28 @@ def pairing_key(code: str, server: bytes) -> bytes:
     return kdf.derive(plain_code(code).encode("ascii"))
 
 
+def framed(*parts: bytes | str | int) -> bytes:
+    """The parts as bytes. Lengths keep them from running together."""
+    raw = [part if isinstance(part, bytes) else str(part).encode("utf-8") for part in parts]
+    return b"".join(len(part).to_bytes(4, "big") + part for part in raw)
+
+
 def proof(key: bytes, purpose: bytes, *parts: bytes | str | int) -> str:
-    """Shows that the sender knows the code. Lengths keep the parts from running together."""
-    mac = hmac.new(key, purpose, hashlib.sha256)
-    for part in parts:
-        raw = part if isinstance(part, bytes) else str(part).encode("utf-8")
-        mac.update(len(raw).to_bytes(4, "big") + raw)
-    return mac.hexdigest()
+    """Shows that the sender knows the code."""
+    return hmac.new(key, purpose + framed(*parts), hashlib.sha256).hexdigest()
+
+
+def commitment(server: bytes, asker: bytes, device_id: str, name: str, port: int, nonce: bytes):
+    """Binds the asking computer to its random value, and to who both are, without showing it."""
+    parts = framed(b"quotamesh meet commit 1", server, asker, device_id, name, port, nonce)
+    return hashlib.sha256(parts).hexdigest()
+
+
+def meeting_number(asker: tuple, server: tuple) -> str:
+    """The six digits both people compare. Each side is (fingerprint, id, name, port, nonce)."""
+    parts = framed(b"quotamesh meet number 1", *asker, *server)
+    number = int.from_bytes(hashlib.sha256(parts).digest(), "big") % 1_000_000
+    return f"{number // 1000:03d} {number % 1000:03d}"
 
 
 def pinned(pem: str) -> ssl.SSLContext:
@@ -190,6 +235,9 @@ def parse_address(text: str) -> tuple[str, int]:
     return match[1], port
 
 
+Me = tuple[str, str, str, bytes]  # id, name, certificate and its fingerprint
+
+
 @dataclass
 class Pairing:
     """One open invitation. The code is spent by the first computer that knows it."""
@@ -198,11 +246,53 @@ class Pairing:
     key: bytes = field(repr=False)
     ends: float
     expires_at: str
+    me: Me = field(repr=False)
     wrong: int = 0
+    meetings: int = 0
 
     @property
     def open(self) -> bool:
         return time.monotonic() < self.ends
+
+
+@dataclass
+class Meeting:
+    """Two computers that show one number, until both people say it is the same."""
+
+    asked_here: bool
+    address: str
+    port: int
+    me: Me = field(repr=False)
+    ends: float
+    expires_at: str
+    nonce: bytes = field(default_factory=lambda: secrets.token_bytes(32), repr=False)
+    # The other computer. Its certificate is the one every later step has to come from.
+    device_id: str = ""
+    name: str = ""
+    cert: str = field(default="", repr=False)
+    fingerprint: bytes = b""
+    commit: str = ""
+    ask_id: str = field(default="", repr=False)  # Known to these two computers only.
+    number: str | None = None
+    confirmed: bool = False  # by the person at this computer
+    saving: bool = False  # Both said yes, so nothing stops it any more.
+    over: str | None = None  # why it ended, as the other computer is told
+    text: str = STOPPED  # and as this person is told
+    answer: dict[str, str] | None = field(default=None, repr=False)
+    timer: asyncio.TimerHandle | None = field(default=None, repr=False)
+    task: asyncio.Task | None = field(default=None, repr=False)
+
+    @property
+    def shown_name(self) -> str:
+        return clean(self.name, 60) or "Computer"
+
+    def view(self) -> dict[str, Any]:
+        return {
+            "name": self.shown_name,
+            "number": self.number,
+            "confirmed": self.confirmed,
+            "expires_at": self.expires_at,
+        }
 
 
 @dataclass
@@ -235,6 +325,42 @@ class Accepted(BaseModel):
     cert: str = Field(min_length=1, max_length=8192, repr=False)
     token: str = Field(pattern=r"^[A-Za-z0-9_-]{32,128}$", repr=False)
     proof: str = Field(pattern=r"^[0-9a-f]{64}$", repr=False)
+
+
+class AskBody(BaseModel):
+    """Step 1 of a meeting: who asks, and what binds it to a value it does not show yet."""
+
+    device_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    name: str = Field(min_length=1, max_length=100)
+    cert: str = Field(min_length=1, max_length=8192, repr=False)
+    port: int = Field(ge=1, le=65535)
+    commit: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class Asked(BaseModel):
+    """The other computer's answer to step 1."""
+
+    ask_id: str = Field(pattern=r"^[A-Za-z0-9_-]{32,128}$", repr=False)
+    device_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    name: str = Field(min_length=1, max_length=100)
+    cert: str = Field(min_length=1, max_length=8192, repr=False)
+    nonce: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class StepBody(BaseModel):
+    ask_id: str = Field(pattern=r"^[A-Za-z0-9_-]{32,128}$", repr=False)
+
+
+class ShowBody(StepBody):
+    nonce: str = Field(pattern=r"^[0-9a-f]{64}$", repr=False)
+
+
+class Given(BaseModel):
+    """The last answer of a meeting, after both people said yes."""
+
+    device_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    cert: str = Field(min_length=1, max_length=8192, repr=False)
+    token: str = Field(pattern=r"^[A-Za-z0-9_-]{32,128}$", repr=False)
 
 
 class DoorServer(uvicorn.Server):
@@ -349,7 +475,9 @@ class Gate:
             refusal = api_error(403, "Only devices on your own network can connect.", "forbidden")
             await refusal(scope, receive, send)
             return
-        limit = {"/sync": MAX_SYNC, "/pair": MAX_PAIR}.get(scope["path"], MAX_BODY)
+        path = scope["path"]
+        pairing = path == "/pair" or path.startswith("/pair/")
+        limit = MAX_SYNC if path == "/sync" else MAX_PAIR if pairing else MAX_BODY
         length = dict(scope["headers"]).get(b"content-length", b"0")
         if not length.isdigit() or int(length) > limit:
             await api_error(413, TOO_LARGE, "too_large")(scope, receive, send)
@@ -368,6 +496,9 @@ class Gate:
 
 
 class Beacons(asyncio.DatagramProtocol):
+    """Listens only. On Windows a failed broadcast comes back as an error on the socket that sent
+    it, and asyncio in older Pythons then never reads that socket again."""
+
     def __init__(self, sharing: Sharing):
         self.sharing = sharing
 
@@ -375,7 +506,7 @@ class Beacons(asyncio.DatagramProtocol):
         self.sharing.hear(data, address[0])
 
     def error_received(self, exc: Exception) -> None:
-        """Some networks forbid broadcasts. Typing the address still works there."""
+        """Nothing to do: the next broadcast is read as usual, and an address can be typed."""
 
 
 class Sharing:
@@ -393,8 +524,13 @@ class Sharing:
         self._own_id = ""
         self._server: DoorServer | None = None
         self._serving: asyncio.Task | None = None
-        self._broadcast: asyncio.DatagramTransport | None = None
+        self._listening: asyncio.DatagramTransport | None = None  # for broadcasts of others
+        self._broadcast: socket.socket | None = None  # for its own
         self._pairing: Pairing | None = None
+        self._meeting: Meeting | None = None
+        self._past: Meeting | None = None  # the last one this computer was asked for
+        self._met: dict[str, Any] | None = None
+        self._tasks: set[asyncio.Task] = set()
         self._identity_lock = threading.Lock()
         self._switching = asyncio.Lock()
         self._syncing = asyncio.Lock()
@@ -526,10 +662,16 @@ class Sharing:
         )
         return certificate.public_bytes(serialization.Encoding.PEM).decode("ascii"), private
 
-    def _me(self) -> tuple[str, str, str, bytes]:
+    def _me(self) -> Me:
         """This computer as the other one will know it: id, name, certificate, fingerprint."""
         pem, _ = self.certificate()
         return self.device_id(), share.device_name(self.store), *one_certificate(pem)
+
+    @property
+    def _window(self) -> Pairing | None:
+        """The pairing window, only while it is open."""
+        pairing = self._pairing
+        return pairing if pairing and pairing.open else None
 
     def _devices(self) -> list[dict[str, Any]]:
         with self.store.connection() as conn:
@@ -567,6 +709,8 @@ class Sharing:
     def _forget_state(self, device_id: str) -> None:
         for known in (self._sent, self._tried, self._reached, self._visited):
             known.pop(device_id, None)
+        if self._past and self._past.device_id == device_id:
+            self._past = None
 
     def _online(self, device_id: str) -> bool:
         """Either computer reached the other lately. A firewall may allow only one direction."""
@@ -578,7 +722,7 @@ class Sharing:
     def view(self) -> dict[str, Any]:
         """What the dashboard shows. Never a token or a certificate."""
         devices = self._devices()
-        pairing = self._pairing
+        pairing, meeting = self._window, self._meeting
         return {
             "on": self.on or self.store.setting("sharing_on") == "1",
             "problem": self.problem,
@@ -586,8 +730,10 @@ class Sharing:
             "addresses": self.addresses() if self.on else [],
             "port": self.port,
             "pairing": {"code": pairing.code, "expires_at": pairing.expires_at}
-            if pairing and pairing.open
+            if pairing
             else None,
+            "meeting": meeting.view() if meeting and meeting.number else None,
+            "met": self._met,
             "nearby": self._nearby({row["device_id"] for row in devices}) if self.on else [],
             "devices": [
                 {
@@ -601,6 +747,7 @@ class Sharing:
                 for row in devices
             ],
             "phone": self.phone.view(),
+            "phones": self.phone.phones(),
         }
 
     def _nearby(self, paired: set[str]) -> list[dict[str, str]]:
@@ -635,6 +782,22 @@ class Sharing:
         @door.post("/pair")
         async def pair(body: PairBody, request: Request):
             return await self._accept(body, request.client.host)
+
+        @door.post("/pair/ask")
+        async def ask(body: AskBody, request: Request):
+            return self._asked(body, request.client.host)
+
+        @door.post("/pair/show")
+        async def show(body: ShowBody):
+            return self._shown(body)
+
+        @door.post("/pair/finish")
+        async def finish(body: StepBody, request: Request):
+            return await self._finished(body, request.client.host)
+
+        @door.post("/pair/cancel")
+        async def cancel(body: StepBody):
+            return self._cancelled(body)
 
         @door.post("/sync")
         async def sync(request: Request):
@@ -715,21 +878,38 @@ class Sharing:
         self._server, self._serving, self._bound_port = server, serving, port
         if self.discovery:
             # Finding each other is a convenience. Without it the address is typed.
-            with contextlib.suppress(OSError):
-                self._broadcast, _ = await asyncio.get_running_loop().create_datagram_endpoint(
-                    lambda: Beacons(self), local_addr=(self.host, port), allow_broadcast=True
+            # RuntimeError is the test suite's network guard.
+            with contextlib.suppress(OSError, RuntimeError):
+                self._listening, _ = await asyncio.get_running_loop().create_datagram_endpoint(
+                    lambda: Beacons(self), local_addr=(self.host, port)
                 )
+            self._broadcast = self._new_broadcast()
         self._announce()
+
+    def _new_broadcast(self) -> socket.socket | None:
+        """A socket that only sends. See :class:`Beacons` for why it is not the one that listens."""
+        sender = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            sender.setblocking(False)
+            sender.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+            sender.bind((self.host, 0))
+        except (OSError, RuntimeError):
+            sender.close()
+            return None
+        return sender
 
     async def close(self) -> None:
         """Close the door, and with it any pairing code and phone page."""
         async with self._switching:
-            self._pairing = None
+            self._shut()
+            self._past = None
             self.phone.close()
-            if self._broadcast:
-                self._broadcast.close()
+            for one in (self._listening, self._broadcast):
+                if one:
+                    one.close()
             server, serving = self._server, self._serving
-            self._broadcast = self._server = self._serving = self._bound_port = None
+            self._listening = self._broadcast = None
+            self._server = self._serving = self._bound_port = None
             for known in (self._heard, self._reached, self._visited, self._tried):
                 known.clear()
             if server and serving:
@@ -738,6 +918,11 @@ class Sharing:
                 if late:
                     serving.cancel()
                     await asyncio.wait({serving}, timeout=1)
+            if self._tasks:  # Such as telling the other computer that this one stopped.
+                _, late = await asyncio.wait(set(self._tasks), timeout=1)
+                for task in late:
+                    task.cancel()
+                await asyncio.gather(*late, return_exceptions=True)
 
     def _not_in_demo(self) -> None:
         if self.app.state.demo_folder:
@@ -772,10 +957,12 @@ class Sharing:
         if not self.on:
             await self.switch(True)
         code = new_code()
-        *_, own = await run_in_threadpool(self._me)
-        key = await run_in_threadpool(pairing_key, code, own)
+        me = await run_in_threadpool(self._me)
+        key = await run_in_threadpool(pairing_key, code, me[3])
         expires = (datetime.now(UTC) + timedelta(seconds=PAIRING_SECONDS)).isoformat()
-        self._pairing = Pairing(code, key, time.monotonic() + PAIRING_SECONDS, expires)
+        self._shut()
+        self._met = None
+        self._pairing = Pairing(code, key, time.monotonic() + PAIRING_SECONDS, expires, me)
         self._announce()
         self._changed()
         return {
@@ -787,13 +974,19 @@ class Sharing:
 
     async def close_pairing(self) -> None:
         self._not_in_demo()
-        self._pairing = None
+        self._shut()
         self._changed()
+
+    def _shut(self, text: str = STOPPED) -> None:
+        """Close the pairing window, and with it a meeting that is not settled yet."""
+        self._pairing = None
+        if self._meeting:
+            self._stop(self._meeting, text)
 
     async def _accept(self, body: PairBody, address: str) -> Response:
         """The side that shows the code: check that the other one knows it, then remember it."""
         closed = api_error(403, "No pairing code is open on this computer.", "pairing_closed")
-        if self._pairing is None or not self._pairing.open:
+        if self._window is None:
             return closed  # Before any real work, so strangers cannot keep this computer busy.
         own_id, own_name, own_pem, own = await run_in_threadpool(self._me)
         try:
@@ -801,21 +994,21 @@ class Sharing:
         except ValueError:
             return api_error(400, "Some values are missing or not allowed.", "invalid_request")
         # No await from here until the code is spent, so two requests cannot both use it.
-        pairing = self._pairing
-        if pairing is None or not pairing.open:
-            self._pairing = None
+        pairing = self._window
+        if pairing is None:
             return closed
         # Checked with this computer's own certificate: someone in between has another one.
         expected = proof(pairing.key, b"join", own, joiner, body.device_id, body.name, body.port)
         if not hmac.compare_digest(expected, body.proof):
             pairing.wrong += 1
             if pairing.wrong >= PAIRING_TRIES:
-                self._pairing = None
+                self._shut(TOO_MANY)
                 self._changed()
             return api_error(403, "The code is not right.", "wrong_code")
         if body.device_id == own_id or joiner == own:
             return api_error(409, "This is the same computer.", "same_device")
-        self._pairing = None
+        self._shut()
+        self._met = None
         token = secrets.token_urlsafe(32)
         await run_in_threadpool(
             self._save_device, body.device_id, body.name, joiner_pem, token, address, body.port
@@ -825,12 +1018,11 @@ class Sharing:
         answer["proof"] = proof(pairing.key, b"accept", own, joiner, own_id, own_name, token)
         return JSONResponse(answer, headers={"Cache-Control": "no-store"})
 
-    async def join(self, address: str, code: str) -> dict[str, Any]:
-        """Pair with the computer that shows this code, then sync for the first time."""
-        self._not_in_demo()
+    @staticmethod
+    async def _find(address: str) -> tuple[str, int, str]:
+        """An address as a person typed or pressed it: where to connect, and what to say if
+        nothing answers there."""
         host, port = parse_address(address)
-        if len(plain_code(code)) != CODE_LENGTH:
-            raise LibraryError("The code has 12 letters and digits. Check it and try again.")
         no_answer = NO_ANSWER.format(place=f"{host}:{port}")
         try:
             found = await run_in_threadpool(
@@ -841,6 +1033,14 @@ class Sharing:
         target = found[0][4][0]
         if not own_network(target):
             raise LibraryError("That address is on the internet. Use one on your own network.")
+        return target, port, no_answer
+
+    async def join(self, address: str, code: str) -> dict[str, Any]:
+        """Pair with the computer that shows this code, then sync for the first time."""
+        self._not_in_demo()
+        if len(plain_code(code)) != CODE_LENGTH:
+            raise LibraryError("The code has 12 letters and digits. Check it and try again.")
+        target, port, no_answer = await self._find(address)
         if not self.on:
             await self.switch(True)
         own_id, own_name, own_pem, own = await run_in_threadpool(self._me)
@@ -870,6 +1070,8 @@ class Sharing:
             target,
             port,
         )
+        self._shut()  # This computer's own code is not needed any more either.
+        self._met = None
         self._changed()
         result = await self.sync(identifier)
         return {"name": clean(accepted.name, 60) or "Computer"} | {k: result[k] for k in NOTHING}
@@ -897,6 +1099,377 @@ class Sharing:
         except (ValueError, KeyError, TypeError, RecursionError):
             pass  # Not an answer from QuotaMesh, so it proved nothing either.
         raise LibraryError("The other computer could not prove that it knows the code.")
+
+    # Pairing by comparing a number: what the person at this computer does.
+
+    async def meet(self, address: str) -> dict[str, Any]:
+        """Ask another computer to show the same number as this one."""
+        self._not_in_demo()
+        target, port, no_answer = await self._find(address)
+        if self._window is None:
+            await self.open_pairing()
+        if now := self._meeting:
+            same = (now.address, now.port) == (target, port)
+            if same and now.number:
+                return now.view()  # The other person was quicker.
+            if same and not now.asked_here:
+                return await self._their_number()
+            if now.asked_here or now.number:
+                raise LibraryError("Another connection is being set up. Finish or cancel it first.")
+            # Somebody else asked and shows no number yet. What this person pressed comes first.
+            self._stop(now, STOPPED)
+        self._met = None
+        meeting = self._new_meeting(True, target, port)
+        try:
+            async with asyncio.timeout(ASK_SECONDS):
+                await self._ask(meeting, no_answer)
+        except (httpx.HTTPError, httpx.InvalidURL, OSError):  # Includes that it took too long.
+            meeting.text = no_answer
+        finally:
+            if meeting.number is None and meeting.over is None:
+                self._stop(meeting, meeting.text)
+        if meeting.over == "gave_way":
+            return await self._their_number()
+        if meeting.over:
+            raise LibraryError(meeting.text)
+        return meeting.view()
+
+    async def confirm(self, number: str) -> dict[str, Any]:
+        """The person at this computer saw the same number on the other one."""
+        self._not_in_demo()
+        meeting = self._meeting
+        if meeting is None or meeting.number is None:
+            raise LibraryError("There is no number to compare any more. Try again.")
+        if "".join(number.split()) != meeting.number.replace(" ", ""):
+            raise LibraryError("This computer shows another number now. Compare it again.")
+        if not meeting.confirmed:
+            meeting.confirmed = True
+            if meeting.asked_here:
+                meeting.timer.cancel()  # From here on the task watches the time.
+                meeting.task = self._start(self._settle(meeting))
+            self._changed()
+        return meeting.view()
+
+    async def decline(self) -> None:
+        """The numbers differ, or the person changed their mind."""
+        self._not_in_demo()
+        if self._meeting:
+            self._stop(self._meeting, STOPPED)
+
+    # What both sides of a meeting share. Without an await, so no step can get in between.
+
+    def _new_meeting(self, asked_here: bool, address: str, port: int) -> Meeting:
+        now, window = time.monotonic(), self._pairing
+        lasts = min(MEETING_SECONDS, window.ends - now)
+        expires = (datetime.now(UTC) + timedelta(seconds=lasts)).isoformat()
+        meeting = Meeting(asked_here, address, port, window.me, now + lasts, expires)
+        if not asked_here:
+            window.meetings += 1
+        self._meeting = meeting
+        return meeting
+
+    def _end_after(self, meeting: Meeting, seconds: float) -> None:
+        if meeting.timer:
+            meeting.timer.cancel()
+        meeting.timer = asyncio.get_running_loop().call_later(
+            max(0, seconds), self._end, meeting, TIME_OVER, "expired"
+        )
+
+    def _show_number(self, meeting: Meeting, nonce: bytes) -> None:
+        own_id, own_name, _, own = meeting.me
+        here = (own, own_id, own_name, self.port, meeting.nonce)
+        there = (meeting.fingerprint, meeting.device_id, meeting.name, meeting.port, nonce)
+        meeting.number = meeting_number(*((here, there) if meeting.asked_here else (there, here)))
+        if meeting.asked_here and self._pairing:
+            self._pairing.meetings += 1
+        self._met = None
+        self._end_after(meeting, meeting.ends - time.monotonic())
+        self._changed()
+
+    def _end(self, meeting: Meeting, text: str, over: str) -> bool:
+        """Let go of a meeting and say how it went. False when it is too late for that."""
+        if self._meeting is not meeting or meeting.saving:
+            return False
+        self._meeting = None
+        meeting.text, meeting.over = text, over
+        if meeting.timer:
+            meeting.timer.cancel()
+        if meeting.task and meeting.task is not asyncio.current_task():
+            meeting.task.cancel()
+        if not meeting.asked_here:
+            self._past = meeting
+        paired, window = over == "paired", self._pairing
+        full = not paired and window is not None and window.meetings >= MEETINGS
+        if paired or full:
+            self._pairing = None
+        if full:
+            text = f"{text} {TOO_MANY}" if meeting.number else TOO_MANY
+        if meeting.number or full:
+            self._met = {"ok": paired, "name": meeting.shown_name, "text": text}
+        self._changed()
+        return True
+
+    def _stop(self, meeting: Meeting, text: str) -> None:
+        """End it from this side, and tell the other computer."""
+        if self._end(meeting, text, "declined") and meeting.ask_id:
+            self._start(self._say_no(meeting))
+
+    async def _say_no(self, meeting: Meeting) -> None:
+        # If this does not arrive, its next step is refused or its time runs out.
+        with contextlib.suppress(httpx.HTTPError, httpx.InvalidURL, OSError):
+            await self._step(meeting, "/pair/cancel", {"ask_id": meeting.ask_id})
+
+    async def _step(self, meeting: Meeting, path: str, body: dict[str, Any]) -> tuple[int, bytes]:
+        """One request to the computer whose certificate this meeting began with."""
+        async with asyncio.timeout(ANSWER_SECONDS):
+            return await self._post(meeting.address, meeting.port, meeting.cert, path, body)
+
+    def _start(self, work: Coroutine[Any, Any, None]) -> asyncio.Task:
+        def done(task: asyncio.Task) -> None:
+            self._tasks.discard(task)
+            if not task.cancelled() and (problem := task.exception()):
+                LOG.warning("Pairing had a problem: %s", type(problem).__name__)
+
+        task = asyncio.create_task(work)
+        self._tasks.add(task)
+        task.add_done_callback(done)
+        return task
+
+    # The side that asks.
+
+    async def _ask(self, meeting: Meeting, no_answer: str) -> None:
+        """Steps 1 and 2: get the other computer's value, then show this one's."""
+        own_id, own_name, own_pem, own = meeting.me
+        try:
+            seen = await run_in_threadpool(
+                ssl.get_server_certificate, (meeting.address, meeting.port), timeout=CONNECT_SECONDS
+            )
+            meeting.cert, meeting.fingerprint = one_certificate(seen)
+        except ValueError:
+            raise LibraryError(no_answer) from None
+        if meeting.fingerprint == own:
+            raise LibraryError("That is this computer. Choose the other one.")
+        if meeting.over:
+            return
+        body = {"device_id": own_id, "name": own_name, "cert": own_pem, "port": self.port}
+        body["commit"] = commitment(
+            meeting.fingerprint, own, own_id, own_name, self.port, meeting.nonce
+        )
+        status, content = await self._step(meeting, "/pair/ask", body)
+        if status != 200:
+            code = self._refusal(content)
+            if code == "asking_you":
+                self._end(meeting, BUSY, "gave_way")
+            if meeting.over:
+                return
+            raise LibraryError(MEET_REFUSALS.get(code, BROKEN))
+        try:
+            asked = Asked.model_validate_json(content)
+            _, claimed = one_certificate(asked.cert)
+        except ValueError:
+            raise LibraryError(BROKEN) from None
+        meeting.ask_id = asked.ask_id
+        if meeting.over:  # Stopped here in the meantime, which the other one cannot know yet.
+            await self._say_no(meeting)
+            return
+        if claimed != meeting.fingerprint:
+            raise LibraryError(BROKEN)
+        if asked.device_id == own_id:
+            raise LibraryError(REFUSALS["same_device"])
+        meeting.device_id, meeting.name = asked.device_id, asked.name
+        shown = {"ask_id": meeting.ask_id, "nonce": meeting.nonce.hex()}
+        status, _ = await self._step(meeting, "/pair/show", shown)
+        if meeting.over:
+            return
+        if status != 200:
+            raise LibraryError(BROKEN)
+        self._show_number(meeting, bytes.fromhex(asked.nonce))
+
+    async def _their_number(self) -> dict[str, Any]:
+        """Both people pressed the other's name, and the other computer's request counts."""
+        until = time.monotonic() + ASK_SECONDS
+        while time.monotonic() < until:
+            meeting = self._meeting
+            if meeting and meeting.number:
+                return meeting.view()
+            if self._window is None:
+                raise LibraryError(STOPPED)
+            await asyncio.sleep(0.05)
+        raise LibraryError(BUSY)
+
+    async def _settle(self, meeting: Meeting) -> None:
+        """Step 3: the person here said yes, so ask until the other computer knows about both."""
+        text = TIME_OVER
+        while time.monotonic() < meeting.ends:
+            try:
+                status, content = await self._step(
+                    meeting, "/pair/finish", {"ask_id": meeting.ask_id}
+                )
+            except (httpx.HTTPError, httpx.InvalidURL, OSError):
+                text = LOST  # It may have said yes already, and then it says so again.
+            else:
+                text = TIME_OVER
+                if status not in (202, 503):
+                    await self._settled(meeting, status, content)
+                    return
+            await asyncio.sleep(POLL_SECONDS)
+        self._end(meeting, text, "expired")
+
+    async def _settled(self, meeting: Meeting, status: int, content: bytes) -> None:
+        try:
+            given = Given.model_validate_json(content) if status == 200 else None
+            if given and (
+                given.device_id != meeting.device_id
+                or one_certificate(given.cert)[1] != meeting.fingerprint
+            ):
+                given = None
+        except ValueError:
+            given = None
+        if given is None:
+            known = {"declined": SAID_NO, "expired": TIME_OVER}
+            code = self._refusal(content)
+            self._end(meeting, known.get(code, BROKEN if status == 200 else LOST), "declined")
+            return
+        identifier = await self._save_met(meeting, given.token, meeting.address, meeting.port)
+        with contextlib.suppress(LibraryError):  # Sharing was turned off just now.
+            await self.sync(identifier)
+
+    async def _save_met(self, meeting: Meeting, token: str, address: str, port: int) -> int:
+        """Remember the other computer. Only called after both people said yes."""
+        meeting.saving = True
+        if meeting.timer:
+            meeting.timer.cancel()
+        identifier = None
+        try:
+            identifier = await run_in_threadpool(
+                self._save_device,
+                meeting.device_id,
+                meeting.name,
+                meeting.cert,
+                token,
+                address,
+                port,
+            )
+            return identifier
+        finally:
+            meeting.saving = False
+            if identifier is None:
+                self._end(meeting, "This computer could not save it. Try again.", "failed")
+            else:
+                self._end(meeting, f"Paired with {meeting.shown_name}.", "paired")
+
+    @staticmethod
+    def _refusal(content: bytes) -> str:
+        """The code of a refusal. The other computer's own words are not shown."""
+        try:
+            return str(json.loads(content)["error"]["code"])
+        except (ValueError, KeyError, TypeError, RecursionError):
+            return ""
+
+    # The side that is asked.
+
+    def _asked(self, body: AskBody, address: str) -> Response:
+        """Step 1: take part when a person opened the window here and no other meeting runs."""
+        window, now = self._window, self._meeting
+        if window is None:
+            return api_error(403, "No pairing window is open here.", "pairing_closed")
+        try:
+            pem, asker = one_certificate(body.cert)
+        except ValueError:
+            return api_error(400, "Some values are missing or not allowed.", "invalid_request")
+        own_id, own_name, own_pem, own = window.me
+        if body.device_id == own_id or asker == own:
+            return api_error(409, "This is the same computer.", "same_device")
+        if now:
+            same = now.address == address or now.fingerprint == asker
+            if not (now.asked_here and same) or now.ask_id:
+                return api_error(409, "This computer is busy.", "busy")
+            # Both people pressed the other's name. The lower id's request counts, on both sides.
+            if own_id < body.device_id or not self._end(now, BUSY, "gave_way"):
+                return api_error(409, "This computer is asking you.", "asking_you")
+        meeting = self._new_meeting(False, address, body.port)
+        meeting.device_id, meeting.name = body.device_id, body.name
+        meeting.cert, meeting.fingerprint, meeting.commit = pem, asker, body.commit
+        meeting.ask_id = secrets.token_urlsafe(32)
+        self._end_after(meeting, min(ASK_SECONDS, window.ends - time.monotonic()))
+        return self._private(
+            {
+                "ask_id": meeting.ask_id,
+                "device_id": own_id,
+                "name": own_name,
+                "cert": own_pem,
+                "nonce": meeting.nonce.hex(),
+            }
+        )
+
+    def _shown(self, body: ShowBody) -> Response:
+        """Step 2: the asker shows its value. It has one try to show the one it bound itself to."""
+        meeting = self._asked_for(body)
+        if meeting is None or meeting.over:
+            return self._over(meeting)
+        nonce = bytes.fromhex(body.nonce)
+        expected = commitment(
+            meeting.me[3],
+            meeting.fingerprint,
+            meeting.device_id,
+            meeting.name,
+            meeting.port,
+            nonce,
+        )
+        if meeting.number or not hmac.compare_digest(expected, meeting.commit):
+            self._end(meeting, BROKEN, "refused")
+            return self._over(meeting)
+        self._show_number(meeting, nonce)
+        return self._private({"shown": True})
+
+    async def _finished(self, body: StepBody, address: str) -> Response:
+        """Step 3: the person there said yes. The token goes out once the person here did too."""
+        meeting = self._asked_for(body)
+        if meeting is None:
+            return self._over(None)
+        if meeting.answer and time.monotonic() < meeting.ends:
+            return self._private(meeting.answer)  # The first one was lost on its way.
+        if not meeting.over and not meeting.number:
+            self._end(meeting, BROKEN, "refused")
+        if meeting.over:
+            return self._over(meeting)
+        if not meeting.confirmed or meeting.saving:
+            return self._private({"waiting": True}, 202)
+        own_id, own_name, own_pem, _ = meeting.me
+        token = secrets.token_urlsafe(32)
+        await self._save_met(meeting, token, address, meeting.port)
+        meeting.ends = max(meeting.ends, time.monotonic() + KEPT_SECONDS)
+        meeting.answer = {"device_id": own_id, "name": own_name, "cert": own_pem, "token": token}
+        return self._private(meeting.answer)
+
+    def _cancelled(self, body: StepBody) -> Response:
+        """The other person said no. Either side may hear this from the other."""
+        if self._belongs(body, self._meeting):
+            self._end(self._meeting, SAID_NO, "declined")
+        elif self._belongs(body, self._past):
+            self._past = None  # Paired here but not there: the next sync finds that out.
+        return self._private({"stopped": True})
+
+    def _asked_for(self, body: StepBody) -> Meeting | None:
+        """The meeting this step belongs to. Never one that this computer asked for itself: the
+        other side answers there, and has no steps to take here."""
+        for meeting in (self._meeting, self._past):
+            if self._belongs(body, meeting) and not meeting.asked_here:
+                return meeting
+        return None
+
+    @staticmethod
+    def _belongs(body: StepBody, meeting: Meeting | None) -> bool:
+        return meeting is not None and secret_matches(body.ask_id, meeting.ask_id)
+
+    @staticmethod
+    def _over(meeting: Meeting | None) -> Response:
+        code = (meeting and meeting.over) or "unknown"
+        return api_error(403, "This meeting is over.", code)
+
+    @staticmethod
+    def _private(content: dict[str, Any], status: int = 200) -> Response:
+        return JSONResponse(content, status, headers={"Cache-Control": "no-store"})
 
     async def forget(self, identifier: int) -> None:
         """Unpair. The other computer's token stops working here at once."""
@@ -948,6 +1521,8 @@ class Sharing:
         result, revision, answer = await run_in_threadpool(exchange)
         self._visited[device_id] = time.monotonic()
         self._sent[device_id] = revision
+        if self._past and self._past.device_id == device_id:
+            self._past = None  # It has its token, so nobody needs that answer again.
         self._tell(result, row["problem"] is not None)
         return Response(
             answer, media_type="application/json", headers={"Cache-Control": "no-store"}
@@ -1092,17 +1667,17 @@ class Sharing:
         self._heard[device_id] = Heard(sender, port, name, time.monotonic())
 
     def _announce(self) -> None:
-        """Say where this computer is. Its name is told only while a pairing code is open."""
+        """Say where this computer is. Its name is told only while the pairing window is open."""
         if not self._broadcast:
             return
         message = {"app": "quotamesh", "v": 1, "id": self._own_id, "port": self.port}
-        if self._pairing and self._pairing.open:
+        if self._window:
             message["name"] = share.device_name(self.store)
         data = json.dumps(message).encode()
         # Some systems send the general broadcast through one adapter only.
         near = [text.rpartition(".")[0] + ".255" for text in self.addresses()]
         for target in dict.fromkeys(["255.255.255.255", *near]):
-            with contextlib.suppress(OSError):
+            with contextlib.suppress(OSError, RuntimeError):
                 self._broadcast.sendto(data, (target, self.port))
 
     async def run(self) -> None:
@@ -1125,18 +1700,20 @@ class Sharing:
                     tried = now
                     with contextlib.suppress(LibraryError):
                         await self._open()
-                if self.on and (announced is None or now - announced > BEACON_EVERY):
+                every = TICK if self._window else BEACON_EVERY
+                if self.on and (announced is None or now - announced > every):
                     announced = now
                     self._announce()
                 view = await run_in_threadpool(self.view)
-                visible = [view[name] for name in ("on", "problem", "nearby", "pairing", "phone")]
+                visible = [view[name] for name in SHOWN]
                 visible.append([(item["id"], item["online"]) for item in view["devices"]])
                 if shown is not None and shown != visible:
                     self._changed()
                 shown = visible
             except Exception as exc:  # noqa: BLE001 - one bad round must not end sharing
                 LOG.warning("Sharing had a problem: %s", type(exc).__name__)
-            await asyncio.sleep(TICK)
+            # While people wait for the other computer to show up, look more often.
+            await asyncio.sleep(min(TICK, 1) if self._window else TICK)
 
     async def _keep_synced(self) -> None:
         while True:
@@ -1153,6 +1730,9 @@ class Sharing:
 
     def _due(self, device_id: str, revision: str) -> bool:
         """Something changed here, a minute passed, or a silent computer may be back."""
+        past = self._past
+        if past and past.answer and past.device_id == device_id and time.monotonic() < past.ends:
+            return False  # Just paired: it comes here first, once it has its token.
         tried = self._tried.get(device_id)
         if tried is None:
             return True

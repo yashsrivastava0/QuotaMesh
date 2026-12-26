@@ -38,6 +38,7 @@ class Received(Body):
 
 class OpenShare(Body):
     passphrase: str = Field(max_length=1000)
+    waiting: bool = False  # a file that the person opened with QuotaMesh
 
 
 class Switch(Body):
@@ -48,6 +49,14 @@ class Switch(Body):
 class Join(Body):
     address: str = Field(min_length=1, max_length=260)
     code: str = Field(min_length=1, max_length=40)
+
+
+class Meet(Body):
+    address: str = Field(min_length=1, max_length=260)
+
+
+class Match(Body):
+    number: str = Field(min_length=1, max_length=20)
 
 
 # --- Share files ---------------------------------------------------------------------------
@@ -105,13 +114,21 @@ def save_share(request: Request, body: ShareFile):
             stream.write(content)
     except OSError:
         raise LibraryError("The share file could not be saved there.") from None
+    desktop.saved_share(path)
     return {"saved": True}
+
+
+@router.post("/api/desktop/send-share", dependencies=[Depends(in_browser)])
+def send_share(request: Request):
+    """Help send the share file saved last: AirDrop on a Mac, its folder on Windows."""
+    return {"sent": desktop_app(request).send_share()}
 
 
 @router.post("/api/desktop/open-share", dependencies=[Depends(in_browser)])
 def open_share(request: Request, body: OpenShare):
-    """Choose a share file in the system's own dialog and add its keys."""
-    path = desktop_app(request).choose_share_file()
+    """Add the keys of a share file: the one that waits, or one chosen in the system's dialog."""
+    desktop = desktop_app(request)
+    path = desktop.take_share_file() if body.waiting else desktop.choose_share_file()
     if path is None:
         return {"cancelled": True}
     try:
@@ -120,7 +137,12 @@ def open_share(request: Request, body: OpenShare):
         content = path.read_bytes()
     except OSError:
         raise LibraryError("The file could not be read.") from None
-    return _receive(request, content, body.passphrase)
+    try:
+        return _receive(request, content, body.passphrase)
+    except LibraryError:
+        if body.waiting:
+            desktop.offer_share_file(path)  # For another try with the right passphrase.
+        raise
 
 
 # --- Paired computers and the phone --------------------------------------------------------
@@ -160,6 +182,25 @@ async def join(request: Request, body: Join):
     return result
 
 
+@router.post("/api/sharing/meet", dependencies=[Depends(in_browser)])
+async def meet(request: Request, body: Meet):
+    """Ask a computer nearby to pair. Both then show the same number."""
+    return await request.app.state.sharing.meet(body.address)
+
+
+@router.post("/api/sharing/meet/confirm", dependencies=[Depends(in_browser)])
+async def confirm_meet(request: Request, body: Match):
+    """The person saw this number on both computers."""
+    return await request.app.state.sharing.confirm(body.number)
+
+
+@router.delete("/api/sharing/meet", dependencies=[Depends(in_browser)])
+async def decline_meet(request: Request):
+    """The numbers differ, or the person changed their mind. Ends it on both computers."""
+    await request.app.state.sharing.decline()
+    return {"stopped": True}
+
+
 @router.post("/api/sharing/sync", dependencies=[Depends(in_browser)])
 async def sync(request: Request):
     result = await request.app.state.sharing.sync()
@@ -193,6 +234,14 @@ def close_phone(request: Request):
     request.app.state.sharing.phone.close()
     request.app.state.activity.changed()
     return {"closed": True}
+
+
+@router.delete("/api/sharing/phones/{identifier}", dependencies=[Depends(in_browser)])
+def forget_phone(request: Request, identifier: int):
+    """Disconnect a phone that stayed connected."""
+    request.app.state.sharing.phone.forget(identifier)
+    request.app.state.activity.changed()
+    return {"removed": True}
 
 
 @router.get("/api/sharing/phone/qr.svg", dependencies=[Depends(in_browser)])
