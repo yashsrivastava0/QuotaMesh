@@ -7,12 +7,14 @@ window can call them, and in the browser version they do not exist.
 from __future__ import annotations
 
 import os
+from typing import Literal
 
 from fastapi import APIRouter, Depends, Request
+from pydantic import Field
 
 from quotamesh.library import LibraryError, NotFound
 from quotamesh.recovery import export
-from quotamesh.routes.library import Passphrase, in_browser
+from quotamesh.routes.library import Body, Passphrase, in_browser
 from quotamesh.store import utc_now
 from quotamesh.vault import MIN_PASSPHRASE
 
@@ -32,10 +34,21 @@ def choose_folder(request: Request):
     return {"path": desktop_app(request).choose_folder()}
 
 
+class CopyAs(Body):
+    form: Literal["env"] | None = Field(None, alias="as")
+
+
 @router.post("/keys/{identifier}/copy")
-def copy_key(request: Request, identifier: int):
-    """Copy a key without sending it to the page."""
-    desktop_app(request).copy(request.app.state.library.reveal(identifier))
+def copy_key(request: Request, identifier: int, body: CopyAs | None = None):
+    """Copy a key, alone or as ``NAME=value``, without sending it to the page."""
+    library = request.app.state.library
+    text = library.reveal(identifier)
+    if body and body.form == "env":
+        name = library.env_name(identifier)
+        if not name:
+            raise LibraryError("This key has no variable name. Copy the value on its own.")
+        text = f"{name}={text}"
+    desktop_app(request).copy(text)
     return {"copied": True}
 
 
