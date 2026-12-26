@@ -81,7 +81,7 @@ packages = ["src/quotamesh"]
 [tool.hatch.build.targets.sdist]
 exclude = [
   "/QuotaMesh_MVP_Architecture_Product_Spec_v0.3.pdf", "/HANDOFF.md", "/.codex", "/.DS_Store",
-  "/output",
+  "/output", "/docs/assets",
 ]
 
 [tool.pytest.ini_options]
