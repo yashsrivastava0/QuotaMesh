@@ -99,13 +99,47 @@ def test_one_name_means_the_same_key_on_every_computer(mac, windows, tmp_path):
     assert not any(send(one, other)["updated"] for one in computers for other in computers)
 
 
+def test_a_rename_does_not_erase_details_the_other_computer_has(mac, windows):
+    here, there = (paste(library, f"ANTHROPIC_API_KEY={CLAUDE}") for library in (mac, windows))
+    mac.update_key(here, {"username": "org-1", "note": "from finance"})
+    windows.update_key(there, {"label": "Renamed"})
+    settle(windows, mac)
+    for library in (mac, windows):
+        key = library.all_keys()[0]
+        assert (key["label"], key["username"], key["note"]) == ("Renamed", "org-1", "from finance")
+
+
+def test_clearing_a_detail_is_not_undone_by_a_late_computer(mac, windows, tmp_path):
+    third = Library(Store(tmp_path / "third"))
+    here = paste(mac, f"ANTHROPIC_API_KEY={CLAUDE}", "Company")
+    mac.update_key(here, {"note": "old note"})
+    send(mac, windows)
+    send(mac, third)
+    mac.update_key(here, {"owner": None, "note": None})
+    send(windows, mac)  # The one that was away speaks first.
+    send(third, windows)
+    settle(mac, windows)
+    settle(windows, third)
+    for library in (mac, windows, third):
+        assert [(key["owner"], key["note"]) for key in library.all_keys()] == [(None, None)]
+
+
+def test_a_key_nobody_renamed_gets_one_name(mac, windows):
+    for library, name in ((mac, "Zoe"), (windows, "Mail")):
+        library.add_secret(name=name, value="made-up", username=None, note=None, owner=None)
+    settle(mac, windows)
+    assert [name for name, _ in names(mac)] == [name for name, _ in names(windows)] == ["Mail"]
+
+
 def test_changes_at_the_same_moment_end_the_same(mac, windows):
     here, there = (paste(library, f"ANTHROPIC_API_KEY={CLAUDE}") for library in (mac, windows))
     mac.update_key(here, {"label": "One", "note": "hello"})
     windows.update_key(there, {"label": "Two"})
     for library in (mac, windows):
         with library.store.connection() as conn:
-            conn.execute("UPDATE credentials SET edited_at='2026-01-01T00:00:00+00:00'")
+            conn.execute(
+                "UPDATE credentials SET edits=json_set(edits,'$.label','2026-01-01T00:00:00+00:00')"
+            )
     settle(mac, windows)
     settle(mac, windows)
     for library in (mac, windows):
@@ -173,7 +207,7 @@ def test_a_clock_in_the_future_does_not_win_for_ever(mac, windows):
     payload = share.snapshot(mac)
     payload["keys"][0] |= {
         "label": "From the future",
-        "edited_at": (datetime.now(UTC) + timedelta(days=900)).isoformat(),
+        "edits": {"label": (datetime.now(UTC) + timedelta(days=900)).isoformat()},
     }
     share.merge(windows, payload)
     windows.update_key(windows.all_keys()[0]["id"], {"label": "Fixed"})
@@ -276,7 +310,7 @@ def test_version_six_databases_gain_the_sharing_columns(tmp_path):
     paste(library, f"ANTHROPIC_API_KEY={CLAUDE}")
     store.close()
     with sqlite3.connect(tmp_path / "quotamesh.db") as conn:
-        for column in ("edited_at", "first_seen_at", "share_id"):
+        for column in ("edited_at", "edits", "first_seen_at", "share_id"):
             conn.execute(f"ALTER TABLE credentials DROP COLUMN {column}")
         conn.execute("DROP TABLE devices")
         conn.execute("PRAGMA user_version=6")

@@ -147,8 +147,9 @@ SQLite runs in WAL mode with `synchronous=NORMAL`. One running QuotaMesh owns a 
 
 `share.py` makes one payload (keys with values, and removals since pairing) and merges one. A share
 file, `POST /sync` and nothing else use it. Two computers never have the same vault key, so a key is
-recognised by its value; for a removed key an encrypted digest of the value stays behind. Merging
-takes the latest `edited_at`, which only a person's change sets, and never a check result.
+recognised by its value; for a removed key an encrypted digest of the value stays behind. Each
+detail has its own time in `edits`, which only a person's change sets, never a check, and the latest
+one wins. `edited_at` is the newest of them.
 `first_seen_at` keeps the original moment, so a late copy cannot bring a removed key back, while
 `created_at` stays local, because Connect uses it to ask for a new recovery file.
 
@@ -157,7 +158,9 @@ FastAPI application over TLS on port 8790, with `POST /pair`, `POST /sync` and t
 dashboard's routes do not exist there. Pairing: the joining computer pins the certificate it sees,
 then sends an HMAC over both certificates, keyed by scrypt of the code. The other side checks it
 against its own certificate and answers with its own proof and a random token. Later calls accept only
-that certificate and that token. UDP broadcasts on the same port only suggest addresses.
+that certificate and that token. UDP broadcasts on the same port only suggest addresses. The door
+accepts connections itself, to limit how many are open before TLS starts: they share the process's
+open files with the dashboard.
 
 `phone.py` opens one session at a time from a single-use link, shown as a QR code (`segno`).
 

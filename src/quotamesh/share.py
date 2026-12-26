@@ -3,7 +3,8 @@
 A share file and two paired computers use the same payload and the same rules:
 
 - A key is the same key when its value is the same, whatever its name.
-- The latest change a person made wins. Empty details are filled in from the other side.
+- For each detail, the latest change a person made wins, and clearing it is a change too. A
+  detail nobody changed is filled in from the other side.
 - Removing a key removes it from paired computers, unless it was changed or added again later.
   What was removed before pairing stays as it is on both sides. A share file never removes.
 
@@ -13,6 +14,7 @@ computer checks a key it receives by itself.
 
 from __future__ import annotations
 
+import json
 import socket
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -28,7 +30,16 @@ from quotamesh.vault import SHARE_FORMAT, mask, portable_digest, read_recovery, 
 VERSION = 1
 MAX_KEYS = 10_000
 FIELDS = ("label", "owner", "username", "note", "enabled", "plan_type", "provider_id", "kind")
-FILL = ("owner", "username", "note")
+# What a person changes at once (the names used by Library.update_key), and its columns.
+DETAILS = {
+    "label": ("label",),
+    "owner": ("owner",),
+    "username": ("username",),
+    "note": ("note",),
+    "enabled": ("enabled",),
+    "service": ("provider_id", "kind", "base_url"),
+    "free": ("plan_type",),
+}
 LIMITS = {"label": 100, "owner": 40, "username": 200, "note": 500}
 PLANS = {"FREE", "TRIAL", "PAID", "UNKNOWN"}
 DAMAGED = "These shared keys are damaged or come from another version of QuotaMesh."
@@ -65,7 +76,8 @@ def snapshot(
         ).fetchall()
         gone = conn.execute(
             "SELECT id,share_id,deleted_at FROM credentials WHERE deleted_at IS NOT NULL "
-            "AND share_id IS NOT NULL AND digest!='' AND deleted_at>?",
+            "AND share_id IS NOT NULL AND digest!='' AND deleted_at>? AND digest NOT IN "
+            "(SELECT digest FROM credentials WHERE deleted_at IS NULL)",
             (since or "9999",),
         ).fetchall()
     for row in rows:
@@ -77,7 +89,7 @@ def snapshot(
                 "value": store.vault.open(row["secret_value"], f"credential:{row['id']}"),
                 "base_url": row["base_url"],
                 "created_at": row["first_seen_at"] or row["created_at"],
-                "edited_at": row["edited_at"],
+                "edits": json.loads(row["edits"]),
             }
         )
     removed = [
@@ -119,6 +131,9 @@ def _checked_key(key: dict[str, Any], now: str) -> dict[str, Any]:
     provider = key["provider_id"] if key["provider_id"] in services() else "unknown"
     # A service this version does not know keeps the key usable, without sending it anywhere.
     address = _address(key.get("base_url"), provider) if provider == key["provider_id"] else ""
+    edits = {name: _moment(at, now) for name, at in key["edits"].items() if name in DETAILS}
+    if provider != key["provider_id"]:
+        edits.pop("service", None)
     texts = {
         name: clean(None if key.get(name) is None else str(key[name]), limit)
         for name, limit in LIMITS.items()
@@ -132,7 +147,8 @@ def _checked_key(key: dict[str, Any], now: str) -> dict[str, Any]:
         "kind": key["kind"] if key.get("kind") in CATEGORIES else "password",
         "base_url": address,
         "created_at": _moment(key["created_at"], now),
-        "edited_at": _moment(key["edited_at"], now) if key.get("edited_at") else None,
+        "edits": edits,
+        "edited_at": max(edits.values(), default=None),
     }
 
 
@@ -160,15 +176,16 @@ def _free_label(conn, label: str) -> str:
 def _add(library: Library, conn, key: dict[str, Any], now: str) -> None:
     store = library.store
     digest = store.vault.digest(key["value"])
-    label, edited = _free_label(conn, key["label"]), key["edited_at"]
+    label, edits = _free_label(conn, key["label"]), dict(key["edits"])
     if label != key["label"]:
         # Two keys had one name. The new name has to reach the other computer, or the old one
         # would mean a different key there. One step newer is enough, and does not undo a removal.
-        moment = datetime.fromisoformat(max(key["created_at"], edited or ""))
-        edited = (moment + timedelta(microseconds=1)).isoformat()
+        moment = datetime.fromisoformat(max(key["created_at"], edits.get("label", "")))
+        edits["label"] = (moment + timedelta(microseconds=1)).isoformat()
     values = {name: key[name] for name in (*FIELDS, "base_url")} | {
         "label": label,
-        "edited_at": edited,
+        "edits": json.dumps(edits),
+        "edited_at": max(edits.values(), default=None),
         "fingerprint": digest[:12],
         "digest": digest,
         "hint": mask(key["value"], key["kind"]),
@@ -187,25 +204,36 @@ def _add(library: Library, conn, key: dict[str, Any], now: str) -> None:
     library._event(conn, "added", identifier)
 
 
-def _changes(mine: dict[str, Any], key: dict[str, Any], now: str) -> dict[str, Any]:
-    """What to take over for a key both sides have."""
-    theirs, ours = key["edited_at"] or "", mine["edited_at"] or ""
-    if theirs and theirs == ours:  # Both sides have to choose the same one.
-        theirs, ours = ([str(side[name] or "") for name in FIELDS] for side in (key, mine))
-    if theirs <= ours:
-        return {name: key[name] for name in FILL if key[name] and not mine[name]}
-    names = [name for name in (*FIELDS, "base_url") if key[name] != mine[name]]
-    if key["provider_id"] == "unknown" != mine["provider_id"]:
-        # An older version on the other side may not know this service. Keep what we know.
-        names = [n for n in names if n not in {"provider_id", "kind", "base_url", "plan_type"}]
-    if not names:
-        return {}
-    values = {name: key[name] for name in names} | {"edited_at": key["edited_at"]}
+def _wins(detail: str, new: list, old: list, theirs: str, ours: str) -> bool:
+    """Whether a differing detail from the other side replaces ours. Both sides must agree."""
+    if theirs != ours:
+        return theirs > ours
+    if theirs:  # Changed at the same moment.
+        return [str(value or "") for value in new] > [str(value or "") for value in old]
+    if detail == "label":  # Two names nobody chose. One of them has to win.
+        return new < old
+    if detail == "service":
+        return old[0] == "unknown"
+    return detail in {"owner", "username", "note"} and not old[0]
+
+
+def _changes(mine: dict[str, Any], key: dict[str, Any], now: str) -> tuple[dict, dict]:
+    """What to take over for a key both sides have, and when each detail was last changed."""
+    values: dict[str, Any] = {}
+    edits = json.loads(mine["edits"])
+    for detail, columns in DETAILS.items():
+        theirs, ours = key["edits"].get(detail, ""), edits.get(detail, "")
+        new, old = [key[name] for name in columns], [mine[name] for name in columns]
+        follows = detail == "free" and "provider_id" in values and theirs == ours == ""
+        if new != old and (follows or _wins(detail, new, old, theirs, ours)):
+            values |= dict(zip(columns, new, strict=True))
+        if theirs > ours:
+            edits[detail] = theirs
     if "provider_id" in values:
         check = service(key["provider_id"]).check
         values |= {"status": "ACTIVE", "status_reason": None, "checked_at": None}
         values |= {"balance_json": None, "next_check_at": now if check else None}
-    return values
+    return values, edits
 
 
 def merge(library: Library, payload: Any) -> dict[str, int]:
@@ -224,14 +252,15 @@ def merge(library: Library, payload: Any) -> dict[str, int]:
                 (digest,),
             ).fetchone()
             if row and not row["deleted_at"]:
-                values = _changes(dict(row), key, now)
-                if values:
-                    values["updated_at"] = now
+                values, edits = _changes(dict(row), key, now)
+                result["updated"] += bool(values)
+                if values or edits != json.loads(row["edits"]):
+                    values |= {"edits": json.dumps(edits), "updated_at": now}
+                    values["edited_at"] = max(edits.values(), default=None)
                     conn.execute(
                         f"UPDATE credentials SET {','.join(n + '=?' for n in values)} WHERE id=?",
                         [*values.values(), row["id"]],
                     )
-                    result["updated"] += 1
                 continue
             if row and row["deleted_at"] >= max(key["created_at"], key["edited_at"] or ""):
                 continue  # Removed here after that; the other side hears about it.

@@ -463,6 +463,7 @@ class Store:
         """Schema v7: paired computers, and what is needed to agree with them about a key."""
         for column in (
             "edited_at TEXT",  # The last change a person made, here or on another computer.
+            "edits TEXT NOT NULL DEFAULT '{}'",  # The same for each detail, as JSON.
             "first_seen_at TEXT",  # When another computer first saved it; NULL for our own.
             "share_id TEXT",  # Of a removed key: its portable digest, sealed.
         ):
