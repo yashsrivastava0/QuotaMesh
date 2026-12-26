@@ -43,6 +43,17 @@ in `tests/` and use made-up keys and stand-in services, except the two
 | The computer breaks | A recovery file brings keys and connected projects back | `test_recovery_unlocks_the_same_vault_and_rebuilds_a_new_one`, `test_recovery_brings_connected_projects_back` |
 | Keys must stay private | Values are never printed or logged, and leave only through Reveal or Copy, to their own service | `test_cli_scan_and_list_never_print_values`, `test_nothing_private_is_recorded`, `test_values_leave_only_through_reveal_and_only_to_the_browser`, `test_a_key_is_only_ever_sent_to_its_own_service` |
 
+## More than one device
+
+| Situation | What has to be true | Proof |
+| --- | --- | --- |
+| A Windows laptop and a Mac | Both end up with every key, and the latest change wins | `test_both_computers_end_up_with_every_key`, `test_the_latest_change_wins_and_blanks_are_filled` |
+| A key is removed on one | It goes from the other too, and a late computer does not bring it back | `test_removing_a_key_removes_it_from_the_other_computer_too`, `test_a_removed_key_that_a_late_computer_still_has_does_not_return` |
+| No shared network | A share file works by AirDrop, Bluetooth or USB, and is useless without its passphrase | `test_the_share_file_needs_its_passphrase` |
+| Somebody else on the network | Wrong codes, other certificates and unknown tokens get nothing | `test_devices.py` |
+| Two new computers | Pressing a name and comparing six digits is enough, and nothing is saved before both confirm | `test_meet.py` |
+| An iPhone without an app | A QR code opens a page once, for ten minutes, or until the phone is removed if it is kept | `test_phone.py` |
+
 ## The whole path
 
 `scripts/browser_smoke.py` walks a new user through choosing a folder, saying who pays, using

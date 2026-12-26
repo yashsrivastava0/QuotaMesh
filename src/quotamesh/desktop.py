@@ -11,6 +11,7 @@ import logging
 import sqlite3
 import threading
 import time
+from collections import deque
 from collections.abc import Callable
 from concurrent.futures import Future
 from pathlib import Path
@@ -29,6 +30,7 @@ from quotamesh.vault import VaultError
 PORT = 8787  # Connected projects have this address in their files, so the app never picks another.
 START_SECONDS = 30
 STOP_SECONDS = 2  # How long calls that are still running may take when the app quits.
+OPEN_SHARE = "QM.openShare({waiting: true})"  # Asks for the passphrase of the file that waits.
 logger = logging.getLogger("quotamesh")
 
 
@@ -49,10 +51,63 @@ class Shell(Protocol):
 
     def choose_save_file(self, name: str) -> Path | None: ...
 
+    def choose_share_file(self) -> Path | None: ...
+
     def copy(self, text: str) -> None: ...
 
     def restore(self) -> None:
         """Start asking for a recovery file, and return at once: QuotaMesh stops to use it."""
+
+    def offer_share_file(self, path: str | Path) -> bool: ...
+
+    def take_share_file(self) -> Path | None: ...
+
+    def saved_share(self, path: Path) -> None: ...
+
+    def send_share(self) -> bool: ...
+
+
+class ShareFiles:
+    """The part of a :class:`Shell` that remembers share files, the same on both systems.
+
+    One may wait for its passphrase, because the person double-clicked it. Another is the one
+    saved last, which can be sent. Only paths are kept, and only until QuotaMesh quits.
+    """
+
+    def __init__(self):
+        self._waiting: deque[Path] = deque(maxlen=1)  # Safe from the main and the worker threads.
+        self._saved: Path | None = None
+
+    def offer_share_file(self, path: str | Path) -> bool:
+        """Let a file wait for its passphrase. False when it is not a share file."""
+        try:
+            path = Path(path).absolute()  # It comes from outside, so nothing about it is certain.
+            if path.suffix.lower() != ".qms" or not path.is_file():
+                return False
+        except (OSError, ValueError):
+            return False
+        self._waiting.append(path)
+        return True
+
+    def share_waits(self) -> bool:
+        return bool(self._waiting)
+
+    def take_share_file(self) -> Path | None:
+        """The file that waits, once."""
+        try:
+            return self._waiting.pop()
+        except IndexError:
+            return None
+
+    def saved_share(self, path: Path) -> None:
+        self._saved = path
+
+    def send_share(self) -> bool:
+        """Help the person send the file saved last. False when there is no such file any more."""
+        return self._saved is not None and self._saved.is_file() and self.send_file(self._saved)
+
+    def send_file(self, path: Path) -> bool:
+        raise NotImplementedError
 
 
 class Service:
@@ -216,9 +271,11 @@ class DesktopApp:
             self.later(self.started)
 
     def started(self) -> None:
+        if self.service.shell.share_waits():
+            self.waiting = OPEN_SHARE
         if self.window is not None:
             self.reload()
-        elif not self.background:
+        if self.waiting or (self.window is None and not self.background):
             self.show()
 
     def failed(self, text: str) -> None:
@@ -272,6 +329,13 @@ class DesktopApp:
             self.waiting = script
         else:
             self.execute(script)
+
+    def open_share(self, path: str | Path) -> bool:
+        """A share file was double-clicked. Ask for its passphrase. False when it is not one."""
+        if not self.service.shell.offer_share_file(path):
+            return False
+        self.page(OPEN_SHARE)  # Does nothing while QuotaMesh starts: started() asks then.
+        return True
 
     def loaded(self) -> None:
         script, self.waiting = self.waiting, None

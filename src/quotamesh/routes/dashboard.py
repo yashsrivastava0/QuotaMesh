@@ -28,6 +28,7 @@ PAGES = {
     "/keys": "Keys",
     "/projects": "Projects",
     "/activity": "Activity",
+    "/devices": "Devices",
     "/settings": "Settings",
 }
 SESSION_SECONDS = 180 * 86400
@@ -110,6 +111,7 @@ def bootstrap(request: Request, token: str = "") -> Response:
 @router.get("/keys", response_class=HTMLResponse)
 @router.get("/projects", response_class=HTMLResponse)
 @router.get("/activity", response_class=HTMLResponse)
+@router.get("/devices", response_class=HTMLResponse)
 @router.get("/settings", response_class=HTMLResponse)
 def home(request: Request) -> Response:
     """One shell for every page; its first data is embedded, so nothing has to load twice."""

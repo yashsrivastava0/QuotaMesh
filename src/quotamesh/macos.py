@@ -19,7 +19,7 @@ import Foundation
 import WebKit
 from PyObjCTools import AppHelper
 
-from quotamesh.desktop import DesktopApp
+from quotamesh.desktop import DesktopApp, ShareFiles
 
 NAME = "QuotaMesh"
 SIZE, SMALLEST = (1180, 800), (720, 520)
@@ -96,7 +96,7 @@ class TitleDragStrip(AppKit.NSView):
         pass  # Passed on, the window could answer the same double-click a second time.
 
 
-class MacShell:
+class MacShell(ShareFiles):
     """The native dialogs and clipboard that ``routes/desktop.py`` offers the window."""
 
     system = "mac"
@@ -118,7 +118,21 @@ class MacShell:
             bring_forward()
             panel = AppKit.NSSavePanel.savePanel()
             panel.setNameFieldStringValue_(name)
-            panel.setMessage_("Keep this file somewhere other than this computer.")
+            shared = name.endswith(".qms")
+            panel.setMessage_(
+                "Save the share file first. Then you can send it with AirDrop."
+                if shared
+                else "Keep this file somewhere other than this computer."
+            )
+            return Path(str(panel.URL().path())) if panel.runModal() == OK else None
+
+        return self.app.on_main(ask)
+
+    def choose_share_file(self) -> Path | None:
+        def ask():
+            bring_forward()
+            panel = AppKit.NSOpenPanel.openPanel()
+            panel.setMessage_("Choose the share file from your other device.")
             return Path(str(panel.URL().path())) if panel.runModal() == OK else None
 
         return self.app.on_main(ask)
@@ -132,6 +146,22 @@ class MacShell:
 
         self.app.on_main(write)
 
+    def send_file(self, path: Path) -> bool:
+        """Open AirDrop with the file, or show it in Finder on a Mac that has no AirDrop."""
+
+        def send():
+            files = [Foundation.NSURL.fileURLWithPath_(str(path))]
+            name = AppKit.NSSharingServiceNameSendViaAirDrop
+            self.airdrop = AppKit.NSSharingService.sharingServiceNamed_(name)  # Kept while it runs.
+            bring_forward()
+            if self.airdrop is not None and self.airdrop.canPerformWithItems_(files):
+                self.airdrop.performWithItems_(files)
+            else:
+                AppKit.NSWorkspace.sharedWorkspace().activateFileViewerSelectingURLs_(files)
+            return True
+
+        return self.app.on_main(send)
+
     def restore(self) -> None:
         self.app.later(self.app.restore)
 
@@ -141,6 +171,15 @@ class Delegate(AppKit.NSObject):
 
     def applicationDidFinishLaunching_(self, notification):
         self.owner.launched()
+
+    def application_openFiles_(self, app, paths):
+        """Files double-clicked in Finder. When that opens the app, this comes before launching."""
+        opened = any(self.owner.open_share(str(path)) for path in paths)
+        app.replyToOpenOrPrint_(
+            AppKit.NSApplicationDelegateReplySuccess
+            if opened
+            else AppKit.NSApplicationDelegateReplyFailure
+        )
 
     def applicationShouldHandleReopen_hasVisibleWindows_(self, app, visible):
         self.owner.show()
@@ -421,7 +460,8 @@ class MacApp(DesktopApp):
         self.item(edit, "Select All", "selectAll:", "a")
 
         view = submenu("View")
-        pages = {"Home": "/", "Keys": "/keys", "Projects": "/projects", "Activity": "/activity"}
+        names = ("Home", "Keys", "Projects", "Activity", "Devices")
+        pages = {name: "/" if name == "Home" else f"/{name.lower()}" for name in names}
         for number, (title, path) in enumerate(pages.items(), 1):
             self.item(view, title, go(path), str(number))
         line(view)

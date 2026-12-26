@@ -1,6 +1,6 @@
 /* QuotaMesh design system. A calm Mac utility: neutral surfaces, one accent used sparingly,
    hairlines instead of boxes, and glass only on what floats (sidebar, toolbar, sheets, menus).
-   Page styles live in home.css, keys.css, projects.css and insights.css and use these tokens. */
+   Page styles live in home.css, keys.css, projects.css, insights.css and devices.css and use these tokens. */
 
 /* --- Tokens ------------------------------------------------------------------------------------ */
 
@@ -220,6 +220,7 @@ kbd { display: inline-block; min-width: 20px; padding: 0 5px; border-radius: 5px
 .sidebar nav:has(> a:nth-child(3)[aria-current])::before { transform: translateY(64px); }
 .sidebar nav:has(> a:nth-child(4)[aria-current])::before { transform: translateY(96px); }
 .sidebar nav:has(> a:nth-child(5)[aria-current])::before { transform: translateY(128px); }
+.sidebar nav:has(> a:nth-child(6)[aria-current])::before { transform: translateY(160px); }
 .sidebar nav a { position: relative; display: flex; align-items: center; gap: 9px; height: 30px; padding: 0 9px; border-radius: var(--r-2); color: var(--text); text-decoration: none; font-weight: 500; }
 .sidebar nav a .icon { color: var(--accent-text); }
 .sidebar nav a:not([aria-current]):hover { background: var(--fill); }
@@ -436,7 +437,7 @@ dialog.small { width: min(380px, calc(100vw - 24px)); }
 dialog.drawer { width: min(440px, calc(100vw - 16px)); height: calc(100dvh - 16px); max-height: none; margin: 8px 8px 8px auto; }
 
 #toast {
-  position: fixed; left: 50%; bottom: 22px; z-index: 200; display: flex; align-items: center; gap: 9px; width: max-content; max-width: min(460px, calc(100vw - 32px)); margin: 0; padding: 9px 16px 9px 13px;
+  position: fixed; inset: auto auto 22px 50%; z-index: 200; border: 0; overflow: visible; display: flex; align-items: center; gap: 9px; width: max-content; max-width: min(460px, calc(100vw - 32px)); margin: 0; padding: 9px 16px 9px 13px;
   border-radius: 22px; background: var(--glass); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); box-shadow: var(--shadow-2), var(--specular);
   color: var(--text); font-weight: 500; transform: translateX(-50%); cursor: pointer;
 }
@@ -530,11 +531,12 @@ dialog[open]::backdrop { animation: fade .2s ease-out; }
   .search-button { order: 2; width: 46px; height: 48px; justify-content: center; padding: 0; background: none; border-radius: 16px; }
   .search-button span, .search-button kbd { display: none; }
   .sidebar nav { flex: 1; flex-direction: row; min-width: 0; }
-  .sidebar nav::before { inset: 0 auto 0 0; width: calc(20% - 2px); height: auto; border-radius: 16px; }
-  .sidebar nav:has(> a:nth-child(2)[aria-current])::before { transform: translateX(calc(100% + 2.5px)); }
-  .sidebar nav:has(> a:nth-child(3)[aria-current])::before { transform: translateX(calc(200% + 5px)); }
-  .sidebar nav:has(> a:nth-child(4)[aria-current])::before { transform: translateX(calc(300% + 7.5px)); }
-  .sidebar nav:has(> a:nth-child(5)[aria-current])::before { transform: translateX(calc(400% + 10px)); }
+  .sidebar nav::before { inset: 0 auto 0 0; width: calc((100% - 10px) / 6); height: auto; border-radius: 16px; }
+  .sidebar nav:has(> a:nth-child(2)[aria-current])::before { transform: translateX(calc(100% + 2px)); }
+  .sidebar nav:has(> a:nth-child(3)[aria-current])::before { transform: translateX(calc(200% + 4px)); }
+  .sidebar nav:has(> a:nth-child(4)[aria-current])::before { transform: translateX(calc(300% + 6px)); }
+  .sidebar nav:has(> a:nth-child(5)[aria-current])::before { transform: translateX(calc(400% + 8px)); }
+  .sidebar nav:has(> a:nth-child(6)[aria-current])::before { transform: translateX(calc(500% + 10px)); }
   .sidebar nav a { flex: 1; flex-direction: column; justify-content: center; gap: 1px; min-width: 0; height: 48px; padding: 0; border-radius: 16px; font-size: 10px; }
   .sidebar nav a:not([aria-current]):hover { background: none; }
   .sidebar nav a .icon { width: 20px; height: 20px; }

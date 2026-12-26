@@ -22,6 +22,17 @@ The first release of the key manager on PyPI. Version 0.1.0 there is the earlier
 - The Mac app has a unified title bar and native translucency.
 - Both apps have a new icon that matches the dashboard.
 
+### Your other devices
+
+- New Devices page. **Connect a computer** pairs a Windows computer and a Mac by comparing six
+  digits; on the same network both then keep the same keys. A typed code is the fallback.
+- **Show QR code** opens a page on a phone to copy a key or send one to the computer. The phone can
+  stay connected.
+- An encrypted share file (`.qms`) for AirDrop, Bluetooth or a USB stick. The apps open it with a
+  double-click. In the terminal: `quotamesh share` and `quotamesh receive`.
+- All of it is off until it is used. Sharing opens a separate, encrypted port (8790) on the local
+  network; the dashboard and the proxy stay on this computer only. See `docs/devices.md`.
+
 ### Terminal
 
 - New commands: `status`, `check`, `add`, `projects`, `owner`, `connect`, `undo`, `doctor`.
@@ -38,7 +49,8 @@ The first release of the key manager on PyPI. Version 0.1.0 there is the earlier
 
 ### Upgrading
 
-Keys, projects and connected files are kept: the database format did not change since 0.3.0.
+Keys, projects and connected files are kept. Sharing adds columns and tables of its own to the
+database; its format is otherwise the one of 0.3.0, which can still open it.
 From 0.2 and earlier, read "Upgrading from 0.2" in the README first.
 
 ## Publishing a release

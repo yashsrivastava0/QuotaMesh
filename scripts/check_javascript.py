@@ -21,7 +21,7 @@ def main():
     node = find_node()
     if not node:
         raise SystemExit("Install Node.js to run JavaScript syntax checks.")
-    files = sorted((Path(__file__).resolve().parents[1] / "src/quotamesh/ui/static").rglob("*.js"))
+    files = sorted((Path(__file__).resolve().parents[1] / "src/quotamesh/ui").rglob("*.js"))
     for path in files:
         subprocess.run([node, "--check", str(path)], check=True)
     print(f"JavaScript syntax: {len(files)} files passed")

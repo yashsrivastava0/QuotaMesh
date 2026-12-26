@@ -27,6 +27,7 @@ from quotamesh.vault import (
     keychain_enabled,
     load_master,
     mask,
+    portable_digest,
     save_master,
 )
 
@@ -34,8 +35,22 @@ LOG = logging.getLogger("quotamesh")
 SCHEMA_VERSION = 6
 
 
+_last = datetime.min.replace(tzinfo=UTC)
+_last_lock = threading.Lock()
+
+
 def utc_now() -> str:
-    return datetime.now(UTC).isoformat()
+    """The time now. Two calls never give the same one, so what happened later also looks later.
+
+    The clock of Windows moves in steps of up to 16 ms with Python 3.12 and earlier.
+    """
+    global _last
+    with _last_lock:
+        now = datetime.now(UTC)
+        if timedelta(0) <= _last - now < timedelta(seconds=1):  # More: the clock was set back.
+            now = _last + timedelta(microseconds=1)
+        _last = now
+    return now.isoformat()
 
 
 class _ThreadConnection:
@@ -206,6 +221,8 @@ class Store:
         with self.connection() as conn:
             conn.execute("PRAGMA journal_mode=WAL")
             version = conn.execute("PRAGMA user_version").fetchone()[0]
+            if version == 7 and self._rename_first_sharing(conn):
+                version = 6
             if version > SCHEMA_VERSION:
                 raise RuntimeError(f"Database schema {version} is newer than this QuotaMesh build")
             if version == 0:
@@ -361,6 +378,7 @@ class Store:
                 conn.execute("PRAGMA user_version=6")
             else:
                 self.vault = self._open_vault(conn)
+            self._add_sharing(conn)
         if os.name != "nt":
             self.path.chmod(0o600)
 
@@ -451,6 +469,47 @@ class Store:
         )
         if upgrade and rows:
             self._set(conn, "scrub_pending", "1")
+
+    @staticmethod
+    def _rename_first_sharing(conn: sqlite3.Connection) -> bool:
+        """A test build of sharing used version 7 and other names. True when this was one."""
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(credentials)")}
+        if not {"edits", "first_seen_at", "share_id"} <= columns:
+            return False
+        conn.execute("BEGIN IMMEDIATE")
+        for name in ("edited_at", "edits", "first_seen_at"):
+            conn.execute(f"ALTER TABLE credentials RENAME COLUMN {name} TO share_{name}")
+        conn.execute("ALTER TABLE devices RENAME TO paired_computers")
+        conn.execute("UPDATE settings SET key='sharing_device_id' WHERE key='device_id'")
+        conn.execute("PRAGMA user_version=6")
+        return True
+
+    @staticmethod
+    def _add_sharing(conn: sqlite3.Connection) -> None:
+        """What sharing with other devices needs, added where it is missing.
+
+        The version number stays the same, so older versions can still open the database. The names
+        start with ``share`` or ``paired``, so later versions can number their own changes.
+        """
+        known = {row["name"] for row in conn.execute("PRAGMA table_info(credentials)")}
+        for column in (
+            "share_edited_at TEXT",  # The last change a person made, here or on another computer.
+            "share_edits TEXT NOT NULL DEFAULT '{}'",  # The same for each detail, as JSON.
+            "share_first_seen_at TEXT",  # When another computer first saved it; NULL for our own.
+            "share_id TEXT",  # Of a removed key: its portable digest, sealed.
+        ):
+            if column.split()[0] not in known:
+                conn.execute("ALTER TABLE credentials ADD COLUMN " + column)
+        conn.execute("""CREATE TABLE IF NOT EXISTS paired_computers (
+            id INTEGER PRIMARY KEY, device_id TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
+            cert TEXT NOT NULL, token TEXT NOT NULL, address TEXT, port INTEGER,
+            paired_at TEXT NOT NULL, synced_at TEXT, problem TEXT
+        )""")
+        # Phones that stay connected. Only a keyed digest of each phone's token is kept.
+        conn.execute("""CREATE TABLE IF NOT EXISTS paired_phones (
+            id INTEGER PRIMARY KEY, name TEXT NOT NULL, token TEXT NOT NULL UNIQUE,
+            paired_at TEXT NOT NULL, seen_at TEXT NOT NULL
+        )""")
 
     @staticmethod
     def _set(conn: sqlite3.Connection, key: str, value: str | None) -> None:
@@ -554,9 +613,7 @@ class Store:
 
     def _reject_duplicate(self, conn, provider, base_url, secret, env, exclude=0):
         if self._find_duplicate(conn, provider, base_url, secret, env, exclude) is not None:
-            raise DuplicateCredential(
-                "This key is already saved."
-            )
+            raise DuplicateCredential("This key is already saved.")
 
     def gateway_key(self) -> str:
         path = self.data_dir / "gateway-key"
@@ -788,10 +845,20 @@ class Store:
     def delete_credential(self, identifier):
         with self.connection() as conn:
             row = conn.execute(
-                "SELECT 1 FROM credentials WHERE id=? AND deleted_at IS NULL", (identifier,)
+                "SELECT s.secret_value FROM credentials c "
+                "LEFT JOIN secrets s ON s.credential_id=c.id "
+                "WHERE c.id=? AND c.deleted_at IS NULL",
+                (identifier,),
             ).fetchone()
             if not row:
                 raise LookupError("Credential not found")
+            if row["secret_value"] is not None:
+                # Paired computers remove it too, and can only recognise it by its value.
+                value = self.vault.open(row["secret_value"], f"credential:{identifier}")
+                conn.execute(
+                    "UPDATE credentials SET share_id=? WHERE id=?",
+                    (self.vault.seal(portable_digest(value), f"share:{identifier}"), identifier),
+                )
             # An old qm/ route that named this key goes with it.
             conn.execute("DELETE FROM profile_targets WHERE credential_id=?", (identifier,))
             conn.execute(

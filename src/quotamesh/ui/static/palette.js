@@ -18,6 +18,12 @@
     add('Actions', 'folder', 'Add a folder', 'add folder project scan choose directory', () => QM.pickFolder(path => QM.addFolders([path])));
     add('Actions', 'refresh', 'Check all keys', 'check all keys test verify now', () => QM.act(null, () => QM.api('/api/check', {}), result => `Checked ${QM.count(result.checked, 'key')}`));
     add('Actions', 'download', 'Save recovery file', 'save recovery file backup export', () => QM.recoveryDialog());
+    if (!state.demo) {
+      add('Actions', 'devices', 'Connect a computer', 'connect pair computer mac windows sync devices', () => { QM.go('/devices'); QM.connectComputer(); });
+      add('Actions', 'devices', 'Connect your phone', 'connect phone iphone android qr code scan devices', () => { QM.go('/devices'); QM.connectPhone(); });
+      add('Actions', 'download', 'Open a share file', 'open share file receive airdrop bluetooth import', () => QM.openShare());
+    }
+    if (state.keys.length) add('Actions', 'external', 'Make a share file', 'make share file send airdrop bluetooth export', () => QM.shareFile());
     const theme = state.settings.theme || 'system';
     for (const [value, label, icon, words] of [['dark', 'Use dark theme', 'moon', 'dark mode theme appearance night'],
       ['light', 'Use light theme', 'sun', 'light mode theme appearance day bright'], ['system', 'Match the system theme', 'monitor', 'system auto theme mode appearance']]) {
@@ -31,6 +37,7 @@
     page('/keys', 'Keys', 'key', 'all keys list secrets');
     page('/projects', 'Projects', 'folder', 'folders apps');
     page('/activity', 'Activity', 'activity', 'usage cost spending requests history tokens money');
+    page('/devices', 'Devices', 'devices', 'computers phone share sync airdrop bluetooth pair');
     page('/settings', 'Settings', 'settings', 'preferences options appearance folders recovery');
 
     // Ready-made lists of keys.
@@ -184,7 +191,7 @@
 
   // --- Keyboard shortcuts --------------------------------------------------------------------------
 
-  const PAGE_KEYS = {h: ['/', 'Home'], k: ['/keys', 'Keys'], p: ['/projects', 'Projects'], a: ['/activity', 'Activity'], s: ['/settings', 'Settings']};
+  const PAGE_KEYS = {h: ['/', 'Home'], k: ['/keys', 'Keys'], p: ['/projects', 'Projects'], a: ['/activity', 'Activity'], d: ['/devices', 'Devices'], s: ['/settings', 'Settings']};
   const command = QM.mac ? '⌘' : 'Ctrl';
 
   QM.showShortcuts = () => {

@@ -18,12 +18,14 @@ import winreg
 from ctypes import wintypes
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 import httpx
 
 ORIGIN = "http://127.0.0.1:8787"
 RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
 THEME = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
+SHARE_TYPE = r"Software\Classes\.qms"
 PASSPHRASE = "correct horse battery"
 DIALOG = "#32770"
 WM_GETTEXT, WM_CLOSE, WM_KEYDOWN, WM_COMMAND = 0x0D, 0x10, 0x100, 0x111
@@ -188,6 +190,13 @@ def start_entry():
         return None
 
 
+def share_files_open_with():
+    try:
+        return winreg.QueryValue(winreg.HKEY_CURRENT_USER, SHARE_TYPE)
+    except FileNotFoundError:
+        return None
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("installer", type=Path)
@@ -226,6 +235,7 @@ def main():
     with TemporaryDirectory(prefix="quotamesh-windows-", ignore_cleanup_errors=True) as temporary:
         root = Path(temporary).resolve()
         home, data, recovery = root / "home", root / "data", root / "keys.qmr"
+        shared = root / "my shared keys.qms"
         project = home / "Projects/shop"
         project.mkdir(parents=True)
         for name in ("Desktop", "Documents", "Pictures"):
@@ -238,6 +248,14 @@ def main():
 
         def launch(*arguments):
             return subprocess.Popen([program, *arguments], env=environment)
+
+        def double_click(path):
+            """Open a file as Explorer does. The app that this starts gets our environment."""
+            with patch.dict(os.environ, environment):
+                os.startfile(path)
+
+        def one_process():
+            return len(processes("QuotaMesh.exe")) == 1
 
         def quit_app():
             began = time.monotonic()
@@ -259,6 +277,12 @@ def main():
             bearer = {"Authorization": "Bearer " + key}
             link = client.post("/api/session/link", headers=bearer).json()["url"]
             client.get(link).raise_for_status()
+
+        def share_file_waits():
+            """Give the passphrase as the window does. It counts only while a file waits."""
+            body = {"passphrase": PASSPHRASE, "waiting": True}
+            reply = client.post("/api/desktop/open-share", json=body, timeout=60)
+            return reply.is_success and "added" in reply.json()
 
         def with_dialog(path, name, answer, body=None):
             """Call something that opens a dialog, answer it, and return the reply."""
@@ -282,6 +306,7 @@ def main():
             install()
             assert Path(program).exists() and menu.exists()
             passed("installed for this user, with a Start menu entry")
+            assert share_files_open_with() == "QuotaMesh.share", share_files_open_with()
 
             began = time.monotonic()
             first = launch()
@@ -336,6 +361,22 @@ def main():
             assert value.encode() not in recovery.read_bytes()
             passed("the save dialog writes a recovery file and can be cancelled")
 
+            assert client.post("/api/desktop/send-share").json() == {"sent": False}
+            assert with_dialog("/api/desktop/share", "share", shared, body) == {"saved": True}
+            assert value.encode() not in shared.read_bytes()
+            assert client.post("/api/desktop/send-share").json() == {"sent": True}
+            for _ in range(40):
+                if explorer := user32.FindWindowW("CabinetWClass", None):
+                    time.sleep(2)
+                    shot("show-in-folder")
+                    user32.PostMessageW(explorer, WM_CLOSE, 0, 0)
+                    passed("a saved share file is shown in its folder")
+                    break
+                time.sleep(0.5)
+            else:
+                shot("show-in-folder")
+                print("--  no folder window appeared for the saved share file: see the screenshot")
+
             user32.PostMessageW(main_window, WM_SYSCOMMAND, CLOSE_BUTTON, 0)
             wait(lambda: not window("QuotaMesh"), "the window did not close", 20)
             time.sleep(2)
@@ -344,8 +385,16 @@ def main():
             passed("closing the window leaves QuotaMesh running")
             assert launch().wait(30) == 0
             wait(lambda: window("QuotaMesh"), "the window did not come back", 20)
-            assert len(processes("QuotaMesh.exe")) == 1
+            assert one_process()
             passed("opening it again brings the window back, without a second copy")
+
+            assert not share_file_waits(), "a share file waits that nobody opened"
+            double_click(shared)
+            time.sleep(3)
+            shot("share-file")
+            wait(share_file_waits, "a double-clicked share file did not reach the running app", 20)
+            wait(one_process, "a double-clicked share file left a second copy running", 20)
+            passed("double-clicking a share file hands it to the running app")
 
             install()
             wait(lambda: not healthy(), "setup left the old version running", 5)
@@ -366,6 +415,17 @@ def main():
             launch()
             wait(web_view_connected, "the app did not start a third time")
             passed(f"quit stops everything, in {quit_app():.1f} s")
+
+            double_click(shared)
+            double_click(shared)  # The second start finds the first one still starting.
+            wait(web_view_connected, "a double-clicked share file did not open the app")
+            time.sleep(3)
+            shot("share-file-start")
+            sign_in()
+            wait(share_file_waits, "the share file that started the app was lost", 20)
+            wait(one_process, "two double-clicks left two copies running", 30)
+            quit_app()
+            passed("a share file starts the app and waits for its passphrase")
 
             subprocess.run(["cmdkey", "/delete:QuotaMesh"], check=True, capture_output=True)
             with winreg.CreateKey(winreg.HKEY_CURRENT_USER, THEME) as theme:
@@ -411,6 +471,7 @@ def main():
             wait(lambda: not Path(program).exists(), "the program was not removed", 60)
             wait(lambda: not menu.exists(), "the Start menu entry was not removed", 20)
             assert not processes("QuotaMesh.exe") and start_entry() is None
+            assert not share_files_open_with(), "share files still belong to the removed app"
             assert any(data.glob("*.db"))
             passed("removing it stops it, cleans up and keeps the saved keys")
         except BaseException:

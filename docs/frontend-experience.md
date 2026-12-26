@@ -1,6 +1,6 @@
 # Dashboard
 
-The dashboard should be usable by someone who has never seen QuotaMesh: five pages, three words
+The dashboard should be usable by someone who has never seen QuotaMesh: six pages, three words
 (key, project, owner) and no settings needed before it works. It should behave like a Mac app:
 a sidebar, a list beside the chosen item, one primary button per view, and colour only where it
 says something.
@@ -20,7 +20,7 @@ folders and scan at once.
 
 ## Around every page
 
-The sidebar has **Search or run**, the five pages, and smart lists that open Keys already filtered:
+The sidebar has **Search or run**, the six pages, and smart lists that open Keys already filtered:
 needs attention, working, pinned and each owner. On a phone-width window it becomes a tab bar at
 the bottom.
 
@@ -32,6 +32,7 @@ the bottom.
 | **Keys** `/keys` | A list grouped by type, pinned first, with search, filters and sorting; the chosen key beside it; or a grid. **Check all** and **Add key** |
 | **Projects** `/projects` | A list of projects; the chosen one beside it with who pays, how Connect works or the key in use now, requests and dollars in 30 days, spending limits, and the keys in each file |
 | **Activity** `/activity` | Requests, cost and tokens of connected projects over 7, 30 or 90 days, a bar per day, shares by project and by key, and the latest calls |
+| **Devices** `/devices` | Your computers (Connect a computer, Sync now, Remove), your phone (QR code, phones that stay connected), one encrypted file to send or open, and the network switch with this computer's name. How it works: [`devices.md`](devices.md) |
 | **Settings** `/settings` | Folders (scan now, add, stop watching), automatic checks, the paid one-token check, theme, accent and transparency, the recovery file (the apps can also restore one), and Start with Windows (Windows) or Open at login (Mac app) |
 
 ## Panels and sheets
@@ -52,7 +53,7 @@ the bottom.
 - **Nothing moves by itself:** new data never replays an animation, an area is not redrawn while
   you type or choose in it, and keyboard focus returns to the same control after a redraw.
 - **Keyboard:** Cmd+K or Ctrl+K searches and runs commands in plain words, `/` jumps to search,
-  `g` then `h` `k` `p` `a` `s` changes page, `?` lists the shortcuts, Escape closes.
+  `g` then `h` `k` `p` `a` `d` `s` changes page, `?` lists the shortcuts, Escape closes.
 - **Narrow windows** (980 px and less): the list takes the page and the chosen item opens as a panel.
 - **Appearance:** follows the system unless Light or Dark is chosen. Motion and transparency are
   off when the system asks for less, and lines are stronger when it asks for more contrast.

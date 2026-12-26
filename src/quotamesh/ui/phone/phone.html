@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="format-detection" content="telephone=no">
+<meta name="theme-color" content="#f6f7f5" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#101513" media="(prefers-color-scheme: dark)">
+<title>Keys · QuotaMesh</title>
+<link rel="stylesheet" href="/phone/static/phone.css">
+<script src="/phone/static/phone.js" defer></script>
+</head>
+<body>
+<header>
+  <span class="brand"><span class="logo" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 6 6 16.5h12Z"/><circle cx="12" cy="6" r="2.4"/><circle cx="6" cy="16.5" r="2.4"/><circle cx="18" cy="16.5" r="2.4"/></svg></span>QuotaMesh</span>
+  <span class="clock" id="clock" role="timer" hidden></span>
+</header>
+<main id="page">
+  <div class="tabs">
+    <button type="button" class="tab" id="tab-copy" aria-pressed="true">Copy a key</button>
+    <button type="button" class="tab" id="tab-send" aria-pressed="false">Send a key</button>
+  </div>
+  <section id="copy">
+    <h1 class="visually-hidden">Copy a key</h1>
+    <div class="card" id="keep" hidden>
+      <p class="small">To come back without a new code, keep this phone connected. Anyone who can unlock it can then copy the keys while on the same network, until it is removed on the computer.</p>
+      <button type="button" class="button large" id="keep-button">Keep this phone connected</button>
+    </div>
+    <input type="search" id="search" placeholder="Search keys" aria-label="Search keys" enterkeyhint="search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false">
+    <p class="muted small" id="where" hidden></p>
+    <div id="keys"><p class="empty">Loading keys…</p></div>
+    <details class="card" id="kept" hidden>
+      <summary>This phone stays connected</summary>
+      <p class="small" id="save-apple" hidden>To find this page again, tap Share, then <strong>Add Bookmark</strong> or <strong>Add to Home Screen</strong>. In newer versions Share is behind the … button. If you see <strong>Open as Web App</strong>, turn it off: a web app keeps its own data, apart from this browser, and may ask for a new code.</p>
+      <p class="small" id="save-other" hidden>To find this page again, open the browser’s menu and add a bookmark, or add the page to the Home screen.</p>
+      <p class="small">It works on your own Wi-Fi while sharing is on. If it stops opening, scan a new code. After 90 days without use it disconnects by itself.</p>
+      <p class="small"><strong>Open it only on your own Wi-Fi.</strong> If the certificate warning appears anywhere else, close the page: going on could give your keys to a stranger. If you did go on, remove this phone on the computer.</p>
+      <button type="button" class="button large danger" id="leave-button">Disconnect this phone</button>
+    </details>
+  </section>
+  <section id="send" hidden>
+    <h1>Send a key to the computer</h1>
+    <p class="muted">Paste one key, or lines such as <code>NAME=value</code>. QuotaMesh saves them encrypted on your computer.</p>
+    <form id="form" autocomplete="off">
+      <label class="field"><span>Key</span>
+        <textarea id="text" rows="5" required autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Paste here"></textarea>
+      </label>
+      <label class="field" id="owner-field" hidden><span>Who pays for it?</span>
+        <select id="owner"></select>
+      </label>
+      <button class="button primary large" id="send-button">Send to the computer</button>
+    </form>
+  </section>
+</main>
+<main class="closed" id="closed" tabindex="-1" hidden>
+  <h1 id="closed-title">This page has closed</h1>
+  <p>On your computer, make a new code and scan it.</p>
+</main>
+<p class="toast" id="toast" role="status" hidden></p>
+<noscript><p class="empty">This page needs JavaScript.</p></noscript>
+</body>
+</html>

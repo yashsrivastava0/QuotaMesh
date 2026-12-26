@@ -427,17 +427,18 @@ class Library:
             )
             if "owner" in values:
                 # Its keys follow, except those already marked as belonging to somebody else.
+                now = utc_now()
                 conn.execute(
-                    "UPDATE credentials SET owner=? WHERE deleted_at IS NULL AND owner IS ? "
+                    "UPDATE credentials SET owner=?,share_edited_at=?,share_edits=json_set(share_edits,'$.owner',?) WHERE deleted_at IS NULL AND owner IS ? "
                     "AND id IN (SELECT credential_id FROM sightings WHERE project_id=? "
                     "AND gone_at IS NULL)",
-                    (values["owner"], project["owner"], identifier),
+                    (values["owner"], now, now, project["owner"], identifier),
                 )
                 conn.execute(
-                    "UPDATE credentials SET owner=? WHERE deleted_at IS NULL AND owner IS NULL "
+                    "UPDATE credentials SET owner=?,share_edited_at=?,share_edits=json_set(share_edits,'$.owner',?) WHERE deleted_at IS NULL AND owner IS NULL "
                     "AND id IN (SELECT credential_id FROM sightings WHERE project_id=? "
                     "AND gone_at IS NULL)",
-                    (values["owner"], identifier),
+                    (values["owner"], now, now, identifier),
                 )
 
     def project_token(self, identifier: int) -> str:
@@ -599,6 +600,13 @@ class Library:
         if not values:
             return
         values["updated_at"] = utc_now()
+        edited = set(changes) - {"credit_usd"}  # Counted per computer, so it is not shared.
+        if edited:
+            # Kept for each detail, so an old copy elsewhere cannot undo a change, or a clearing.
+            edited |= {"free"} if "service" in edited else set()
+            edited |= {"label"} if "label" in values else set()
+            stamps = json.loads(key["share_edits"]) | dict.fromkeys(edited, values["updated_at"])
+            values |= {"share_edited_at": values["updated_at"], "share_edits": json.dumps(stamps)}
         with self.store.connection() as conn:
             conn.execute(
                 "UPDATE credentials SET " + ",".join(k + "=?" for k in values) + " WHERE id=?",
@@ -674,14 +682,14 @@ class Library:
 
     def due_checks(self, now: datetime | None = None) -> list[int]:
         """Keys whose next check has come, oldest first."""
-        now = now or datetime.now(UTC)
+        moment = now.isoformat() if now else utc_now()
         with self.store.connection() as conn:
             return [
                 row[0]
                 for row in conn.execute(
                     "SELECT id FROM credentials WHERE deleted_at IS NULL AND enabled=1 "
                     "AND next_check_at IS NOT NULL AND next_check_at<=? ORDER BY next_check_at",
-                    (now.isoformat(),),
+                    (moment,),
                 )
             ]
 

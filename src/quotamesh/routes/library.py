@@ -98,6 +98,7 @@ def snapshot(app) -> dict:
             "autostart": autostart.enabled() if autostart.supported() and not demo else None,
             **library.preferences(),
         },
+        "sharing": app.state.sharing.view(),
         "version": __version__,
         "spark": [
             {name: day[name] for name in ("day", "requests", "cost_usd")}

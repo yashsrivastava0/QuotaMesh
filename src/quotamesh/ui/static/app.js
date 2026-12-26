@@ -8,9 +8,11 @@
   const live = document.getElementById('live');
   let current = null;
 
+  const devices = () => (QM.state.sharing?.devices || []).length + (QM.state.sharing?.phones || []).length;
+
   function badges() {
     const issues = QM.attention(QM.state).length;
-    const numbers = {home: issues, keys: QM.state.keys.length, projects: QM.state.projects.length};
+    const numbers = {home: issues, keys: QM.state.keys.length, projects: QM.state.projects.length, devices: devices()};
     for (const badge of document.querySelectorAll('[data-badge]')) {
       const value = numbers[badge.dataset.badge] || 0;
       badge.textContent = value;
@@ -39,6 +41,14 @@
       paid.length > 0 && [h('h2', null, 'Paid by'), paid.map(row)]);
   }
 
+  let lost = false;
+  function note() {
+    if (lost) return;
+    const shared = devices();
+    live.textContent = QM.state.demo ? 'Demo with made-up keys' : shared ? `Shared with ${QM.count(shared, 'device')}` : 'Only on this computer';
+    live.classList.remove('bad');
+  }
+
   QM.render = () => {
     QM.applyLook();
     if (current !== location.pathname) {
@@ -53,8 +63,10 @@
     }
     QM.views[current].update();
     QM.updateDrawer?.();
+    QM.updateDevices?.();
     badges();
     lists();
+    note();
   };
 
   // `animate` cross-fades between pages. Without it the page is drawn before this returns.
@@ -120,12 +132,11 @@
     clearTimeout(timer);
     timer = setTimeout(() => QM.refresh().catch(() => {}), 200);
   });
-  let lost = false;
   feed.onopen = () => {
-    live.textContent = QM.state.demo ? 'Demo with made-up keys' : 'Only on this computer';
-    live.classList.remove('bad');
-    if (lost) QM.refresh().catch(() => {});
+    const again = lost;
     lost = false;
+    note();
+    if (again) QM.refresh().catch(() => {});
   };
   feed.onerror = () => {
     lost = true;

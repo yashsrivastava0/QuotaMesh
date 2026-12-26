@@ -17,6 +17,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
 CloseApplications=no
+ChangesAssociations=yes
 WizardStyle=modern
 SetupIconFile=QuotaMesh.ico
 UninstallDisplayIcon={app}\QuotaMesh.exe
@@ -40,6 +41,12 @@ Name: "{userprograms}\QuotaMesh"; Filename: "{app}\QuotaMesh.exe"
 [Registry]
 ; "Start with Windows" in Settings writes this entry; it goes when QuotaMesh goes.
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "QuotaMesh"; Flags: uninsdeletevalue
+; Double-clicking a .qms share file opens it in QuotaMesh, for this user only.
+Root: HKCU; Subkey: "Software\Classes\.qms"; ValueType: string; ValueName: ""; ValueData: "QuotaMesh.share"; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\.qms\OpenWithProgids"; ValueType: string; ValueName: "QuotaMesh.share"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\QuotaMesh.share"; ValueType: string; ValueName: ""; ValueData: "QuotaMesh share file"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\QuotaMesh.share\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\QuotaMesh.exe,0"
+Root: HKCU; Subkey: "Software\Classes\QuotaMesh.share\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\QuotaMesh.exe"" ""%1"""
 
 [Run]
 Filename: "{app}\QuotaMesh.exe"; Description: "Open QuotaMesh"; Flags: nowait postinstall skipifsilent

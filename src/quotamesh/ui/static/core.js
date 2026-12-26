@@ -130,6 +130,12 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
     area.replaceChildren(qmIcon(bad ? 'alert' : 'check'), ' ', h('span', null, text));
     area.classList.toggle('bad', bad);
     area.hidden = false;
+    // On top of everything, and placed in the window: a dialog would put it on its own buttons.
+    if (area.showPopover) {
+      area.popover = 'manual';
+      if (area.matches(':popover-open')) area.hidePopover();
+      area.showPopover();
+    }
     const hideLater = () => {
       clearTimeout(toastTimer);
       toastTimer = setTimeout(() => { area.hidden = true; }, bad ? 8000 : 3500);

@@ -179,6 +179,7 @@
         h('p', {class: 'muted small'}, 'Added ', QM.time(key.created_at), key.last_used_at && [' · last used ', QM.time(key.last_used_at)]),
         old(key) && h('p', {class: 'muted small'}, 'QuotaMesh has had this key for over 90 days. If you have not changed it in a while, consider making a new one.'),
         h('div', {class: 'actions'},
+          button('Share', () => QM.shareFile([key.id])),
           button(key.enabled ? 'Turn off' : 'Turn on', event => QM.act(event.currentTarget, () => QM.api(`/api/keys/${key.id}`, {enabled: !key.enabled}, 'PATCH'))),
           button('Remove', async event => {
             const sure = await QM.confirm(`Remove ${key.label}?`, places.length ? 'It is deleted from QuotaMesh only. Your project files keep it, and the next scan will leave it out.' : 'Its value is deleted from this computer and cannot be brought back.', 'Remove');

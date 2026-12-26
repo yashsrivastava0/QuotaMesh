@@ -81,7 +81,7 @@ def attempt(store, when, **values):
 
 
 def test_activity_is_the_third_page_from_the_end():
-    assert list(PAGES.values()) == ["Home", "Keys", "Projects", "Activity", "Settings"]
+    assert list(PAGES.values()) == ["Home", "Keys", "Projects", "Activity", "Devices", "Settings"]
 
 
 async def test_activity_with_nothing_to_show(browser):
