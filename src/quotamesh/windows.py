@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ctypes
 import os
+import subprocess
 import sys
 import threading
 import webbrowser
@@ -19,8 +20,8 @@ from pathlib import Path
 
 import clr
 
-from quotamesh.desktop import STOP_SECONDS, DesktopApp
-from quotamesh.instance import listen
+from quotamesh.desktop import STOP_SECONDS, DesktopApp, ShareFiles
+from quotamesh.instance import SHOW, handed_over, listen, signal
 
 NAME = "QuotaMesh"
 SIZE, SMALLEST = (1180, 800), (720, 520)
@@ -128,7 +129,7 @@ def open_outside(address: str) -> None:
         webbrowser.open(address)
 
 
-class WindowsShell:
+class WindowsShell(ShareFiles):
     """The native dialogs and clipboard that ``routes/desktop.py`` offers the window."""
 
     system = "windows"
@@ -185,6 +186,12 @@ class WindowsShell:
 
         self.app.on_main(write)
 
+    def send_file(self, path: Path) -> bool:
+        """Show the file in its folder, where a right-click offers Share."""
+        explorer = Path(os.environ["SYSTEMROOT"]) / "explorer.exe"
+        subprocess.Popen(f'"{explorer}" /select,"{path}"')  # Names on Windows have no quotes.
+        return True
+
     def restore(self) -> None:
         self.app.later(self.app.restore)
 
@@ -208,8 +215,12 @@ class WindowsApp(DesktopApp):
         WebCore.CoreWebView2Environment.SetLoaderDllFolderPath(str(PARTS))
         self.anchor = Forms.Control()  # Never seen: other threads reach this one through it.
         self.anchor.Handle  # noqa: B018 - asking for the handle creates it
-        if not listen(lambda: self.later(self.show), lambda: self.later(self.leave)):
+        if not listen(lambda: self.later(self.opened), lambda: self.later(self.leave)):
+            if not self.background:
+                signal(SHOW)  # Another start was a moment faster, and may not have been asked.
             return
+        if path := handed_over(self.service.data_dir):
+            self.open_share(path)
         self.tray = self.make_tray()
         SystemEvents.UserPreferenceChanged += self.colours_changed
         self.in_background(self.start)
@@ -303,6 +314,12 @@ class WindowsApp(DesktopApp):
             user32.ShowWindow(wintypes.HWND(self.handle()), 9)  # back to its earlier size
         self.window.Activate()
         user32.SetForegroundWindow(self.handle())
+
+    def opened(self) -> None:
+        """QuotaMesh was opened again, perhaps by double-clicking a share file."""
+        path = handed_over(self.service.data_dir)
+        if path is None or not self.open_share(path):
+            self.show()
 
     def make_window(self) -> None:
         window = Forms.Form()

@@ -19,6 +19,12 @@ from tempfile import TemporaryDirectory
 import httpx
 
 ORIGIN = "http://127.0.0.1:8787"
+PASSPHRASE = "correct horse battery"
+# Tells macOS which files an app opens. Moving the app to Applications does the same.
+REGISTER = (
+    "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework"
+    "/Support/lsregister"
+)
 
 
 def wait(check, what, seconds=60):
@@ -107,10 +113,11 @@ def main():
         ):
             subprocess.run(["security", *command], env=environment, check=True, timeout=30)
 
-        def launch(*arguments):
+        def launch(*arguments, file=None):
             extra = ["--stderr", str(home / "app.log")]
             extra += [part for k, v in settings.items() for part in ("--env", f"{k}={v}")]
-            run("open", *extra, str(app), *(["--args", *arguments] if arguments else []))
+            what = ["-a", str(app), str(file)] if file else [str(app)]
+            run("open", *extra, *what, *(["--args", *arguments] if arguments else []))
 
         def quit_app():
             run("osascript", "-e", f'tell application "{app}" to quit')
@@ -140,6 +147,12 @@ def main():
 
             def state():
                 return client.get("/api/state").json()
+
+            def share_file_waits():
+                """Give the passphrase as the window does. It counts only while a file waits."""
+                body = {"passphrase": PASSPHRASE, "waiting": True}
+                reply = client.post("/api/desktop/open-share", json=body, timeout=60)
+                return reply.is_success and "added" in reply.json()
 
             wait(lambda: state()["keys"] and not state()["scan"], "no key was found")
             found = state()
@@ -178,7 +191,7 @@ def main():
                 answers = []
                 for name, body in (
                     ("folder", None),
-                    ("recovery", {"passphrase": "correct horse battery"}),
+                    ("recovery", {"passphrase": PASSPHRASE}),
                 ):
                     asking = threading.Thread(
                         target=lambda name=name, body=body: answers.append(
@@ -219,6 +232,25 @@ def main():
             assert len(state()["keys"]) == 1
             time.sleep(2)
             shot("reopened")
+
+            shared = home / "from my other Mac.qms"
+            made = client.post("/api/share/file", json={"passphrase": PASSPHRASE}, timeout=60)
+            shared.write_bytes(made.raise_for_status().content)
+            assert not share_file_waits(), "a share file waits that nobody opened"
+            run(REGISTER, "-f", str(app))
+            run("open", str(shared))  # like a double-click: macOS finds the app by the file's type
+            time.sleep(2)
+            shot("share-file")
+            wait(share_file_waits, "a double-clicked share file did not reach the running app", 20)
+            passed("double-clicking a share file hands it to the running app")
+            quit_app()
+            launch(file=shared)
+            wait(healthy, "opening a share file did not start the app")
+            wait(web_view_connected, "opening a share file did not show the window")
+            time.sleep(2)
+            shot("share-file-start")
+            wait(share_file_waits, "the share file that started the app was lost", 20)
+            passed("a share file starts the app and waits for its passphrase")
             quit_app()
         except BaseException:
             explain()

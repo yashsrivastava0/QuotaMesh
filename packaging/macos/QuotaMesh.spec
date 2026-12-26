@@ -7,6 +7,7 @@ from quotamesh import __version__
 from quotamesh.autostart import BUNDLE_ID
 
 HERE = Path(SPECPATH)
+SHARE_FILE = f"{BUNDLE_ID}.share"  # The type of a .qms file
 FOLDERS = "QuotaMesh finds the API keys in your projects by reading their .env files."
 
 analysis = Analysis(
@@ -36,6 +37,23 @@ BUNDLE(
         "LSMinimumSystemVersion": "12.0",
         "NSHighResolutionCapable": True,
         "NSHumanReadableCopyright": "MIT License",
+        # Double-clicking a .qms share file, or accepting one from AirDrop, opens it in this app.
+        "UTExportedTypeDeclarations": [
+            {
+                "UTTypeIdentifier": SHARE_FILE,
+                "UTTypeDescription": "QuotaMesh share file",
+                "UTTypeConformsTo": ["public.data"],
+                "UTTypeTagSpecification": {"public.filename-extension": ["qms"]},
+            }
+        ],
+        "CFBundleDocumentTypes": [
+            {
+                "CFBundleTypeName": "QuotaMesh share file",
+                "CFBundleTypeRole": "Viewer",
+                "LSHandlerRank": "Owner",
+                "LSItemContentTypes": [SHARE_FILE],
+            }
+        ],
         # The window only ever loads this app's own address, 127.0.0.1.
         "NSAppTransportSecurity": {"NSAllowsLocalNetworking": True},
         # Asked for by macOS 15 and later when sharing with another device is turned on.

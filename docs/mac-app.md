@@ -32,6 +32,9 @@ keys use one token. Both can be turned off in **Settings**.
 - **Quit QuotaMesh** stops it. Connected projects fail until it is open again.
 - **Settings, Open at login** starts it in the menu bar without a window.
 - **File, Restore Recovery File…**, also in **Settings**, brings your keys to a new Mac.
+- Double-click a `.qms` share file, or accept one from AirDrop, and QuotaMesh opens and asks for its
+  passphrase. After you save a share file, one button opens AirDrop with it. On a Mac without
+  AirDrop the button shows the file in Finder. See [your other devices](devices.md).
 
 It uses the same data folder as the command-line version (`~/.local/share/quotamesh`), so only one
 of them can run at a time. The app also answers the commands:
@@ -53,6 +56,10 @@ PYTHON=.venv/bin/python packaging/macos/build.sh
 
 The result is for the kind of Mac it was built on. The **Mac app** workflow on GitHub builds and
 tests both kinds and keeps the disk images for 30 days.
+
+`QuotaMesh.spec` tells macOS that `.qms` files belong to the app. macOS learns this when the app is in
+Applications or was opened once. The test script opens a share file with the app running and with it
+closed. It does not press **Send** in AirDrop, which needs a second device.
 
 The build stops if any bundled file needs a newer macOS than the app says it supports. On Intel it
 uses `cryptography` 48, the last version published for those Macs (checked December 2026). The

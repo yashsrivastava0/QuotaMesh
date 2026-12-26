@@ -16,7 +16,7 @@ import Foundation
 import WebKit
 from PyObjCTools import AppHelper
 
-from quotamesh.desktop import DesktopApp
+from quotamesh.desktop import DesktopApp, ShareFiles
 
 NAME = "QuotaMesh"
 SIZE, SMALLEST = (1180, 800), (720, 520)
@@ -50,7 +50,7 @@ def open_outside(url) -> None:
         AppKit.NSWorkspace.sharedWorkspace().openURL_(url)
 
 
-class MacShell:
+class MacShell(ShareFiles):
     """The native dialogs and clipboard that ``routes/desktop.py`` offers the window."""
 
     system = "mac"
@@ -74,7 +74,7 @@ class MacShell:
             panel.setNameFieldStringValue_(name)
             shared = name.endswith(".qms")
             panel.setMessage_(
-                "In Finder, right-click the saved file and choose Share to send it with AirDrop."
+                "Save the share file first. Then you can send it with AirDrop."
                 if shared
                 else "Keep this file somewhere other than this computer."
             )
@@ -100,6 +100,22 @@ class MacShell:
 
         self.app.on_main(write)
 
+    def send_file(self, path: Path) -> bool:
+        """Open AirDrop with the file, or show it in Finder on a Mac that has no AirDrop."""
+
+        def send():
+            files = [Foundation.NSURL.fileURLWithPath_(str(path))]
+            name = AppKit.NSSharingServiceNameSendViaAirDrop
+            self.airdrop = AppKit.NSSharingService.sharingServiceNamed_(name)  # Kept while it runs.
+            bring_forward()
+            if self.airdrop is not None and self.airdrop.canPerformWithItems_(files):
+                self.airdrop.performWithItems_(files)
+            else:
+                AppKit.NSWorkspace.sharedWorkspace().activateFileViewerSelectingURLs_(files)
+            return True
+
+        return self.app.on_main(send)
+
     def restore(self) -> None:
         self.app.later(self.app.restore)
 
@@ -109,6 +125,15 @@ class Delegate(AppKit.NSObject):
 
     def applicationDidFinishLaunching_(self, notification):
         self.owner.launched()
+
+    def application_openFiles_(self, app, paths):
+        """Files double-clicked in Finder. When that opens the app, this comes before launching."""
+        opened = any(self.owner.open_share(str(path)) for path in paths)
+        app.replyToOpenOrPrint_(
+            AppKit.NSApplicationDelegateReplySuccess
+            if opened
+            else AppKit.NSApplicationDelegateReplyFailure
+        )
 
     def applicationShouldHandleReopen_hasVisibleWindows_(self, app, visible):
         self.owner.show()

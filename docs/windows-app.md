@@ -36,6 +36,9 @@ keys use one token. Both can be turned off in **Settings**.
   it is open again.
 - **Settings, Start with Windows** starts it next to the clock without a window.
 - **Settings, Restore from a file** brings your keys to a new computer.
+- Double-click a `.qms` share file and QuotaMesh opens and asks for its passphrase. After you save a
+  share file, one button shows it in its folder, where a right-click offers **Share**. See
+  [your other devices](devices.md).
 - A key you copy is kept out of the Windows clipboard history and off your other devices.
 
 It uses the same data folder as the command-line version (`%LOCALAPPDATA%\QuotaMesh`), so only one
@@ -64,9 +67,13 @@ The **Windows app** workflow on GitHub builds it, then installs and drives it wi
 `scripts/windows_app_smoke.py` on two kinds of Windows, and keeps the installer for 30 days. That
 script changes the computer it runs on, so use it only on a throwaway one.
 
+The installer tells Windows, for your user only, that `.qms` files belong to QuotaMesh, and removing
+QuotaMesh takes that back. Without the installer, use **Open a share file** on the Devices page.
+
 `desktop.py` runs the local server on a thread and holds what the Mac app shares. `windows.py` is
 the window and the icon, made with Windows Forms and WebView2 through Python.NET, `instance.py`
-keeps it to one at a time, and `routes/desktop.py` gives the window native dialogs and the clipboard. `build.ps1` downloads the
+keeps it to one at a time and hands a double-clicked file to the one that runs, and
+`routes/desktop.py` gives the window native dialogs and the clipboard. `build.ps1` downloads the
 WebView2 libraries from Microsoft's package at a fixed version and checks them. The page itself is
 the same as in the browser. It still talks to `127.0.0.1:8787`, which connected projects use too.
 
