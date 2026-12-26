@@ -152,6 +152,10 @@ def main():
             passed("the master key is in the macOS keychain")
             time.sleep(2)
             shot("home")
+            log = home / "app.log"
+            fallback = log.exists() and "Mac look" in log.read_text(errors="replace")
+            assert not fallback, "part of the window's Mac look could not be set up"
+            passed("the window has its unified title bar and translucent material")
 
             key = found["keys"][0]["id"]
             client.post(f"/api/desktop/keys/{key}/copy").raise_for_status()
@@ -175,6 +179,11 @@ def main():
             if menu("QuotaMesh", "Settings…"):
                 time.sleep(2)
                 shot("settings")
+                ui('if name of window 1 is not "QuotaMesh" then error "the window lost its name"')
+                menu("View", "Activity")
+                time.sleep(2)
+                shot("activity")
+                passed("the hidden title keeps the window's name, and View opens Activity")
                 answers = []
                 for name, body in (
                     ("folder", None),
