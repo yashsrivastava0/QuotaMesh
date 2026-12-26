@@ -237,6 +237,58 @@ def look_after_keys(walk, secret):
     page.unroute("**/api/settings")
 
 
+def new_features(walk, secret):
+    """The command palette, Activity, appearance, pins, grid view and copy as NAME=value."""
+    page = walk.page
+    walk.go("Home")
+    page.keyboard.press("Control+k")
+    box = page.get_by_role("combobox", name="Search or run a command")
+    box.fill("no credit")
+    results = page.get_by_role("listbox", name="Results")
+    expect(results.get_by_role("option").first).to_contain_text("no credit")
+    box.fill("copy stripe as")
+    expect(results.get_by_role("option").first).to_contain_text("STRIPE_SECRET_KEY=value")
+    box.fill("activity")
+    page.keyboard.press("Enter")
+    expect(page.locator("h1")).to_have_text("Activity")
+    expect(page.locator("table.calls tbody tr").first).to_be_visible()
+    walk.button("7 days").click()
+    expect(walk.button("7 days")).to_have_attribute("aria-pressed", "true")
+    walk.button("Cost").click()
+    expect(page.locator("svg.chart rect.bar")).to_have_count(7)
+    walk.shot("08-activity")
+    walk.go("Settings")
+    theme = page.get_by_role("group", name="Theme")
+    walk.button("Dark", theme).click()
+    expect(page.locator("html")).to_have_attribute("data-theme", "dark")
+    walk.button("Purple").click()
+    expect(page.locator("html")).to_have_attribute("data-accent", "purple")
+    page.reload()
+    expect(page.locator("html")).to_have_attribute("data-theme", "dark")
+    expect(page.locator("html")).to_have_attribute("data-accent", "purple")
+    walk.button("System", theme).click()
+    walk.button("Blue").click()
+    walk.go("Keys")
+    walk.button("Pin Stripe").click()
+    walk.says("Pinned")
+    expect(page.locator(".key-row").first).to_contain_text("Stripe")
+    walk.button("Grid view").click()
+    expect(page.locator("ul.key-grid").first).to_be_visible()
+    walk.shot("09-keys-grid")
+    walk.button("List view").click()
+    expect(page.locator("ul.key-grid")).to_have_count(0)
+    page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    page.locator(".key-row .key-main").first.click()
+    walk.button("Copy as STRIPE_SECRET_KEY=value").click()
+    walk.says("Copied")
+    assert page.evaluate("navigator.clipboard.readText()") == f"STRIPE_SECRET_KEY={secret}"
+    walk.button("Close", walk.dialog).click()
+    page.keyboard.press("?")
+    expect(walk.dialog.locator("dl.shortcuts")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(page.locator("dialog[open]")).to_have_count(0)
+
+
 def check_pages(walk, label):
     """Every page fits the window and has one heading, at desktop and phone width."""
     for size, (width, height) in SIZES.items():
@@ -272,6 +324,7 @@ def first_run_journey(browser, shots, pause=0.0, **options):
             connect_and_undo(walk, "online-shop", env)
             recharge(walk, services)
             look_after_keys(walk, stripe)
+            new_features(walk, stripe)
             if not pause:
                 check_pages(walk, "own")
             assert not walk.problems, walk.problems
