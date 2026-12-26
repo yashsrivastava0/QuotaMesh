@@ -99,7 +99,7 @@ class Commands(TyperGroup):
     def invoke(self, ctx):
         try:
             return super().invoke(ctx)
-        except (LibraryError, VaultError, EnvFileError) as exc:
+        except (LibraryError, VaultError, EnvFileError, NotOurServer) as exc:
             fail(str(exc))
         except sqlite3.Error:
             fail("Cannot read or write local storage. Run `quotamesh doctor`.")
@@ -179,6 +179,13 @@ def owned_folder() -> Iterator[None]:
 class NotOurServer(Exception):
     """Something answers on the port without proving it holds this data folder's key."""
 
+    def __init__(self, port: int):
+        super().__init__(
+            f"What answers on port {port} did not prove it is your QuotaMesh, so nothing "
+            "private was sent to it. Restart QuotaMesh if you have just upgraded it, or check "
+            "--port and QUOTAMESH_DATA_DIR."
+        )
+
 
 def holds_key(port: int, key: str) -> bool:
     """Ask what answers on ``port`` to sign a random challenge. No secret is sent.
@@ -200,20 +207,28 @@ def holds_key(port: int, key: str) -> bool:
 
 
 def local_client(port):
-    """A client that carries the local key, only for a server that proves it knows the key."""
+    """A client that carries the local key, only for a server that proves it knows the key.
+
+    The proof is asked for again just before each request, since another program can take the
+    port while a command waits. A request raises :class:`NotOurServer` when the proof fails.
+    """
     path = data_directory() / "gateway-key"
     if not path.exists():
         say("Start QuotaMesh first with `quotamesh start`.")
         raise typer.Exit(1)
     key = path.read_text(encoding="utf-8").strip()
-    if not holds_key(port, key):
-        raise NotOurServer
+
+    def prove(_: httpx.Request) -> None:
+        if not holds_key(port, key):
+            raise NotOurServer(port)
+
     return httpx.Client(
         base_url=f"http://127.0.0.1:{port}",
         trust_env=False,
         follow_redirects=False,
         headers={"Authorization": "Bearer " + key},
         timeout=30,
+        event_hooks={"request": [prove]},
     )
 
 
@@ -225,14 +240,11 @@ def running_server(port: int):
     """
     if not server_running() or not (data_directory() / "gateway-key").exists():
         return None
-    try:
-        client = local_client(port)
-    except (httpx.HTTPError, NotOurServer):
-        return None
+    client = local_client(port)
     try:
         if client.get("/api/state").status_code == 200:
             return client
-    except httpx.HTTPError:
+    except (httpx.HTTPError, NotOurServer):
         pass
     client.close()
     return None
@@ -250,6 +262,12 @@ def server_or_free(port: int):
             "or restart QuotaMesh if you have just upgraded it."
         )
     return client
+
+
+def check_server(port: int) -> None:
+    """Fail before a prompt, not after it, when a server holds the folder on another port."""
+    if client := server_or_free(port):
+        client.close()
 
 
 def call(client, method: str, path: str, body: dict | None = None) -> dict:
@@ -571,12 +589,6 @@ def open_dashboard(
             response = client.post("/api/session/link")
     except httpx.HTTPError:
         fail(f"QuotaMesh is not running on port {port}. Start it with `quotamesh start`.")
-    except NotOurServer:
-        fail(
-            f"What answers on port {port} did not prove it is your QuotaMesh, so the local key "
-            "was not sent. Restart QuotaMesh if you have just upgraded it, or check --port "
-            "and QUOTAMESH_DATA_DIR."
-        )
     if response.status_code != 201:
         fail(
             f"The server on port {port} did not accept this data directory's local key. "
@@ -667,7 +679,7 @@ def add(
             "Do not put a key on the command line, where the shell remembers it. "
             "Run `quotamesh add` and paste it when asked, or pipe a file into it."
         )
-    client = server_or_free(port)
+    check_server(port)  # Do not ask for a paste that could not be saved.
     if sys.stdin.isatty():
         say("Paste a key, a NAME=value line or .env text. It stays hidden.")
         say("Then press Enter on an empty line.")
@@ -680,12 +692,14 @@ def add(
     found = read_pasted(text)
     if found.problem or not found.found:
         fail(found.problem or "No key was found in that text.")
-    if client:
+    # Looked up again: a server may have started while the prompt waited.
+    if client := server_or_free(port):
         result = call(client, "POST", "/api/keys", {"text": text, "owner": owner})
         library = Library(open_store())
     else:
-        library = Library(open_store())
-        result = library.add_pasted(found, owner)
+        with owned_folder():
+            library = Library(open_store())
+            result = library.add_pasted(found, owner)
     for title, identifiers in (("Saved", result["added"]), ("Already saved", result["existing"])):
         identifiers = list(dict.fromkeys(identifiers))
         if not identifiers:
@@ -997,7 +1011,7 @@ def connect(
     if not chosen["owner"]:
         fail(f'Say who pays for {name} first: quotamesh owner "{name}" Mine')
     # The address is written into the project's files, so a running server's port must be right.
-    client = server_or_free(port)
+    check_server(port)
     site = f"http://127.0.0.1:{port}"
     plan = wiring.plan_connect(library, identifier, site)
     view = plan.view(library, library.project(identifier)["path"])
@@ -1021,10 +1035,11 @@ def connect(
             "quotamesh backup FILE"
         )
     _confirm("Change these lines?", yes)
-    if client:
+    if client := server_or_free(port):
         call(client, "POST", f"/api/projects/{identifier}/connect", {"version": view["version"]})
     else:
-        wiring.connect(library, identifier, site, view["version"])
+        with owned_folder():
+            wiring.connect(library, identifier, site, view["version"])
     say((f'Connected {name}. Undo any time with: quotamesh undo "{name}"', "green"))
     if not client:
         flag = "" if port == DEFAULT_PORT else f" --port {port}"
@@ -1095,12 +1110,13 @@ def undo(
             say((f"  + {number:>3}  {text}", "green"))
     if not changes:
         say("The connected lines are no longer in the files. Undo only forgets the connection.")
-    client = server_or_free(port)
+    check_server(port)
     _confirm(f"Undo Connect for {printable(name)}?", yes)
-    if client:
+    if client := server_or_free(port):
         result = call(client, "POST", f"/api/projects/{identifier}/disconnect")
     else:
-        result = wiring.disconnect(library, identifier)
+        with owned_folder():
+            result = wiring.disconnect(library, identifier)
     say((f"{name} is no longer connected. Restored {_count(result['files'], 'file')}.", "green"))
     if result["missed"]:
         say(("Check by hand, these had changed: " + ", ".join(result["missed"]), "yellow"))

@@ -5,7 +5,8 @@ import os
 import signal
 import socket
 import threading
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler
+from socketserver import TCPServer
 from types import SimpleNamespace
 
 import pytest
@@ -20,6 +21,7 @@ from quotamesh.cli import holds_key, load_env_file, port_available
 from quotamesh.demo import made_up
 from quotamesh.library import Library
 from quotamesh.lifecycle import process_lock
+from quotamesh.scan import read_pasted
 from quotamesh.security import server_proof
 from quotamesh.store import Store
 
@@ -362,7 +364,9 @@ def test_the_local_key_goes_only_to_a_server_that_proves_it_holds_it(shop, monke
     assert proof == server_proof(key, challenge, 8787)
     # A program on another port cannot pass the real server's answer off as its own.
     assert proof != server_proof(key, challenge, 9000)
-    monkeypatch.setattr("quotamesh.cli.httpx.get", lambda url, params, **_: web.get(url, params=params))
+    monkeypatch.setattr(
+        "quotamesh.cli.httpx.get", lambda url, params, **_: web.get(url, params=params)
+    )
     assert holds_key(8787, key)
     assert not holds_key(8787, "another-key")
 
@@ -390,7 +394,7 @@ def test_another_program_on_the_port_receives_no_key_and_no_paste(shop):
     Store(shop.data).gateway_key()
     secret = (shop.data / "gateway-key").read_text(encoding="utf-8").strip()
     value = made_up("gsk_", 52)
-    with HTTPServer(("127.0.0.1", 0), Imitation) as imitation:
+    with TCPServer(("127.0.0.1", 0), Imitation) as imitation:
         thread = threading.Thread(target=imitation.serve_forever, daemon=True)
         thread.start()
         port = str(imitation.server_address[1])
@@ -407,3 +411,87 @@ def test_another_program_on_the_port_receives_no_key_and_no_paste(shop):
     assert seen, "the imitation was asked to prove itself"
     assert all(secret not in request and value not in request for request in seen)
     assert all("Authorization" not in request for request in seen)
+
+
+def test_a_server_replaced_just_before_the_send_receives_no_key_and_no_paste(shop):
+    """It proves itself twice, before and after the paste, then another program answers."""
+    Store(shop.data).gateway_key()
+    secret = (shop.data / "gateway-key").read_text(encoding="utf-8").strip()
+    value = made_up("gsk_", 52)
+    states: list[str] = []
+    seen: list[str] = []  # what reached the imitation
+
+    class Replaced(BaseHTTPRequestHandler):
+        def reply(self, body):
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            path, _, challenge = self.path.partition("?challenge=")
+            if len(states) == 2:
+                seen.append(f"{self.requestline}\n{self.headers}")
+                self.reply(b'{"status": "ok", "proof": "0"}')
+            elif path == "/health":
+                proof = server_proof(secret, challenge, self.server.server_address[1])
+                self.reply(json.dumps({"status": "ok", "proof": proof}).encode())
+            else:
+                states.append(path)  # set before replying: the next request meets the imitation
+                self.reply(b"{}")
+
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers["Content-Length"]))
+            seen.append(f"{self.requestline}\n{self.headers}{body.decode()}")
+            self.reply(b"{}")
+
+        def log_message(self, *_):
+            pass
+
+    with TCPServer(("127.0.0.1", 0), Replaced) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with process_lock(shop.data):
+                added = run("add", "--port", str(server.server_address[1]), input=value)
+        finally:
+            server.shutdown()
+    assert states == ["/api/state", "/api/state"]
+    assert added.exit_code == 1 and "did not prove" in added.output, added.output
+    assert isinstance(added.exception, SystemExit) and value not in added.output
+    assert len(seen) == 1 and seen[0].startswith("GET /health?challenge="), len(seen)
+    assert secret not in seen[0] and value not in seen[0] and "Authorization" not in seen[0]
+
+
+@pytest.mark.parametrize("command", ["add", "connect", "undo"])
+def test_a_server_started_during_the_prompt_is_not_written_behind(shop, monkeypatch, command):
+    assert run("owner", "shop", "Mine").exit_code == 0
+    assert run("backup", str(shop.data / "r.qm"), input="passphrase\npassphrase\n").exit_code == 0
+    if command == "undo":
+        assert run("connect", "shop", "--yes").exit_code == 0
+    before = shop.env.read_bytes(), json.loads(run("list", "--json").output)
+    started = []
+
+    def start_meanwhile():
+        lock = process_lock(shop.data)
+        lock.__enter__()
+        started.append(lock)
+
+    if command == "add":
+
+        def paste_then_start(text):
+            start_meanwhile()
+            return read_pasted(text)
+
+        monkeypatch.setattr("quotamesh.cli.read_pasted", paste_then_start)
+        arguments, options = ["add"], {"input": made_up("gsk_", 52)}
+    else:
+        monkeypatch.setattr("quotamesh.cli._confirm", lambda *_: start_meanwhile())
+        arguments, options = [command, "shop"], {}
+    try:
+        result = run(*arguments, "--port", str(free_port()), **options)
+    finally:
+        for lock in started:
+            lock.__exit__(None, None, None)
+    assert started and result.exit_code == 1 and "--port" in result.output, result.output
+    assert (shop.env.read_bytes(), json.loads(run("list", "--json").output)) == before

@@ -269,7 +269,7 @@ QM.solid = children => children.flat(Infinity).filter(child => child !== null &&
 
   // The same quoting as `assignment` in envfile.py, for a line that goes into a .env file.
   const envLine = (name, value) => {
-    if (/^[A-Za-z0-9_.,:/+=@%~-]*$/.test(value)) return `${name}=${value}`;
+    if (!/[\s#]/.test(value) && !/^["']/.test(value)) return `${name}=${value}`;
     if (!value.includes("'")) return `${name}='${value}'`;
     return `${name}="${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
   };

@@ -260,13 +260,23 @@ async def test_the_variable_name_of_a_key(browser, tmp_path):
         "has # a hash",
         '"starts with a quote',
         "it's got $HOME and \\ in it",
-        'both \'single\' and "double" \\ quotes',
+        "both 'single' and \"double\" \\ quotes",
         "-----BEGIN KEY-----\nabc\n-----END KEY-----",
+        "abc\\",
+        r"p@ss\\word",
+        "a#b",
+        " lead",
+        "trail ",
     ],
 )
 def test_a_copied_env_line_reads_back_as_the_same_value(value):
     [read] = assignments(assignment("NAME", value))
     assert (read.name, read.value.reveal()) == ("NAME", value)
+
+
+@pytest.mark.parametrize("value", ["abc\\", r"p@ss\\word", "a&b?$c", "it's", ""])
+def test_a_copied_env_line_stays_bare_without_spaces_hashes_or_a_leading_quote(value):
+    assert assignment("NAME", value) == f"NAME={value}"
 
 
 async def test_copy_as_env_in_the_desktop_app(app, browser):

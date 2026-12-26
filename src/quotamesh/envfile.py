@@ -149,8 +149,12 @@ def _value(raw: str) -> tuple[str | None, str | None]:
 
 
 def assignment(name: str, value: str) -> str:
-    """``NAME=value`` for a ``.env`` file, quoted when the value would not survive bare."""
-    if re.fullmatch(r"[A-Za-z0-9_.,:/+=@%~-]*", value):
+    """``NAME=value`` for a ``.env`` file, quoted when the value would not survive bare.
+
+    Left bare where it can be, backslashes included: ``.env`` readers agree on a bare
+    backslash, but some rewrite ``\\\\`` inside single quotes.
+    """
+    if not re.search(r"[\s#]", value) and not value.startswith(("'", '"')):
         return f"{name}={value}"
     if "'" not in value:
         return f"{name}='{value}'"

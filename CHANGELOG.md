@@ -26,8 +26,11 @@ The first release of the key manager on PyPI. Version 0.1.0 there is the earlier
 ### Security
 
 - The command line sends the local key, and anything pasted into it, only to a server that proves
-  it holds that key. Before, another program on the same port could receive them. A server started
-  by an older version cannot prove it, so restart QuotaMesh after upgrading.
+  it holds that key, and asks for that proof again just before each request. Before, another
+  program on the same port could receive them. A server started by an older version cannot prove
+  it, so restart QuotaMesh after upgrading.
+- `add`, `connect` and `undo` look for a running server again after their prompt, so they do not
+  write behind one that started while they waited.
 
 ### Upgrading
 
