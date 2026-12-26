@@ -23,6 +23,12 @@ The first release of the key manager on PyPI. Version 0.1.0 there is the earlier
 - New commands: `status`, `check`, `add`, `projects`, `owner`, `connect`, `undo`, `doctor`.
 - `quotamesh` on its own shows an overview. `list` and `status` can print JSON.
 
+### Security
+
+- The command line sends the local key, and anything pasted into it, only to a server that proves
+  it holds that key. Before, another program on the same port could receive them. A server started
+  by an older version cannot prove it, so restart QuotaMesh after upgrading.
+
 ### Upgrading
 
 Keys, projects and connected files are kept: the database format did not change since 0.3.0.

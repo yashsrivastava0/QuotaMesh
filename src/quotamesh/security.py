@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import hmac
 import secrets
 import time
@@ -27,6 +28,16 @@ def secret_matches(supplied: str | None, expected: str | None) -> bool:
     if not supplied or not expected:
         return False
     return hmac.compare_digest(supplied.encode("utf-8", "replace"), expected.encode("utf-8"))
+
+
+def server_proof(local_key: str, challenge: str, port: int) -> str:
+    """Show that a server holds the local key, without either side sending it.
+
+    The port is the one the server listens on, so a program on another port cannot pass
+    a challenge on to the real server and use its answer.
+    """
+    message = f"quotamesh:{challenge}:{port}".encode()
+    return hmac.new(local_key.encode("utf-8"), message, hashlib.sha256).hexdigest()
 
 
 def request_port(request: Request) -> int | None:

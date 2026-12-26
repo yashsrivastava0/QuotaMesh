@@ -145,6 +145,10 @@ SQLite runs in WAL mode with `synchronous=NORMAL`. One running QuotaMesh owns a 
 
 All on `127.0.0.1`, with the browser session or the local key (`quotamesh key`) as bearer token.
 
+Before the command line sends that key, or anything typed into it, the server has to prove it holds
+the same key: `GET /health?challenge=` returns a signature over the challenge and the port the
+server listens on. A different program on that port gets nothing.
+
 | Address | Purpose |
 | --- | --- |
 | `GET /api/state`, `GET /events` | Everything the pages show; a signal when something changed |

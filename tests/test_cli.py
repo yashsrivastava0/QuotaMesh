@@ -4,6 +4,8 @@ import json
 import os
 import signal
 import socket
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from types import SimpleNamespace
 
 import pytest
@@ -14,10 +16,11 @@ from quotamesh import __version__
 from quotamesh.app import create_app
 from quotamesh.check import Result
 from quotamesh.cli import app as cli
-from quotamesh.cli import load_env_file, port_available
+from quotamesh.cli import holds_key, load_env_file, port_available
 from quotamesh.demo import made_up
 from quotamesh.library import Library
 from quotamesh.lifecycle import process_lock
+from quotamesh.security import server_proof
 from quotamesh.store import Store
 
 
@@ -346,3 +349,61 @@ def test_expected_failures_have_no_traceback(shop, tmp_path):
         result = run(*command)
         assert result.exit_code == 1 and isinstance(result.exception, SystemExit)
         assert "quotamesh restore" in result.output
+
+
+def test_the_local_key_goes_only_to_a_server_that_proves_it_holds_it(shop, monkeypatch):
+    server = create_app(shop.data)
+    web = TestClient(server, base_url="http://127.0.0.1:8787")
+    key = server.state.local_key
+    challenge = "0123456789abcdef" * 2
+    assert web.get("/health").json() == {"status": "ok"}
+    assert web.get("/health", params={"challenge": "not hex"}).json() == {"status": "ok"}
+    proof = web.get("/health", params={"challenge": challenge}).json()["proof"]
+    assert proof == server_proof(key, challenge, 8787)
+    # A program on another port cannot pass the real server's answer off as its own.
+    assert proof != server_proof(key, challenge, 9000)
+    monkeypatch.setattr("quotamesh.cli.httpx.get", lambda url, params, **_: web.get(url, params=params))
+    assert holds_key(8787, key)
+    assert not holds_key(8787, "another-key")
+
+
+def test_another_program_on_the_port_receives_no_key_and_no_paste(shop):
+    """It answers every request with 200, as an imitation would."""
+    seen: list[str] = []
+
+    class Imitation(BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append(f"{self.requestline}\n{self.headers}")
+            body = b'{"status": "ok", "proof": "0"}'
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_POST(self):
+            seen.append(f"{self.requestline}\n{self.headers}")
+            self.do_GET()
+
+        def log_message(self, *_):
+            pass
+
+    Store(shop.data).gateway_key()
+    secret = (shop.data / "gateway-key").read_text(encoding="utf-8").strip()
+    value = made_up("gsk_", 52)
+    with HTTPServer(("127.0.0.1", 0), Imitation) as imitation:
+        thread = threading.Thread(target=imitation.serve_forever, daemon=True)
+        thread.start()
+        port = str(imitation.server_address[1])
+        try:
+            with process_lock(shop.data):
+                added = run("add", "--port", port, input=value)
+                status = run("status", "--port", port)
+            opened = run("open", "--port", port)
+        finally:
+            imitation.shutdown()
+    assert added.exit_code == 1 and "--port" in added.output, added.output
+    assert "not on port" in status.output
+    assert opened.exit_code == 1 and "did not prove" in opened.output, opened.output
+    assert seen, "the imitation was asked to prove itself"
+    assert all(secret not in request and value not in request for request in seen)
+    assert all("Authorization" not in request for request in seen)

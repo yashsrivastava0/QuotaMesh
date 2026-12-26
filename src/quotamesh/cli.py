@@ -11,6 +11,7 @@ import difflib
 import errno
 import json
 import os
+import secrets
 import signal
 import socket
 import sqlite3
@@ -52,7 +53,7 @@ from quotamesh.envwrite import undo as undo_edits
 from quotamesh.library import STATES, Library, LibraryError, clean
 from quotamesh.lifecycle import process_lock
 from quotamesh.scan import read_pasted
-from quotamesh.security import mint_bootstrap_token
+from quotamesh.security import mint_bootstrap_token, secret_matches, server_proof
 from quotamesh.store import Store
 from quotamesh.terminal import (
     prepare_output,
@@ -175,16 +176,43 @@ def owned_folder() -> Iterator[None]:
         lock.__exit__(None, None, None)
 
 
+class NotOurServer(Exception):
+    """Something answers on the port without proving it holds this data folder's key."""
+
+
+def holds_key(port: int, key: str) -> bool:
+    """Ask what answers on ``port`` to sign a random challenge. No secret is sent.
+
+    Raises ``httpx.HTTPError`` when nothing answers.
+    """
+    challenge = secrets.token_hex(16)
+    reply = httpx.get(
+        f"http://127.0.0.1:{port}/health",
+        params={"challenge": challenge},
+        timeout=5,
+        trust_env=False,
+    )
+    try:
+        proof = reply.json()["proof"]
+    except (ValueError, TypeError, KeyError):
+        return False
+    return isinstance(proof, str) and secret_matches(proof, server_proof(key, challenge, port))
+
+
 def local_client(port):
+    """A client that carries the local key, only for a server that proves it knows the key."""
     path = data_directory() / "gateway-key"
     if not path.exists():
         say("Start QuotaMesh first with `quotamesh start`.")
         raise typer.Exit(1)
+    key = path.read_text(encoding="utf-8").strip()
+    if not holds_key(port, key):
+        raise NotOurServer
     return httpx.Client(
         base_url=f"http://127.0.0.1:{port}",
         trust_env=False,
         follow_redirects=False,
-        headers={"Authorization": "Bearer " + path.read_text(encoding="utf-8").strip()},
+        headers={"Authorization": "Bearer " + key},
         timeout=30,
     )
 
@@ -192,12 +220,15 @@ def local_client(port):
 def running_server(port: int):
     """A client for the QuotaMesh that holds this data folder, if it answers on ``port``.
 
-    The local key is only sent while a QuotaMesh holds the folder, so another program that
-    happens to use the port never receives it.
+    The local key and pasted secrets go only to a server that proves it holds the same key,
+    so another program that happens to use the port receives neither.
     """
     if not server_running() or not (data_directory() / "gateway-key").exists():
         return None
-    client = local_client(port)
+    try:
+        client = local_client(port)
+    except (httpx.HTTPError, NotOurServer):
+        return None
     try:
         if client.get("/api/state").status_code == 200:
             return client
@@ -205,6 +236,20 @@ def running_server(port: int):
         pass
     client.close()
     return None
+
+
+def server_or_free(port: int):
+    """The running server's client, or None when no server holds the data folder.
+
+    While one runs, changes go through it, so its dashboard stays right.
+    """
+    client = running_server(port)
+    if client is None and server_running():
+        fail(
+            f"QuotaMesh is running, but not on port {port}. Give its port with --port, "
+            "or restart QuotaMesh if you have just upgraded it."
+        )
+    return client
 
 
 def call(client, method: str, path: str, body: dict | None = None) -> dict:
@@ -526,6 +571,12 @@ def open_dashboard(
             response = client.post("/api/session/link")
     except httpx.HTTPError:
         fail(f"QuotaMesh is not running on port {port}. Start it with `quotamesh start`.")
+    except NotOurServer:
+        fail(
+            f"What answers on port {port} did not prove it is your QuotaMesh, so the local key "
+            "was not sent. Restart QuotaMesh if you have just upgraded it, or check --port "
+            "and QUOTAMESH_DATA_DIR."
+        )
     if response.status_code != 201:
         fail(
             f"The server on port {port} did not accept this data directory's local key. "
@@ -616,6 +667,7 @@ def add(
             "Do not put a key on the command line, where the shell remembers it. "
             "Run `quotamesh add` and paste it when asked, or pipe a file into it."
         )
+    client = server_or_free(port)
     if sys.stdin.isatty():
         say("Paste a key, a NAME=value line or .env text. It stays hidden.")
         say("Then press Enter on an empty line.")
@@ -628,7 +680,7 @@ def add(
     found = read_pasted(text)
     if found.problem or not found.found:
         fail(found.problem or "No key was found in that text.")
-    if client := running_server(port):
+    if client:
         result = call(client, "POST", "/api/keys", {"text": text, "owner": owner})
         library = Library(open_store())
     else:
@@ -814,9 +866,7 @@ def check(
         say("None of the saved keys can be checked.")
         return
     identifiers = [k["id"] for k in chosen]
-    client = running_server(port)
-    if client is None and server_running():
-        fail(f"QuotaMesh is running, but not on port {port}. Give its port with --port.")
+    client = server_or_free(port)
     with progress("Checking keys", len(identifiers)) as advance:
         if client:
             outcomes = _check_through(client, identifiers, advance)
@@ -919,7 +969,7 @@ def owner(
     """Say who pays for a project. It only ever uses that owner's keys."""
     library, chosen = saved_project(project)
     holder = clean(name, 40)
-    if client := running_server(port):
+    if client := server_or_free(port):
         call(client, "PATCH", f"/api/projects/{chosen['id']}", {"owner": holder})
     else:
         library.update_project(chosen["id"], {"owner": holder})
@@ -946,10 +996,8 @@ def connect(
     name, identifier = chosen["name"], chosen["id"]
     if not chosen["owner"]:
         fail(f'Say who pays for {name} first: quotamesh owner "{name}" Mine')
-    client = running_server(port)
-    if client is None and server_running():
-        # The address is written into the project's files, so it has to be the right one.
-        fail(f"QuotaMesh is running, but not on port {port}. Give its port with --port.")
+    # The address is written into the project's files, so a running server's port must be right.
+    client = server_or_free(port)
     site = f"http://127.0.0.1:{port}"
     plan = wiring.plan_connect(library, identifier, site)
     view = plan.view(library, library.project(identifier)["path"])
@@ -1047,8 +1095,9 @@ def undo(
             say((f"  + {number:>3}  {text}", "green"))
     if not changes:
         say("The connected lines are no longer in the files. Undo only forgets the connection.")
+    client = server_or_free(port)
     _confirm(f"Undo Connect for {printable(name)}?", yes)
-    if client := running_server(port):
+    if client:
         result = call(client, "POST", f"/api/projects/{identifier}/disconnect")
     else:
         result = wiring.disconnect(library, identifier)
@@ -1124,7 +1173,10 @@ def _port_check(add: Callable[[str, str], None], port: int) -> None:
         else:
             add("PASS", f"Port {port} is free")
     elif answers_health(port):
-        add("PASS", f"A QuotaMesh answers /health on port {port}, with another data folder")
+        if running:
+            add("WARN", f"The QuotaMesh on port {port} could not be confirmed. Restart it.")
+        else:
+            add("PASS", f"A QuotaMesh answers /health on port {port}, with another data folder")
     else:
         add("FAIL", f"Port {port} is used by another program. Use `quotamesh start --port`.")
 
