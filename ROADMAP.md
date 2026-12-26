@@ -1,18 +1,21 @@
 # QuotaMesh product roadmap
 
-## Now: the key manager (0.3.0)
+## Now: the key manager (0.4.0)
 
 QuotaMesh changed from an AI gateway into a local key manager. The approved plan is
 [docs/key-manager-plan.md](docs/key-manager-plan.md). Done:
 
 1. Encrypted vault, recovery file and the database upgrade.
 2. Recognising about 55 services, folder scanning, `scan` and `list`.
-3. A dashboard with four pages: Home, Keys, Projects, Settings.
+3. A dashboard with five pages: Home, Keys, Projects, Activity, Settings.
 4. Checks, balances, recharge detection and credit tracking.
 5. Connected projects: switching between keys of one owner, Undo, Use another key, start with Windows.
 6. The old flow removed; new demo, tests, examples and documents.
 7. The [Mac app](docs/mac-app.md): native window, menu bar icon, automatic first scan, open at login.
 8. The [Windows app](docs/windows-app.md): the same with an icon next to the clock and an installer.
+
+9. 0.4.0: a new glass design, command palette, Activity page, themes, a fuller command line and
+   the first PyPI release of the key manager (publishing is described in [CHANGELOG.md](CHANGELOG.md)).
 
 The 0.2 endpoint `/v1/chat/completions` with `qm/<name>` keeps working for apps that use it.
 

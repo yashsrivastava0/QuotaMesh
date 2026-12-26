@@ -1,0 +1,39 @@
+# Changelog
+
+## 0.4.0
+
+The first release of the key manager on PyPI. Version 0.1.0 there is the earlier AI gateway.
+
+### Dashboard
+
+- A new glass design with a floating sidebar, motion, light and dark themes, six accent colours
+  and a "Reduce transparency" switch. It follows the system's motion, transparency and contrast
+  settings.
+- Command palette (Cmd+K or Ctrl+K) that understands plain words, and keyboard shortcuts.
+- Home shows a health ring, a one-line summary, a setup checklist and recent activity.
+- New Activity page: requests and cost by day, project and key, and the latest calls.
+- Keys can be pinned, sorted, shown as a grid, and copied as `NAME=value`.
+
+### Desktop apps
+
+- The Mac app has a unified title bar and native translucency.
+
+### Terminal
+
+- New commands: `status`, `check`, `add`, `projects`, `owner`, `connect`, `undo`, `doctor`.
+- `quotamesh` on its own shows an overview. `list` and `status` can print JSON.
+
+### Upgrading
+
+Keys, projects and connected files are kept: the database format did not change since 0.3.0.
+From 0.2 and earlier, read "Upgrading from 0.2" in the README first.
+
+## Publishing a release
+
+Publishing is done by the repository owner, from `main`:
+
+1. Merge the release branch into `main`.
+2. Tag that commit `v<version>` (the version in `pyproject.toml`) and push the tag.
+3. Run the **Release** workflow with that tag. Leave **publish** off for a dry run, then run it
+   again with **publish** on. PyPI needs the repository set up as a Trusted Publisher for the
+   `pypi` environment.

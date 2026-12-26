@@ -148,6 +148,7 @@ All on `127.0.0.1`, with the browser session or the local key (`quotamesh key`) 
 | Address | Purpose |
 | --- | --- |
 | `GET /api/state`, `GET /events` | Everything the pages show; a signal when something changed |
+| `GET /api/activity?days=` | Requests and cost by day, project and key, and the latest requests (metadata only) |
 | `POST /api/folders`, `DELETE /api/folders/{id}`, `POST /api/scan`, `GET /api/browse` | Folders and scanning |
 | `POST /api/keys`, `POST /api/secrets`, `PATCH` and `DELETE /api/keys/{id}` | Paste keys, save a password, change, remove |
 | `POST /api/keys/{id}/check`, `POST /api/check` | Check one or all |
@@ -155,7 +156,7 @@ All on `127.0.0.1`, with the browser session or the local key (`quotamesh key`) 
 | `GET` and `POST /api/keys/{id}/replace` | Show, then write another key |
 | `PATCH /api/projects/{id}`, `POST /api/projects/owner` | Owner and spending limits |
 | `GET` and `POST /api/projects/{id}/connect`, `POST /api/projects/{id}/disconnect` | Show, connect, undo |
-| `POST /api/settings`, `POST /api/session/link` | Settings; a one-time link for `quotamesh open` |
+| `POST /api/settings`, `POST /api/session/link` | Settings, including theme, accent and list layout; a one-time link for `quotamesh open` |
 
 ## Older `qm/<name>` routes
 
